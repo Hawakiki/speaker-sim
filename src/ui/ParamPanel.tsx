@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { BoxType, DesignParams, Evaluation } from './design'
+import { HelpTip, HelpTipGroup } from './help/HelpTip'
+import { HELP_TEXT, type HelpKey } from './help/helpText'
 import { CUSTOM_DRIVER, DRIVER_PRESETS } from './presets'
 
 interface Props {
@@ -14,36 +16,46 @@ export function ParamPanel({ params, onChange, evaluation }: Props) {
   const setDriver = <K extends keyof DesignParams>(key: K) => (v: DesignParams[K]) =>
     onChange({ ...params, [key]: v, driverName: CUSTOM_DRIVER })
   const presetIndex = DRIVER_PRESETS.findIndex((d) => d.driverName === params.driverName)
+  const presetId = useId()
 
   return (
     <aside className="panel">
       <section>
         <h2>드라이버</h2>
-        <label className="field field-wide">
-          <span>프리셋</span>
-          <select
-            value={presetIndex}
-            onChange={(e) => {
-              const d = DRIVER_PRESETS[Number(e.target.value)]
-              if (d) onChange({ ...params, ...d })
-            }}
-          >
-            {presetIndex < 0 && <option value={-1}>직접 입력</option>}
-            {DRIVER_PRESETS.map((d, i) => (
-              <option key={d.driverName} value={i}>
-                {d.driverName}
-              </option>
-            ))}
-          </select>
-        </label>
-        <NumberField label="Fs" unit="Hz" value={params.Fs} onChange={setDriver('Fs')} />
-        <NumberField label="Qms" unit="" value={params.Qms} onChange={setDriver('Qms')} />
-        <NumberField label="Qes" unit="" value={params.Qes} onChange={setDriver('Qes')} />
-        <NumberField label="Vas" unit="L" value={params.VasL} onChange={setDriver('VasL')} />
-        <NumberField label="Re" unit="Ω" value={params.Re} onChange={setDriver('Re')} />
-        <NumberField label="Le" unit="mH" value={params.LeMH} onChange={setDriver('LeMH')} allowZero />
-        <NumberField label="Sd" unit="cm²" value={params.SdCm2} onChange={setDriver('SdCm2')} />
-        <NumberField label="Xmax" unit="mm" value={params.XmaxMm} onChange={setDriver('XmaxMm')} />
+        <HelpTip topic="preset">
+          {({ button, panel }) => (
+            <div className="field field-wide">
+              <span className="field-label">
+                <label htmlFor={presetId}>{HELP_TEXT.preset.term}</label>
+                {button}
+              </span>
+              <select
+                id={presetId}
+                value={presetIndex}
+                onChange={(e) => {
+                  const d = DRIVER_PRESETS[Number(e.target.value)]
+                  if (d) onChange({ ...params, ...d })
+                }}
+              >
+                {presetIndex < 0 && <option value={-1}>직접 입력</option>}
+                {DRIVER_PRESETS.map((d, i) => (
+                  <option key={d.driverName} value={i}>
+                    {d.driverName}
+                  </option>
+                ))}
+              </select>
+              {panel}
+            </div>
+          )}
+        </HelpTip>
+        <NumberField topic="Fs" unit="Hz" value={params.Fs} onChange={setDriver('Fs')} />
+        <NumberField topic="Qms" unit="" value={params.Qms} onChange={setDriver('Qms')} />
+        <NumberField topic="Qes" unit="" value={params.Qes} onChange={setDriver('Qes')} />
+        <NumberField topic="Vas" unit="L" value={params.VasL} onChange={setDriver('VasL')} />
+        <NumberField topic="Re" unit="Ω" value={params.Re} onChange={setDriver('Re')} />
+        <NumberField topic="Le" unit="mH" value={params.LeMH} onChange={setDriver('LeMH')} allowZero />
+        <NumberField topic="Sd" unit="cm²" value={params.SdCm2} onChange={setDriver('SdCm2')} />
+        <NumberField topic="Xmax" unit="mm" value={params.XmaxMm} onChange={setDriver('XmaxMm')} />
       </section>
 
       <section>
@@ -67,39 +79,48 @@ export function ParamPanel({ params, onChange, evaluation }: Props) {
             </button>
           ))}
         </div>
+        <HelpTipGroup topics={['sealed', 'ib']}>
+          {([sealed, ib]) => (
+            <>
+              <p className="help-row">
+                <span>형식 설명</span>
+                <span>
+                  {HELP_TEXT.sealed.term} {sealed.button}
+                </span>
+                <span>
+                  {HELP_TEXT.ib.term} {ib.button}
+                </span>
+              </p>
+              {sealed.panel}
+              {ib.panel}
+            </>
+          )}
+        </HelpTipGroup>
         {params.box === 'sealed' && (
-          <NumberField label="Vb" unit="L" value={params.VbL} onChange={set('VbL')} />
+          <NumberField topic="Vb" unit="L" value={params.VbL} onChange={set('VbL')} />
         )}
       </section>
 
       <section>
         <h2>앰프 · 케이블</h2>
-        <NumberField label="입력" unit="V" value={params.Vg} onChange={set('Vg')} />
-        <NumberField label="Rg" unit="Ω" value={params.Rg} onChange={set('Rg')} allowZero />
+        <NumberField topic="Vg" unit="V" value={params.Vg} onChange={set('Vg')} />
+        <NumberField topic="Rg" unit="Ω" value={params.Rg} onChange={set('Rg')} allowZero />
       </section>
 
       {evaluation && (
         <section>
           <h2>계산값</h2>
           <dl className="derived">
-            <dt>Qts</dt>
-            <dd>{evaluation.ts.Qts.toFixed(3)}</dd>
-            <dt>η₀</dt>
-            <dd>{(evaluation.ts.eta0 * 100).toFixed(2)} %</dd>
-            <dt>감도</dt>
-            <dd>{evaluation.ts.sensitivity2V83.toFixed(1)} dB (2.83 V/1 m)</dd>
-            <dt>Bl</dt>
-            <dd>{evaluation.driver.Bl.toFixed(2)} T·m</dd>
-            <dt>Mms</dt>
-            <dd>{(evaluation.driver.Mms * 1000).toFixed(1)} g</dd>
+            <Derived topic="Qts">{evaluation.ts.Qts.toFixed(3)}</Derived>
+            <Derived topic="eta0">{(evaluation.ts.eta0 * 100).toFixed(2)} %</Derived>
+            <Derived topic="sensitivity">{evaluation.ts.sensitivity2V83.toFixed(1)} dB (2.83 V/1 m)</Derived>
+            <Derived topic="Bl">{evaluation.driver.Bl.toFixed(2)} T·m</Derived>
+            <Derived topic="Mms">{(evaluation.driver.Mms * 1000).toFixed(1)} g</Derived>
             {evaluation.closed && (
               <>
-                <dt>α</dt>
-                <dd>{evaluation.closed.alpha.toFixed(2)}</dd>
-                <dt>fc</dt>
-                <dd>{evaluation.closed.fc.toFixed(1)} Hz</dd>
-                <dt>Qtc</dt>
-                <dd>{evaluation.closed.Qtc.toFixed(3)}</dd>
+                <Derived topic="alpha">{evaluation.closed.alpha.toFixed(2)}</Derived>
+                <Derived topic="fc">{evaluation.closed.fc.toFixed(1)} Hz</Derived>
+                <Derived topic="Qtc">{evaluation.closed.Qtc.toFixed(3)}</Derived>
               </>
             )}
           </dl>
@@ -107,18 +128,37 @@ export function ParamPanel({ params, onChange, evaluation }: Props) {
       )}
     </aside>
   )
+}
 
+/** 계산값 한 줄: 용어 + 설명 버튼 / 값 / 설명 카드 (용어의 설명이므로 dd) */
+function Derived({ topic, children }: { topic: HelpKey; children: ReactNode }) {
+  return (
+    <HelpTip topic={topic}>
+      {({ button, panel }) => (
+        <>
+          <dt>
+            <span>{HELP_TEXT[topic].term}</span>
+            {button}
+          </dt>
+          <dd>{children}</dd>
+          <dd className="help-dd">{panel}</dd>
+        </>
+      )}
+    </HelpTip>
+  )
 }
 
 interface FieldProps {
-  label: string
+  /** 라벨과 설명은 HELP_TEXT[topic] 에서 */
+  topic: HelpKey
   unit: string
   value: number
   onChange: (v: number) => void
   allowZero?: boolean
 }
 
-function NumberField({ label, unit, value, onChange, allowZero = false }: FieldProps) {
+function NumberField({ topic, unit, value, onChange, allowZero = false }: FieldProps) {
+  const inputId = useId()
   const [text, setText] = useState(String(value))
   const [shown, setShown] = useState(value)
   // 바깥에서 값이 바뀌면 (프리셋 선택 등) 입력칸도 갱신
@@ -130,22 +170,31 @@ function NumberField({ label, unit, value, onChange, allowZero = false }: FieldP
   const invalid = text.trim() === '' || !isValid(Number(text))
 
   return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        inputMode="decimal"
-        value={text}
-        aria-invalid={invalid}
-        onChange={(e) => {
-          setText(e.target.value)
-          const v = Number(e.target.value)
-          if (e.target.value.trim() !== '' && isValid(v)) {
-            setShown(v)
-            onChange(v)
-          }
-        }}
-      />
-      <span className="unit">{unit}</span>
-    </label>
+    <HelpTip topic={topic}>
+      {({ button, panel }) => (
+        <div className="field">
+          <span className="field-label">
+            <label htmlFor={inputId}>{HELP_TEXT[topic].term}</label>
+            {button}
+          </span>
+          <input
+            id={inputId}
+            inputMode="decimal"
+            value={text}
+            aria-invalid={invalid}
+            onChange={(e) => {
+              setText(e.target.value)
+              const v = Number(e.target.value)
+              if (e.target.value.trim() !== '' && isValid(v)) {
+                setShown(v)
+                onChange(v)
+              }
+            }}
+          />
+          <span className="unit">{unit}</span>
+          {panel}
+        </div>
+      )}
+    </HelpTip>
   )
 }

@@ -1,5 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { FREQ_TICKS, formatHz, formatTick, nearestIndexLog, niceTicks } from './format'
+import { HelpTip } from './help/HelpTip'
+import type { HelpKey } from './help/helpText'
 
 export interface ChartReference {
   readonly value: number
@@ -16,6 +18,8 @@ interface Props {
   onHover: (i: number | null) => void
   reference?: ChartReference
   height?: number
+  /** 제목 옆 설명 버튼 (카드는 제목 아래에 펼침) */
+  helpTopic?: HelpKey
 }
 
 const M = { l: 44, r: 14, t: 10, b: 24 }
@@ -31,6 +35,7 @@ export function FrequencyChart({
   onHover,
   reference,
   height = 190,
+  helpTopic,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(480)
@@ -95,15 +100,31 @@ export function FrequencyChart({
     }
   }
 
+  const caption = (help: ReactNode) => (
+    <figcaption>
+      <span className="chart-title">{title}</span>
+      <span className="chart-unit">{unit}</span>
+      {help}
+    </figcaption>
+  )
+
   const hv = hoverIndex !== null ? values[hoverIndex] : null
   const hoverInDomain = hv !== null && hv >= d0 && hv <= d1
 
   return (
     <figure className="chart">
-      <figcaption>
-        <span className="chart-title">{title}</span>
-        <span className="chart-unit">{unit}</span>
-      </figcaption>
+      {helpTopic ? (
+        <HelpTip topic={helpTopic}>
+          {({ button, panel }) => (
+            <>
+              {caption(button)}
+              {panel}
+            </>
+          )}
+        </HelpTip>
+      ) : (
+        caption(null)
+      )}
       <div ref={boxRef} className="chart-box">
         <svg
           width={width}
