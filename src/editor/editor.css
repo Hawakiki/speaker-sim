@@ -24,6 +24,9 @@
   --ed-grid-cell: #2c2c2a;
   --ed-grid-section: #45443f;
   --ed-listener: #e8e6df;
+  --ed-room-wall: #9fb4c8;
+  --ed-room-edge: #7f93a8;
+  --ed-room-floor: #5b4a39;
   /* 응답 차트: 연결체별 고정 순서 범주 팔레트 (validate_palette.js --mode dark 통과), 합계·기타는 중립 */
   --ed-cat-1: #3987e5;
   --ed-cat-2: #d95926;
@@ -56,6 +59,9 @@
     --ed-grid-cell: #d6d5cd;
     --ed-grid-section: #b3b2a8;
     --ed-listener: #2b2a27;
+    --ed-room-wall: #5d7891;
+    --ed-room-edge: #4a6177;
+    --ed-room-floor: #b89c7c;
     /* 라이트: 3·4·5 칸은 표면 대비 3:1 미만 (검사기 WARN) → 범례·끝 라벨·표 보기로 보완 */
     --ed-cat-1: #2a78d6;
     --ed-cat-2: #eb6834;
@@ -1174,4 +1180,105 @@
 
 .ed-dialog .ed-actions {
   justify-content: flex-end;
+}
+
+/* ---- 방 패널 · '방 자세히' 창 ---- */
+.ed-tabs {
+  flex-wrap: wrap;
+}
+
+.ed-room-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.ed-room-note .ed-hint {
+  margin: 0;
+}
+
+.ed-room-detail.stale .chart,
+.ed-room-detail.stale table,
+.ed-room-detail.stale .ed-room-bars {
+  opacity: 0.45;
+}
+
+.ed-room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.ed-room-detail h3 {
+  margin: 10px 0 4px;
+  font-size: 0.95rem;
+}
+
+.ed-readouts-inline {
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-room-terms {
+  margin: 4px 0 8px;
+  padding-left: 1.2em;
+  color: var(--ed-text-muted);
+}
+
+.ed-room-calc .ed-hint {
+  margin: 4px 0 8px;
+}
+
+.ed-room-table {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.ed-room-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+}
+
+.ed-room-legend {
+  display: flex;
+  gap: 14px;
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-room-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ed-room-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
+
+.ed-room-bars {
+  width: 100%;
+  max-width: 480px;
+  height: auto;
+  display: block;
+}
+
+.ed-room-grid-line {
+  stroke: var(--grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.ed-room-axis {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }

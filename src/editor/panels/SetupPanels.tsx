@@ -8,7 +8,7 @@ import { fromPolar, toPolar } from '../listening'
 import { listWays } from '../dspOps'
 import { alignListener, autoReference, type ListenTarget } from '../listenOps'
 import { LISTENER_LIMIT, setListening, updateDrive, VOLTAGE_RANGE } from '../ops'
-import { SPACE_LABEL, type SpaceMode } from '../response/compute'
+import { effectiveSpace, SPACE_LABEL, type SpaceMode } from '../response/compute'
 import { DEFAULT_CABLE } from '../model'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { CheckField, FieldGroup, NumberField, SelectField } from './fields'
@@ -90,10 +90,13 @@ export function ListeningPanel(p: {
       <SelectField<SpaceMode>
         label="공간"
         help="spaceMode"
-        value={p.space}
-        options={(['halfSpace', 'freeSpaceDiffraction'] as const).map((v) => ({ value: v, label: SPACE_LABEL[v] }))}
+        value={effectiveSpace(p.scene, p.space)}
+        options={(p.scene.room ? (['halfSpace', 'freeSpaceDiffraction', 'room'] as const) : (['halfSpace', 'freeSpaceDiffraction'] as const)).map(
+          (v) => ({ value: v, label: SPACE_LABEL[v] }),
+        )}
         onChange={p.onSpace}
       />
+      {!p.scene.room && <p className="ed-hint">"방" 은 방 탭에서 방을 넣으면 고를 수 있습니다.</p>}
     </>
   )
 }
