@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MAP_ANGLES } from '../../scene/spinorama'
 import { TWO_WAY_SEALED } from '../../scene/examples'
-import { computeDirectivity, spinAxes } from './compute'
+import { computeDirectivity, createDirectivityComputer, spinAxes } from './compute'
 import { beamEdges, beamWidth, binLabel, mapBin, MAP_BINS, nearestIndex } from './mapView'
 import { wayCenter, autoReference } from '../listenOps'
 
@@ -26,7 +26,7 @@ describe('−6 dB 빔폭', () => {
   const rows = MAP_ANGLES.map((a) => Float64Array.of(-Math.abs(a) / 10, 0))
   it('선형 보간 경계, 끝까지 안 내려가면 null', () => {
     const e = beamEdges(rows)
-    // 첫 칸이 −6 보다 작아지는 곳: 70° (−7 dB) → 60° 와 70° 사이 보간 = 60°
+    // 첫 칸이 −6 보다 작아지는 곳: 65° (−6.5 dB) → 60° (−6.0) 와 65° 사이 보간 = 60°
     expect(e.plus[0]).toBeCloseTo(60, 12)
     expect(e.minus[0]).toBeCloseTo(-60, 12)
     expect(beamWidth(e.plus[0], e.minus[0])).toBeCloseTo(120, 12)
@@ -48,11 +48,36 @@ describe('에디터 기본 회전 중심 · 계산', () => {
     const L = TWO_WAY_SEALED.listening.position
     expect(ax.forward).toEqual([L[0] - ax.center[0], L[1] - ax.center[1], L[2] - ax.center[2]])
   })
-  it('계산 결과: 70 방향 지도 37줄, 문제 있는 장면은 계산 안 함', () => {
+  it('계산 결과: 지도 73줄 (5°), 문제 있는 장면은 계산 안 함', () => {
     const r = computeDirectivity({ id: 1, scene: TWO_WAY_SEALED })
     if (!r.ok) throw new Error(r.problems.join())
-    expect(r.spin.horizontalMap.length).toBe(37)
+    expect(r.spin.horizontalMap.length).toBe(MAP_ANGLES.length)
     const bad = computeDirectivity({ id: 2, scene: { ...TWO_WAY_SEALED, driverModels: [] } })
     expect(bad.ok).toBe(false)
+  })
+
+  it('두 단계: coarse 는 곡선·10° 줄이 fine 과 같고 5° 줄만 보간, 같은 id 의 fine = 한 번에 계산한 fine (비트 단위)', () => {
+    const calc = createDirectivityComputer()
+    const coarse = calc({ id: 7, scene: TWO_WAY_SEALED, detail: 'coarse' })
+    const fine = calc({ id: 7, scene: TWO_WAY_SEALED, detail: 'fine' })
+    const once = computeDirectivity({ id: 1, scene: TWO_WAY_SEALED })
+    if (!coarse.ok || !fine.ok || !once.ok) throw new Error('계산 실패')
+    expect(coarse.detail).toBe('coarse')
+    expect(fine.detail).toBe('fine')
+    // 곡선은 CTA 10° 점만 쓰므로 같음
+    expect(coarse.spin.soundPower).toEqual(fine.spin.soundPower)
+    expect(coarse.spin.listeningWindow).toEqual(fine.spin.listeningWindow)
+    MAP_ANGLES.forEach((a, j) => {
+      if (a % 10 === 0) expect(coarse.spin.verticalMap[j]).toEqual(fine.spin.verticalMap[j])
+      else {
+        // 5° 줄 = 이웃 10° 두 줄의 dB 평균
+        const lo = fine.spin.verticalMap[j - 1]
+        const hi = fine.spin.verticalMap[j + 1]
+        coarse.spin.verticalMap[j].forEach((x, i) => expect(x).toBeCloseTo((lo[i] + hi[i]) / 2, 12))
+      }
+    })
+    // 점 기억을 다시 써도 결과는 처음부터 계산한 것과 같음
+    expect(fine.spin.verticalMap).toEqual(once.spin.verticalMap)
+    expect(fine.spin.horizontalMap).toEqual(once.spin.horizontalMap)
   })
 })

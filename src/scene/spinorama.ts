@@ -27,8 +27,12 @@ import type { Vec3 } from './types'
 
 /** 궤도 각도 [°] −170…180 (36개) */
 export const ORBIT_ANGLES: readonly number[] = Array.from({ length: 36 }, (_, i) => -170 + 10 * i)
-/** 지향성 지도 각도 [°] −180…180 (37개) */
-export const MAP_ANGLES: readonly number[] = Array.from({ length: 37 }, (_, i) => -180 + 10 * i)
+/**
+ * 지향성 지도 각도 [°] −180…180, 5° 간격 (73개). CTA 곡선은 10° (SPIN_POINTS) 그대로.
+ * 10° 면 교차 대역의 좁은 수직 로브·영점이 칸 사이에 숨어 −6 dB 경계가 계단처럼 꺾여 보였다.
+ */
+export const MAP_STEP_DEG = 5
+export const MAP_ANGLES: readonly number[] = Array.from({ length: 360 / MAP_STEP_DEG + 1 }, (_, i) => -180 + MAP_STEP_DEG * i)
 
 /** CTA-2034-A 음향 파워 가중치: 축에서 벌어진 각 0, 10, …, 90° (100…180° 는 180° − θ 와 같음) */
 export const SP_WEIGHTS: readonly number[] = [
@@ -88,6 +92,16 @@ export interface SpinoramaOptions {
   readonly field?: FieldOptions
   /** 측정 거리 [m]. 기본 2 */
   readonly distance?: number
+  /**
+   * 지도 세밀도. fine (기본) = 5° 줄마다 음장 계산, coarse = CTA 10° 점만 계산하고 사이 5° 줄은 dB 선형 보간
+   * (빠른 첫 그림용 — 곡선·DI 는 둘이 같다)
+   */
+  readonly mapDetail?: 'fine' | 'coarse'
+  /**
+   * 점별 |p|²·r² 기억 (coarse → fine 두 단계에서 이미 계산한 점을 다시 쓰려고).
+   * 같은 sol·center·forward·up·field·distance 에서만 같은 Map 을 넘길 것.
+   */
+  readonly pointCache?: Map<string, Float64Array>
 }
 
 export interface Spinorama {
@@ -152,15 +166,20 @@ export function spinorama(sol: SceneSolution, options: SpinoramaOptions): Spinor
   // 1 m 환산 (역제곱): |p|²·r²
   const r2 = r * r
 
-  const p2 = new Map<string, Float64Array>()
-  for (const p of SPIN_POINTS) {
+  // 점별 |p|²·r² — CTA 70 점 + 지도용 촘촘한 각도는 필요할 때 계산해 기억
+  const p2 = options.pointCache ?? new Map<string, Float64Array>()
+  const get = (p: SpinPoint): Float64Array => {
+    const key = keyOf(p)
+    const hit = p2.get(key)
+    if (hit) return hit
     const d = spinDirection(frame, p)
     const f = sceneField(sol, [c[0] + r * d[0], c[1] + r * d[1], c[2] + r * d[2]], field)
     const e = new Float64Array(nf)
     for (let i = 0; i < nf; i++) e[i] = (f.re[i] * f.re[i] + f.im[i] * f.im[i]) * r2
-    p2.set(keyOf(p), e)
+    p2.set(key, e)
+    return e
   }
-  const get = (p: SpinPoint) => p2.get(keyOf(p)) as Float64Array
+  for (const p of SPIN_POINTS) get(p)
 
   /** 에너지 평균 (가중치 없으면 산술) */
   const mean = (pts: readonly SpinPoint[], w?: (p: SpinPoint) => number) => {
@@ -194,8 +213,12 @@ export function spinorama(sol: SceneSolution, options: SpinoramaOptions): Spinor
   const spDb = db(sp)
   const mapOf = (orbit: Orbit) =>
     MAP_ANGLES.map((a) => {
-      const e = get({ orbit, angle: a })
-      return e.map((x, i) => 10 * Math.log10(x / on[i]))
+      const row = (deg: number) => get({ orbit, angle: deg }).map((x, i) => 10 * Math.log10(x / on[i]))
+      if (options.mapDetail !== 'coarse' || a % 10 === 0) return row(a)
+      // 10° 두 줄 사이 dB 평균 (5° 는 정확히 가운데)
+      const lo = row(a - 5)
+      const hi = row(a + 5)
+      return lo.map((x, i) => (x + hi[i]) / 2)
     })
 
   return {

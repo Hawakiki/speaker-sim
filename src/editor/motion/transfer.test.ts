@@ -7,6 +7,8 @@ import { STANDARD_AIR as air } from '../../sim/air'
 import { logFrequencies } from '../../sim/sweep'
 import { prTuningFrequency } from '../../sim/systems/passiveRadiator'
 import { portLineTuningFrequency } from '../../sim/systems/vented'
+import { ROOM_PRESETS } from '../room/presets'
+import { applyRoomPreset } from '../room/roomOps'
 import { motionElements, motionSpectra, type MotionSpectrum } from './transfer'
 import { MOTION_PR, MOTION_PR_PARAMS, MOTION_VENTED } from './testScenes'
 
@@ -80,6 +82,17 @@ describe('변위 전달 크기 = SceneResponse 규약', () => {
         }
       }
     }
+  })
+
+  it('방이 있어도 변위는 같다 (방은 원거리 반사만 — 드라이버 부하·회로 불변, 방 듣기 "방 안"/"방 없이" 경로 공통)', () => {
+    const roomed = applyRoomPreset(MOTION_VENTED, ROOM_PRESETS[0])
+    expect(roomed.room).toBeDefined()
+    const a = motionSpectra(MOTION_VENTED, F, air)
+    const b = motionSpectra(roomed, F, air)
+    a.forEach((s, j) => {
+      expect(Array.from(b[j].re)).toEqual(Array.from(s.re))
+      expect(Array.from(b[j].im)).toEqual(Array.from(s.im))
+    })
   })
 
   it('요소 목록: 동축 HF·안쪽 드라이버 포함, 바깥 면 없는 요소는 exposed = false', () => {

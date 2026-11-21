@@ -99,7 +99,8 @@ function circularIrs(scene: SpeakerScene, fs: number, n: number, preDelay: numbe
 export function motionFilters(scene: SpeakerScene, o: MotionFilterOptions): MotionFilterSet {
   const { fs, preDelay } = o
   const maxN = o.maxN ?? MOTION_MAX_N
-  let n = o.n
+  // 방 모드 IR 은 N 이 매우 크다 (긴 잔향) — 움직임은 앞 지연만 같으면 되므로 상한에서 시작
+  let n = Math.min(o.n, maxN)
   for (;;) {
     const r = circularIrs(scene, fs, n, preDelay)
     const tail = Math.max(-300, ...r.irs.map(motionTailDb))

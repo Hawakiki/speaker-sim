@@ -3,12 +3,14 @@
  *
  *   input ─┬─ [지금 설계 IR] ─ sel.current ─┐
  *          ├─ [고정한 설계 IR] ─ sel.snapshot ┼─ output ─ (destination)
- *          ├─ [평탄 기준 IR] ─ sel.flat ──────┘      └─ 계기 (출력 피크)
+ *          ├─ [평탄 기준 IR] ─ sel.flat ──────┤      └─ 계기 (출력 피크)
+ *          ├─ [같은 설계 방 없이] ─ sel.dry ───┘   (방 모드만)
  *          └─ meterIn (× k_v [V/FS]) ─┬─ [계기 필터 IR …] ─ 계기 워크릿 (편심·포트 속도·앰프 V·A)
  *                                     └─ [움직임 IR …] (모노) ─ 움직임 워크릿 (블록별 순간 변위 → 3D)
  *
- * - 세 경로를 늘 같이 돌리고 (같은 앞 지연 → 시간 정렬) 선택은 이득 자동화 (샘플 단위 정확) 로 짧게 교차 페이드.
- * - IR 교체: 경로마다 컨볼버 두 개를 번갈아 쓴다. 새 IR 은 쉬는 쪽에 넣고 교차 페이드 → 끊김·딸깍 없음.
+ * - 경로를 늘 같이 돌리고 (같은 앞 지연 → 시간 정렬) 선택은 이득 자동화 (샘플 단위 정확) 로 짧게 교차 페이드.
+ * - IR 교체: 경로마다 컨볼버 두 개를 번갈아 쓴다. 새 IR 은 쉬는 쪽에 넣고 교차 페이드 (긴 IR 은 길게, swapFade) →
+ *   끊김·딸깍 없음. 페이드가 끝나면 쉬는 쪽은 떼어 낸다.
  * - ConvolverNode.normalize = false (IR 의 물리 크기 그대로). 모노 IR 이라 스테레오 입력은 L/R 각각 같은 IR.
  * 출처 (패턴): music-player/src/lib/player/audio-nodes.ts smoothParam — 예약을 끝까지 정리해 노드가 쉬게 한다.
  */
@@ -60,36 +62,75 @@ class SwapConvolver {
     this.slots = [slot(), slot()]
   }
 
-  /** 새 IR 로 교차 페이드 (처음이면 바로) */
-  set(data: Float32Array, fade = SWAP_FADE_S): void {
+  private gen = 0
+  private releaseTimer = 0
+
+  private drop(slot: { conv: ConvolverNode | null }): void {
+    if (!slot.conv) return
+    this.input.disconnect(slot.conv)
+    slot.conv.disconnect()
+    slot.conv = null
+  }
+
+  /**
+   * 새 IR 로 교차 페이드 (처음이면 바로). fade 기본 = swapFade(IR 길이).
+   * 페이드가 끝나면 쉬는 컨볼버를 떼어 낸다 (경로마다 늘 컨볼버 하나만 돈다 → 긴 실내 IR 에서 CPU·메모리 절반).
+   */
+  set(data: Float32Array, fade = swapFade(data.length / this.ctx.sampleRate)): void {
     const now = this.ctx.currentTime
     const first = this.slots[this.active].conv === null
     const idle = first ? this.active : 1 - this.active
     const s = this.slots[idle]
-    if (s.conv) {
-      this.input.disconnect(s.conv)
-      s.conv.disconnect()
-    }
+    this.drop(s)
     s.conv = convolver(this.ctx, data)
     this.input.connect(s.conv)
     s.conv.connect(s.gain)
+    const gen = ++this.gen
+    window.clearTimeout(this.releaseTimer)
     if (first) {
       s.gain.gain.cancelScheduledValues(now)
       s.gain.gain.setValueAtTime(1, now)
       return
     }
-    rampParam(this.slots[this.active].gain.gain, 0, now, fade)
+    const old = this.slots[this.active]
+    rampParam(old.gain.gain, 0, now, fade)
     rampParam(s.gain.gain, 1, now, fade)
     this.active = idle
+    this.releaseTimer = window.setTimeout(() => {
+      if (gen === this.gen) this.drop(old)
+    }, (fade + 0.1) * 1000)
+  }
+
+  /** IR 없음 (소리 없음, 컨볼버도 뗌) */
+  clear(fade = SWAP_FADE_S): void {
+    const a = this.slots[this.active]
+    if (!a.conv) return
+    const gen = ++this.gen
+    rampParam(a.gain.gain, 0, this.ctx.currentTime, fade)
+    window.clearTimeout(this.releaseTimer)
+    this.releaseTimer = window.setTimeout(() => {
+      if (gen !== this.gen) return
+      for (const s of this.slots) this.drop(s)
+    }, (fade + 0.1) * 1000)
   }
 
   dispose(): void {
+    window.clearTimeout(this.releaseTimer)
     for (const s of this.slots) {
       s.conv?.disconnect()
       s.gain.disconnect()
     }
     this.out.disconnect()
   }
+}
+
+/**
+ * IR 교체 교차 페이드 길이 [s] = max(SWAP_FADE_S, min(0.5, IR 길이/2)).
+ * 새 컨볼버는 연결한 뒤부터의 입력만 알아서 잔향이 IR 길이만큼 걸려 차오른다 → 실내 IR (≈ 1 s) 은 옛 컨볼버를
+ * 그동안 겹쳐 두어 꼬리가 끊기거나 울림이 잠깐 줄지 않게 한다 (두 IR 은 같은 입력·비슷한 응답이라 선형 교차).
+ */
+export function swapFade(irSeconds: number): number {
+  return Math.max(SWAP_FADE_S, Math.min(0.5, irSeconds / 2))
 }
 
 /** 계기 한 묶음 (선택한 설계의 필터) */
@@ -147,6 +188,7 @@ export class ListenGraph {
       current: new SwapConvolver(ctx, this.input),
       snapshot: new SwapConvolver(ctx, this.input),
       flat: new SwapConvolver(ctx, this.input),
+      dry: new SwapConvolver(ctx, this.input),
     }
     for (const id of PATHS) {
       this.paths[id].out.gain.value = 0
@@ -169,6 +211,11 @@ export class ListenGraph {
   /** 경로 IR 교체 (디지털 배율 곱한 값) */
   setIr(path: PathId, data: Float32Array): void {
     this.paths[path].set(data)
+  }
+
+  /** 경로 비우기 (예: 방 모드를 끄면 "방 없이" 경로) */
+  clearIr(path: PathId): void {
+    this.paths[path].clear()
   }
 
   /** 선택 + 경로 이득: 선택한 경로만 gains[id], 나머지 0 (짧은 교차 페이드) */

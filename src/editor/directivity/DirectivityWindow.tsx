@@ -39,6 +39,7 @@ export function DirectivityWindow(p: Props) {
                   ? '계산할 수 없습니다'
                   : '계산 중…'}
               {last && st.busy ? ' · 다시 계산 중…' : ''}
+              {st.refining ? ' · 지도를 5° 간격으로 다듬는 중…' : ''}
               {h.button}
             </p>
             {h.panel}

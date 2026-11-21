@@ -44,7 +44,8 @@ const SCALE_OPTIONS = MOTION_SCALES.map((s) => ({ value: String(s), label: SCALE
 
 export function MotionPanel(p: Props) {
   const settings = useSyncExternalStore(subscribeMotion, getMotionSettings)
-  const want = p.selected === 'current' ? p.current : p.selected === 'snapshot' ? p.snapshot : null
+  // 방 없이 (dry) = 같은 설계: 방은 드라이버 부하를 바꾸지 않아 (원거리 반사만) 진동판 변위는 지금 설계와 같다
+  const want = p.selected === 'current' || p.selected === 'dry' ? p.current : p.selected === 'snapshot' ? p.snapshot : null
   const motion = useMotionFilters(p.scene, p.current, want, settings.enabled)
   const result = motion.result
   const audio = p.audio
@@ -88,7 +89,7 @@ export function MotionPanel(p: Props) {
           ? '움직임 계산 중…'
           : wired === false
             ? '움직임을 켤 수 없습니다 (이 브라우저가 오디오 워크릿을 지원하지 않음).'
-            : `${result.elements.map((e) => e.label).join(' · ')} 움직임을 보여 줍니다 (${p.selected === 'current' ? '지금 설계' : '고정한 설계'}).`
+            : `${result.elements.map((e) => e.label).join(' · ')} 움직임을 보여 줍니다 (${p.selected === 'snapshot' ? '고정한 설계' : '지금 설계'}).`
   // 자주 바뀌는 숫자는 낭독 영역 밖에
   const stats =
     settings.enabled && result && p.selected !== 'flat'

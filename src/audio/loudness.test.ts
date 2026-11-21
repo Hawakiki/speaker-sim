@@ -99,6 +99,28 @@ describe('스펙트럼 음량 (Welch)', () => {
     expect(Math.abs(timeDb - specDb)).toBeLessThan(0.1)
   })
 
+  it('긴 IR (방 모드처럼 좁은 봉우리, 2 s): 칸 평균 스펙트럼 합 = 시간 영역 ±0.3 dB', () => {
+    // 모드 40 개 (30–300 Hz, δ = 3 /s → 반전력 폭 ≈ 1 Hz ≪ Welch 칸 5.9 Hz) + 직접음. 음원은 저역이 큰 잡음.
+    // 허용오차: Welch 분산 (≈ 120 구간) 이 저역 몇 칸에 몰린 에너지에서 ≈ 0.1–0.2 dB + 과도 구간
+    const fs = 48000
+    const len = 2 * fs
+    const ir = new Float64Array(len)
+    ir[0] = 0.3
+    const r = rng(5)
+    for (let m = 0; m < 40; m++) {
+      const f = 30 + 270 * (r() + 0.5)
+      const a = 0.02 * (r() + 0.5)
+      const ph = 2 * Math.PI * r()
+      for (let i = 0; i < len; i++) ir[i] += a * Math.exp((-3 * i) / fs) * Math.cos((2 * Math.PI * f * i) / fs + ph)
+    }
+    const x = tiltedNoise(fs * 16, 13)
+    const y = fftConvolve(x, ir).subarray(ir.length, x.length)
+    const timeDb = 10 * Math.log10(kWeightedMeanSquare([y], fs))
+    const p = welchPsd([x.subarray(ir.length)])
+    const specDb = 10 * Math.log10(filteredKMeanSquare(p, powerOnGrid(ir), fs))
+    expect(Math.abs(timeDb - specDb)).toBeLessThan(0.3)
+  })
+
   it('음량 맞춤 이득: 단순 감쇠는 정확한 역수, 피크 필터는 맞춘 뒤 K 음량이 같아짐', () => {
     const fs = 48000
     const x = tiltedNoise(fs * 6, 11)
