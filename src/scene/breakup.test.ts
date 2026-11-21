@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { STANDARD_AIR as air } from '../sim/air'
 import { besselJ, struveH1 } from '../sim/special'
 import { driverFromTS, movingMassWithoutAir, type Driver } from '../sim/driver'
-import { breakupFrequency, breakupPeak, diaphragmMass, driverTwoMass, withBreakup } from '../sim/materials'
+import { diaphragmMass, driverRingChain, ringModeFrequencies, ringPeak, withBreakup } from '../sim/materials'
 import { pistonR1X1 } from '../sim/radiation'
 import { logFrequencies } from '../sim/sweep'
 import { simulateClosedBox } from '../sim/systems/closedBox'
@@ -23,8 +23,10 @@ function libDriver(m: DriverModel): Driver {
   return m.material ? withBreakup(d, { ...m.material, shape: m.geometry.diaphragm }, air) : d
 }
 
-const fbu = (m: DriverModel) => breakupFrequency(driverTwoMass(libDriver(m), air)!)
-const peakDb = (m: DriverModel) => breakupPeak(driverTwoMass(libDriver(m), air)!).db
+/** 회로에 들어간 링 사다리의 첫 모드 [Hz] / 자유 사다리 첫 봉우리 [dB] */
+const firstMode = (d: Driver) => ringModeFrequencies(driverRingChain(d, air)!, 1)[0]
+const fbu = (m: DriverModel) => firstMode(libDriver(m))
+const peakDb = (m: DriverModel) => ringPeak(driverRingChain(libDriver(m), air)!).db
 
 function rigid(s: SpeakerScene): SpeakerScene {
   return {
@@ -80,9 +82,16 @@ describe('라이브러리 진동판', () => {
     expect(fbu(kev)).toBeLessThan(5000)
   })
 
-  it('봉우리 높이: 금속·다이아몬드는 날카롭고 (≥ +7 dB), 종이·PP·실크는 완만 (≤ +4 dB)', () => {
-    for (const id of ['al165', 'tw25', 'be25', 'dm25', 'ti25']) expect(peakDb(model(id)), id).toBeGreaterThan(7)
-    for (const id of ['pb165', 'sb1000', 'md75', 'wf380', 'lw130']) expect(peakDb(model(id)), id).toBeLessThan(4)
+  /*
+   * 링 모델: 테두리 손실이 서라운드 쪽에 몰려 첫 모드 (변형이 코일 근처) 는 거의 재질 η 만 받는다 →
+   * 종이·PP 도 자유 사다리 봉우리 ≈ +4~6 dB (2질량 시절 ≤ +4). 금속·세라믹·다이아몬드는 ≥ +10 dB 로 여전히 3 dB 이상 높다.
+   */
+  it('봉우리 높이: 금속·다이아몬드는 날카롭고 (≥ +9 dB), 종이·PP·실크는 완만 (≤ +6.5 dB, 금속보다 3 dB 이상 낮음)', () => {
+    const hard = ['al165', 'tw25', 'be25', 'dm25', 'ti25'].map((id) => peakDb(model(id)))
+    const soft = ['pb165', 'sb1000', 'md75', 'wf380', 'lw130'].map((id) => peakDb(model(id)))
+    for (const x of hard) expect(x).toBeGreaterThan(9)
+    for (const x of soft) expect(x).toBeLessThan(6.5)
+    expect(Math.max(...soft) + 3).toBeLessThan(Math.min(...hard))
     // 다이아몬드: 손실이 가장 작아 가장 날카로움
     expect(peakDb(model('dm25'))).toBeGreaterThan(peakDb(model('be25')))
   })
@@ -94,8 +103,8 @@ describe('라이브러리 진동판', () => {
     const hf = sceneHfDriver(s, coax, air)!
     expect(lf.breakup).toBeDefined()
     expect(hf.breakup).toBeDefined()
-    expect(breakupFrequency(driverTwoMass(hf, air)!)).toBeGreaterThan(40000)
-    const lfF = breakupFrequency(driverTwoMass(lf, air)!)
+    expect(firstMode(hf)).toBeGreaterThan(40000)
+    const lfF = firstMode(lf)
     expect(lfF).toBeGreaterThan(7000)
     expect(lfF).toBeLessThan(11000)
   })
@@ -166,17 +175,16 @@ describe('고주파 (40~50 kHz) 수치 안정', () => {
     }
   })
 
-  it('다이아몬드 돔 봉우리 (≈ 65 kHz, Q ≈ 30) 도 80 kHz 까지 회로 = 자유 2질량 예측 (봉우리 주파수 ±2 %)', () => {
+  it('다이아몬드 돔 봉우리 (≈ 65 kHz, Q ≈ 30) 도 80 kHz 까지 회로 = 자유 링 사다리 예측 (봉우리 주파수 ±2 %)', () => {
     const d = libDriver(model('dm25'))
     const { breakup: _b, ...rd } = d
-    const t = driverTwoMass(d, air)!
     const f = logFrequencies(30000, 80000, 400)
     const a = simulateClosedBox({ driver: d, Vb: null }, f, air)
     const b = simulateClosedBox({ driver: rd, Vb: null }, f, air)
     let k = 0
     for (let i = 0; i < f.length; i++) if (a.splDb[i] - b.splDb[i] > a.splDb[k] - b.splDb[k]) k = i
-    // 남는 차이: 방사 질량·저항이 m2 에 실림 (ka ≈ 20 → 작음)
-    expect(Math.abs(f[k] / breakupPeak(t).f - 1)).toBeLessThan(0.02)
+    // 남는 차이: 방사 질량·저항이 링에 실림 (ka ≈ 20 → 작음)
+    expect(Math.abs(f[k] / ringPeak(driverRingChain(d, air)!).f - 1)).toBeLessThan(0.02)
   })
 
   it('장면 시뮬레이션 기본 스윕은 그대로 (호출자가 넘긴 주파수만 계산)', () => {
