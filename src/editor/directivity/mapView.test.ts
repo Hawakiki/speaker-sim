@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MAP_ANGLES } from '../../scene/spinorama'
 import { TWO_WAY_SEALED } from '../../scene/examples'
-import { computeDirectivity, spinAxes } from './compute'
+import { computeDirectivity, createDirectivityComputer, spinAxes } from './compute'
 import { beamEdges, beamWidth, binLabel, mapBin, MAP_BINS, nearestIndex } from './mapView'
 import { wayCenter, autoReference } from '../listenOps'
 
@@ -54,5 +54,30 @@ describe('에디터 기본 회전 중심 · 계산', () => {
     expect(r.spin.horizontalMap.length).toBe(MAP_ANGLES.length)
     const bad = computeDirectivity({ id: 2, scene: { ...TWO_WAY_SEALED, driverModels: [] } })
     expect(bad.ok).toBe(false)
+  })
+
+  it('두 단계: coarse 는 곡선·10° 줄이 fine 과 같고 5° 줄만 보간, 같은 id 의 fine = 한 번에 계산한 fine (비트 단위)', () => {
+    const calc = createDirectivityComputer()
+    const coarse = calc({ id: 7, scene: TWO_WAY_SEALED, detail: 'coarse' })
+    const fine = calc({ id: 7, scene: TWO_WAY_SEALED, detail: 'fine' })
+    const once = computeDirectivity({ id: 1, scene: TWO_WAY_SEALED })
+    if (!coarse.ok || !fine.ok || !once.ok) throw new Error('계산 실패')
+    expect(coarse.detail).toBe('coarse')
+    expect(fine.detail).toBe('fine')
+    // 곡선은 CTA 10° 점만 쓰므로 같음
+    expect(coarse.spin.soundPower).toEqual(fine.spin.soundPower)
+    expect(coarse.spin.listeningWindow).toEqual(fine.spin.listeningWindow)
+    MAP_ANGLES.forEach((a, j) => {
+      if (a % 10 === 0) expect(coarse.spin.verticalMap[j]).toEqual(fine.spin.verticalMap[j])
+      else {
+        // 5° 줄 = 이웃 10° 두 줄의 dB 평균
+        const lo = fine.spin.verticalMap[j - 1]
+        const hi = fine.spin.verticalMap[j + 1]
+        coarse.spin.verticalMap[j].forEach((x, i) => expect(x).toBeCloseTo((lo[i] + hi[i]) / 2, 12))
+      }
+    })
+    // 점 기억을 다시 써도 결과는 처음부터 계산한 것과 같음
+    expect(fine.spin.verticalMap).toEqual(once.spin.verticalMap)
+    expect(fine.spin.horizontalMap).toEqual(once.spin.horizontalMap)
   })
 })
