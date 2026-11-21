@@ -1,0 +1,228 @@
+import type { Severity } from './types'
+
+/*
+ * 현실성 규칙 표 (데이터). 평가 함수(evaluate.ts)는 여기 숫자만 읽는다.
+ *
+ * 범위 표기: common = 흔한 범위 (밖이면 minor), plausible = 만들 수는 있는 범위 (밖이면 major).
+ * 'impossible' 은 물리적 모순일 때만 쓴다 (공기 부하 > Mms, 처짐 ≥ Xmax, 지름 대비 불가능한 편심 등).
+ * 극단값이라도 만들 수 있으면 major 까지만.
+ *
+ * 출처 성격: 공개 데이터시트 T/S 값들의 대략적 분포 (가정용·PA·카오디오 드라이버, 제조사 PR),
+ * 교과서 식 (Small 1972/1973, Beranek), 그리고 업계 경험칙. 정확한 통계가 아니라 "자릿수가 맞는지" 를 보는 표.
+ */
+
+/** 진동판 유효 지름 d = 2√(Sd/π) 로 나눈 크기 등급 */
+export type SizeClass = 'tweeter' | 'midrange' | 'woofer' | 'subwoofer'
+
+/**
+ * 크기 등급 경계 [m] (유효 지름).
+ *   < 4 cm: 돔 트위터 (Sd ≲ 12 cm²)
+ *   < 10 cm: 미드레인지·소형 풀레인지 (3~4")
+ *   < 22 cm: 5~10" 우퍼 (6.5" ≈ 13 cm, 8" ≈ 17 cm, 10" ≈ 20.5 cm)
+ *   그 이상: 12" 이상 서브우퍼
+ */
+export const SIZE_CLASS_LIMITS: readonly (readonly [SizeClass, number])[] = [
+  ['tweeter', 0.04],
+  ['midrange', 0.1],
+  ['woofer', 0.22],
+  ['subwoofer', Infinity],
+]
+
+export const SIZE_CLASS_LABEL: Readonly<Record<SizeClass, string>> = {
+  tweeter: '트위터',
+  midrange: '미드레인지',
+  woofer: '우퍼',
+  subwoofer: '서브우퍼',
+}
+
+export interface Range {
+  /** 흔한 범위 [lo, hi] — 밖이면 minor */
+  readonly common: readonly [number, number]
+  /** 만들 수 있는 범위 [lo, hi] — 밖이면 major */
+  readonly plausible: readonly [number, number]
+}
+
+type BySize = Readonly<Record<SizeClass, Range>>
+
+/** 심각도별 감점. info 0 */
+export const PENALTY: Readonly<Record<Severity, number>> = { info: 0, minor: 5, major: 15, impossible: 40 }
+
+/**
+ * 등급 경계 (점수 ≥ 값).
+ *   85: minor 3개까지 (흔치 않은 값이 두세 개 있는 실제 제품도 많다)
+ *   60: major 1개 + minor 몇 개
+ *   30: major 3개 이상이 쌓이면 비현실적
+ * 그리고 최악 심각도가 등급 상한을 정한다: major 하나라도 있으면 '비현실적' 이하, impossible 이면 '불가능'.
+ * (가짜 부품 하나가 설계 전체를 가짜로 만든다 — 점수는 작은 문제의 누적을 보여 줌)
+ */
+export const GRADE_LIMITS = { realistic: 85, doubtful: 60, unrealistic: 30 } as const
+
+export const RULES = {
+  /**
+   * 드라이버 진동계 면밀도 Mms/Sd [kg/m²] (Mms 는 T/S 식 Mms = 1/(ωs²·Cms), Cms = Vas/(ρc²Sd²), 공기 부하 포함).
+   * 예: 25 mm 돔 0.3 g/4.9 cm² ≈ 0.6, 6.5" 페이퍼 콘 15~25 g/132 cm² ≈ 1.1~1.9, 12" 카 서브 400 g/480 cm² ≈ 8.
+   * 원안 0.2~10 (흔함 0.5~4) 을 크기별로 나눔: 큰 콘은 강성 때문에 두껍고 무겁다.
+   */
+  driverMass: {
+    tweeter: { common: [0.15, 1.5], plausible: [0.08, 4] },
+    midrange: { common: [0.4, 3], plausible: [0.15, 8] },
+    woofer: { common: [0.7, 6], plausible: [0.25, 15] },
+    subwoofer: { common: [1.5, 10], plausible: [0.5, 20] },
+  } satisfies BySize,
+
+  /**
+   * Fs [Hz]. 원안 (우퍼 15~100, 트위터 400~2000) 을 4등급으로.
+   * 트위터 하한을 300 으로 내림: 넓은 롤 서라운드 돔 (Fs 500~700) 과 큰 돔·링 라디에이터 (Fs 300~500) 가 있다.
+   */
+  driverFs: {
+    tweeter: { common: [450, 2000], plausible: [250, 4000] },
+    midrange: { common: [45, 250], plausible: [25, 600] },
+    woofer: { common: [20, 75], plausible: [12, 150] },
+    subwoofer: { common: [14, 45], plausible: [7, 80] },
+  } satisfies BySize,
+
+  /**
+   * Qms. 원안 1~20 (흔함 2~10). 페로플루이드 돔 트위터는 0.5~3 이 정상이라 따로 둠.
+   * 초저손실 서스펜션 (Qms 15~25) 은 일부 하이엔드·PA 우퍼에 있음.
+   */
+  driverQms: {
+    tweeter: { common: [0.5, 6], plausible: [0.3, 15] },
+    midrange: { common: [1.5, 12], plausible: [0.7, 25] },
+    woofer: { common: [2, 15], plausible: [0.8, 30] },
+    subwoofer: { common: [2, 15], plausible: [0.8, 30] },
+  } satisfies BySize,
+
+  /**
+   * Qes. 원안 0.15~3. 0.15 미만은 Bl²/Re 가 극단적이어야 함 (Qes = ωs·Mms·Re/Bl²).
+   * 흔함은 0.2~1.2: 혼 로딩 PA 우퍼 0.15~0.25, 작은 풀레인지 0.5~1.
+   */
+  driverQes: { common: [0.2, 1.2], plausible: [0.1, 4] } satisfies Range,
+
+  /**
+   * 기준 효율 η₀ [%] = 4π²·Fs³·Vas/(c³·Qes) (Small 1972). 콘 직접방사.
+   * 가정용 0.1~1 %, PA 15" 2~5 %. 5 % 를 넘는 직접방사 콘은 아주 드묾 (원안 "> 5 % 의심").
+   * 하한은 미니 스피커 (0.01 %) 까지 있어 minor 만.
+   */
+  driverEfficiency: { common: [0.03, 3], plausible: [0.005, 7] } satisfies Range,
+
+  /**
+   * 편심 비율 Xmax/d (한쪽 peak / 유효 지름). 6.5" 5 mm/13 cm ≈ 0.04, 롱스트로크 12" 카 서브 25~30 mm/25 cm ≈ 0.12.
+   * minor > 0.08, major > 0.13 (원안 0.12 부근), impossible > 0.25:
+   * 한쪽 편심이 지름의 1/4 이면 앞뒤 전체 행정이 반지름과 같음 — 서라운드·스파이더 폭이 진동판보다 커야 해 성립 안 함.
+   */
+  driverXmax: { minor: 0.08, major: 0.13, impossible: 0.25 },
+  /** PR 은 코일·자석 간극 제약이 없어 더 길게 움직임 (프리셋 ≈ 0.08~0.09) → 기준을 한 칸씩 올림 */
+  prXmax: { minor: 0.11, major: 0.17, impossible: 0.3 },
+
+  /**
+   * 코일 시정수 τ = Le/Re [s]. 트위터 ~10 µs, 6.5" 50~150 µs, 12~15" 서브 0.5~2 ms.
+   * 3 µs 미만 (큰 콘에 거의 0 인 Le) 또는 2 ms 초과는 minor, 6 ms 초과는 major.
+   * Re [Ω]: 1 Ω (카오디오 듀얼 코일 병렬) ~ 16 Ω 가 흔하고, 0.5 Ω 미만·100 Ω 초과는 스피커용으로 없음.
+   */
+  driverCoil: {
+    tau: { common: [3e-6, 2e-3], plausible: [0, 6e-3] },
+    Re: { common: [1.5, 16], plausible: [0.5, 100] },
+  } satisfies Record<string, Range>,
+
+  /**
+   * 유효 지름 / 프레임 지름. 콘 우퍼 0.7~0.85. 진동판이 프레임보다 크면 불가능.
+   * 0.92 초과는 서라운드·바스켓 자리가 거의 없어 major. 하한은 트위터 페이스플레이트 때문에 검사 안 함.
+   */
+  frameFit: { major: 0.92, impossible: 1 },
+
+  /**
+   * 정적 처짐 x = m·g·Cms (세로축 장착). m 은 공기 제외 질량 (공기 부하는 무게가 아님).
+   * 박스 안에서는 공기 강성 (정적 등온 P0·Sd²/Vb) 이 잠깐 중심을 잡아 주지만 박스는 천천히 새므로 (QL)
+   * 장기 정지 위치는 서스펜션 + 중력이 정한다 → 서스펜션 기준 판정.
+   * 비율 x/Xmax: minor ≥ 0.15, major ≥ 0.35, impossible ≥ 1 (가만히 둬도 선형 범위를 벗어남).
+   * 방향을 모르면 (폼) x/Xmax ≥ 0.1 일 때 info 만.
+   */
+  sag: { info: 0.1, minor: 0.15, major: 0.35, impossible: 1 },
+
+  /**
+   * 응답 편심 / Xmax (20 Hz 이상 최댓값). 선형 모델은 Xmax 를 넘어도 일그러지지 않는다.
+   * > 1 info, > 2 minor (기계적 한계 Xmech 는 보통 Xmax 의 1.5~2.5배 → 실제로는 부딪힘), > 4 major.
+   */
+  excursion: { info: 1, minor: 2, major: 4, fromHz: 20 },
+
+  /**
+   * PR Cms [m/N]. 6.5~10" 제조사 PR 대략 0.15~1.5 mm/N (원안 0.1~3, 흔함 0.2~1.5).
+   * 3 mm/N 초과는 만들 수는 있지만 처짐·흔들림·비선형 때문에 쓰지 않음 → major (impossible 아님).
+   */
+  prCms: { common: [0.15e-3, 1.5e-3], plausible: [0.05e-3, 3e-3] } satisfies Range,
+
+  /**
+   * PR Qms. 원안 2~30 (흔함 3~10). 손실 큰 고무·폼 서라운드로 1~2 도 가능 → minor.
+   * 0.7 미만은 PR 이 튜닝 부근 출력을 대부분 열로 버림 → major.
+   */
+  prQms: { common: [2, 30], plausible: [0.7, 60] } satisfies Range,
+
+  /**
+   * PR 면밀도 (Mmd + 추가 질량)/Sd [kg/m²]. PR 은 낮은 fp 를 위해 일부러 무겁게 만든다:
+   * 6.5" 30~150 g/132 cm² ≈ 2~11, 10" 150~600 g/330 cm² ≈ 5~18. 추가 질량 포함 ~30 까지.
+   */
+  prMass: { common: [1.5, 30], plausible: [0.4, 60] } satisfies Range,
+
+  /**
+   * 이득 포화 (info): fs,pr/fp = 1/√(1 + n·Vap/Vb). n·Vap/Vb 가 이 값을 넘으면
+   * PR 을 더 부드럽게 해도 fp 에 대한 노치 위치가 거의 안 바뀜 (원안 3~4배).
+   */
+  prVolume: { info: 4 },
+
+  /**
+   * PR 배제량 n·Sd,pr·Xmax,pr / (Sd·Xmax). 벤트 대신 PR 이 박스 공기를 내보내므로
+   * 튜닝 부근에서 PR 이 드라이버보다 많이 움직여야 함 → 1.5배 이상 권장, 1 미만이면 PR 이 먼저 바닥.
+   */
+  prDisplacement: { minor: 1.5, major: 1 },
+
+  /**
+   * 포트 맞춤.
+   *   관 부피 n·Sp·L 이 Vb 이상: impossible (관이 상자보다 큼), 25 % 초과: major (실제 박스는 훨씬 커야 함).
+   *   직관이 안 들어감: 관 + 안쪽 여유 (등가 지름) > 최대 내부 치수 → 꺾어야 함 (minor),
+   *   최대 치수의 2배 초과면 여러 번 꺾어야 함 (major). 치수를 모르면 황금비 상자로 추정 (info/minor).
+   */
+  portFit: { volumeMajor: 0.25, volumeImpossible: 1, bendMajor: 2, estimatedAspect: [0.618, 1, 1.618] },
+
+  /**
+   * 관 파이프 공명 f1 ≈ c/(2·Leff), Leff = L + 끝단 보정 (양끝 열린 관 1차 모드).
+   * 서브우퍼가 아닌데 f1 < 400 Hz 면 중역 공명이 포트로 샐 수 있음 → minor, < 1 kHz 는 info.
+   */
+  portPipe: { minorBelowHz: 400, infoBelowHz: 1000 },
+
+  /**
+   * 포트 공기 속도 peak [m/s]. 17 m/s (대략 음속 5 %) 경험칙 넘으면 바람 소리 (minor),
+   * 34 m/s (10 %) 넘으면 압축·소음이 커서 실제로 그 출력이 안 나옴 (major).
+   */
+  portVelocity: { minor: 17, major: 34 },
+
+  /**
+   * 흡음재 충전 밀도 [kg/m³]. 폴리에스터 4~16 (0.25~1 lb/ft³), 울 5~25, 유리섬유 10~50 (보드 24~48).
+   * plausible 상한은 손으로 눌러 담을 수 있는 정도. 섬유 부피 비율 fv > 0.5 면 섬유끼리 겹쳐야 해 불가능.
+   */
+  fillDensity: {
+    polyester: { common: [4, 16], plausible: [1, 40] },
+    wool: { common: [5, 25], plausible: [1, 60] },
+    fiberglass: { common: [8, 50], plausible: [2, 120] },
+    impossibleFiberFraction: 0.5,
+    /** 벤트형에서 이 비율을 넘게 채우면 포트 입구를 막음 (minor) */
+    ventedFractionMinor: 0.8,
+  },
+
+  /**
+   * 케이블. 단면적 [m²]: 가정용 0.5~6 mm², 카오디오 전원선 50 mm² 까지.
+   * 길이 [m]: 0.5~20 흔함. 선간 틈 (중심 거리 − 지름): 절연 두께 0.2 mm 미만이면 minor.
+   * 선간 거리 30 mm 초과 (사다리형 분리 배선) 는 있지만 드묾 → minor, 300 mm 초과 major.
+   */
+  cableSize: {
+    area: { common: [0.3e-6, 10e-6], plausible: [0.05e-6, 100e-6] },
+    length: { common: [0.3, 25], plausible: [0.05, 200] },
+    gapMin: 0.2e-3,
+    spacing: { common: [0, 0.03], plausible: [0, 0.3] },
+  },
+
+  /**
+   * 앰프 DF. 트랜지스터 50~1000, 진공관 1~20. DF < 0.5 는 전류 구동에 가까움 → minor.
+   * DF > 10000 은 앰프 단자 기준일 뿐 (케이블·코일 저항이 지배) → info, 감점 없음.
+   */
+  ampDamping: { minorBelow: 0.5, infoAbove: 1e4 },
+} as const

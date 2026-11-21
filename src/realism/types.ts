@@ -1,0 +1,185 @@
+import type { BoxFill } from '../sim/boxFill'
+import type { CableSpec } from '../sim/cable'
+import type { PortGeometry } from '../sim/systems/vented'
+
+/*
+ * 현실성 점수의 입력·출력 타입. UI 와 무관한 SI 값만 받는다 (폼·에디터가 같은 함수를 부름).
+ *
+ * 현실성 = "이 부품/설계가 물리적으로 만들어질 수 있고 흔한가".
+ * 실제로 존재하지만 효과가 없는 것(동결 처리, 7N 구리 등)은 현실성 감점이 아니다 — 그건 스캠 점수의 몫.
+ * 현실성 ≠ 좋은 소리: 흔한 부품으로 나쁜 소리를 낼 수도, 가짜 부품으로 좋은 숫자를 낼 수도 있다.
+ */
+
+/**
+ * 진동축 방향 (중력 기준).
+ *   horizontal: 앞/옆/뒷면 장착 — 중력이 진동축에 수직 → 축 방향 처짐 없음
+ *   vertical  : 윗면/아랫면 장착 (업·다운파이어링) — 자기 무게가 그대로 서스펜션을 누름
+ *   생략      : 모름 (폼 UI) → 처짐은 info 로 "세로면 x mm" 만 알림
+ */
+export type MountAxis = 'horizontal' | 'vertical'
+
+export interface RealismDriver {
+  /** [Ω] */
+  readonly Re: number
+  /** [H] (0 = 모델에서 끔 → 검사 생략) */
+  readonly Le: number
+  /** [Hz] */
+  readonly Fs: number
+  readonly Qms: number
+  readonly Qes: number
+  /** [m³] */
+  readonly Vas: number
+  /** [m²] */
+  readonly Sd: number
+  /** [m] (0 = 미지정 → 검사 생략) */
+  readonly Xmax: number
+  /** 프레임 바깥 지름 [m] (선택) */
+  readonly frameDiameter?: number
+  /** 진동축 방향 (선택) */
+  readonly axis?: MountAxis
+}
+
+export interface RealismPassiveRadiator {
+  /** [m²] */
+  readonly Sd: number
+  /** 공기 제외 진동 질량 [kg] */
+  readonly Mmd: number
+  /** [m/N] */
+  readonly Cms: number
+  readonly Qms: number
+  /** [kg] */
+  readonly addedMass: number
+  /** [m] (0 = 미지정) */
+  readonly Xmax: number
+  /** 같은 PR 개수 */
+  readonly count: number
+  readonly frameDiameter?: number
+  readonly axis?: MountAxis
+}
+
+export interface RealismBox {
+  /** 내부 순용적 [m³] */
+  readonly Vb: number
+  /** 내부 치수 [m] (선택). 없으면 포트 길이 검사는 추정 치수로 info/minor 만 */
+  readonly innerSize?: readonly [number, number, number]
+}
+
+/** 계산된 응답 일부 (선택). 배열은 freqs 와 같은 길이 */
+export interface RealismResponse {
+  /** [Hz] */
+  readonly freqs: Float64Array
+  /** 진동판 편심 peak [m] */
+  readonly excursionPeak?: Float64Array
+  /** PR 1개 편심 peak [m] */
+  readonly prExcursionPeak?: Float64Array
+  /** 포트 공기 속도 peak [m/s] */
+  readonly portVelocityPeak?: Float64Array
+}
+
+export interface RealismInput {
+  readonly driver?: RealismDriver
+  readonly box?: RealismBox
+  /** 벤트형일 때 (count 포함) */
+  readonly port?: PortGeometry
+  /** PR 형일 때 */
+  readonly pr?: RealismPassiveRadiator
+  readonly fill?: BoxFill
+  readonly cable?: CableSpec
+  readonly amp?: { readonly dampingFactor: number }
+  /** 구동 전압 [V RMS] (응답 판정 문구용) */
+  readonly Vg?: number
+  readonly response?: RealismResponse
+}
+
+/** info: 감점 없음 · minor: 흔치 않음 · major: 만들 수는 있어도 비현실적 · impossible: 물리적으로 성립 안 함 */
+export type Severity = 'info' | 'minor' | 'major' | 'impossible'
+
+/** 입력 필드 이름 (UI 가 입력칸으로 매핑). 'driver.Fs' 처럼 부품.필드 */
+export type RealismTarget =
+  | 'driver.Re'
+  | 'driver.Le'
+  | 'driver.Fs'
+  | 'driver.Qms'
+  | 'driver.Qes'
+  | 'driver.Vas'
+  | 'driver.Sd'
+  | 'driver.Xmax'
+  | 'driver.frameDiameter'
+  | 'box.Vb'
+  | 'port.diameter'
+  | 'port.length'
+  | 'port.count'
+  | 'pr.Sd'
+  | 'pr.Mmd'
+  | 'pr.Cms'
+  | 'pr.Qms'
+  | 'pr.addedMass'
+  | 'pr.Xmax'
+  | 'pr.count'
+  | 'pr.frameDiameter'
+  | 'fill.material'
+  | 'fill.density'
+  | 'fill.fraction'
+  | 'cable.material'
+  | 'cable.purity'
+  | 'cable.cryo'
+  | 'cable.area'
+  | 'cable.length'
+  | 'cable.spacing'
+  | 'amp.dampingFactor'
+  | 'amp.Vg'
+
+/** 규칙 종류 (설명창 하나에 대응) */
+export type RuleKind =
+  | 'driverMass'
+  | 'driverFs'
+  | 'driverQms'
+  | 'driverQes'
+  | 'driverEfficiency'
+  | 'xmaxRatio'
+  | 'driverCoil'
+  | 'frameFit'
+  | 'sag'
+  | 'excursion'
+  | 'prCms'
+  | 'prQms'
+  | 'prMass'
+  | 'prVolume'
+  | 'prDisplacement'
+  | 'portFit'
+  | 'portPipe'
+  | 'portVelocity'
+  | 'fillDensity'
+  | 'cableSize'
+  | 'cableExotic'
+  | 'ampDamping'
+
+export interface Finding {
+  /** 고유 id ('pr.cms.high' 등) */
+  readonly id: string
+  readonly rule: RuleKind
+  /** 대표 입력칸 */
+  readonly target: RealismTarget
+  /** 관련 입력칸 전부 (대표 포함, 계산값이면 그 재료들) */
+  readonly inputs: readonly RealismTarget[]
+  readonly severity: Severity
+  /** 판정한 값 (unit 단위) */
+  readonly value: number
+  readonly unit: string
+  /** 흔한 범위 (unit 단위). 없으면 null */
+  readonly typicalRange: readonly [number, number] | null
+  /** 쉬운 말 한두 문장 */
+  readonly message: string
+  /** 근거 (식과 값) */
+  readonly detail: string
+}
+
+export type Grade = '현실적' | '조금 의심' | '비현실적' | '불가능'
+
+export interface RealismReport {
+  /** 0~100 */
+  readonly score: number
+  readonly grade: Grade
+  /** 심각도 순 (impossible → info) */
+  readonly findings: readonly Finding[]
+}
