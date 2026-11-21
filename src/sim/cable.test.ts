@@ -198,3 +198,19 @@ describe('앰프 + 케이블 소스 임피던스', () => {
     expect(z.im).toBeCloseTo(zc.im, 14)
   })
 })
+
+describe('리츠선 묶음 내부 인덕턴스', () => {
+  const litz: CableSpec = { ...BASE, stranding: { kind: 'litz', strands: 100 } }
+
+  it('저주파 내부 인덕턴스 = μ0/8π·(1 + 1/n) (묶음 균일 전류 + 가닥 자체)', () => {
+    const w = 2 * Math.PI * 10
+    const L = conductorImpedancePerLength(litz, w).im / w
+    expect(L / ((MU0 / (8 * Math.PI)) * (1 + 1 / 100))).toBeCloseTo(1, 6)
+  })
+
+  it('1 kHz 에서 리츠선과 단선은 8 Ω 부하 레벨이 사실상 같다 (< 1e-4 dB)', () => {
+    const w = 2 * Math.PI * 1000
+    const level = (spec: CableSpec) => 20 * Math.log10(8 / cableSeriesImpedance(spec)(w).add(8).abs())
+    expect(Math.abs(level(litz) - level(BASE))).toBeLessThan(1e-4)
+  })
+})
