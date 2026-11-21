@@ -1008,6 +1008,85 @@ export const EDITOR_HELP = {
     effect: '그 주파수에서 앰프가 거의 합선을 봅니다. 전류가 크게 흘러 앰프 보호 회로가 끊거나 앰프가 망가질 수 있습니다.',
     typical: '공진 주파수는 1/(2π√(LC)) 입니다. 남는 저항은 코일 DCR 과 커패시터 ESR 의 합입니다.',
   },
+
+  // ---- 지향성 창 (src/scene/spinorama.ts) ----
+  dirOpen: {
+    term: '지향성',
+    full: '방향별 소리 창 열기 (Directivity window)',
+    plain: '스피커 둘레 70 방향으로 나가는 소리를 한 창에 모아 보여 줍니다.',
+    effect: '창을 열어 둔 동안만 계산합니다. 장면을 바꾸면 잠시 뒤 다시 계산합니다.',
+    typical: '방에서는 옆과 위아래로 나간 소리도 벽에 튀어 귀에 닿습니다.',
+  },
+  dirStatus: {
+    term: '측정 조건',
+    full: '스피노라마 계산 조건 (Measurement setup)',
+    plain: '기준 웨이 음향 중심 둘레를 2 m 거리로 돌며 계산합니다. 값은 1 m 기준으로 바꿉니다.',
+    effect: '0° 는 지금 청취 위치 쪽입니다. 사방이 트인 공간에 앞판 모서리 회절을 넣습니다.',
+    typical: '바닥과 벽 반사는 넣지 않습니다. 무향실 측정과 같은 조건입니다.',
+  },
+  dirSpinorama: {
+    term: '스피노라마',
+    full: '방향별 응답 묶음, CTA-2034-A 규격 (Spinorama)',
+    plain: '스피커를 10° 씩 돌려 가며 잰 소리를 듣는 상황별로 평균한 곡선 묶음입니다.',
+    effect: '곡선들이 비슷한 모양으로 나란히 내려가면 방향이 바뀌어도 음색이 고릅니다.',
+    typical: '중요한 이유: 방에서는 정면 소리와 벽에 튄 소리가 섞여서 들립니다.',
+  },
+  dirOnAxis: {
+    term: '정면',
+    full: '축상 응답 (On-axis response)',
+    plain: '기준 0° 방향, 곧 청취 위치 쪽으로 나가는 소리입니다.',
+    effect: '보통 가장 평평하게 맞춘 곡선입니다. 다른 곡선은 이것과 비교해서 읽습니다.',
+    typical: '중요한 이유: 무향실 측정과 제품 자료에 가장 많이 나오는 곡선입니다.',
+  },
+  dirListeningWindow: {
+    term: '청취창',
+    full: '청취 창 평균 (Listening Window)',
+    plain: '정면 둘레 위아래 ±10°, 좌우 ±30° 안의 9 방향 평균입니다.',
+    effect: '정면보다 매끈하면 앉은 자리가 조금 바뀌어도 소리가 비슷합니다.',
+    typical: '중요한 이유: 사람은 스피커 정면에 딱 맞춰 앉지 않습니다.',
+  },
+  dirEarlyReflections: {
+    term: '초기 반사',
+    full: '첫 반사음 추정 (Early Reflections)',
+    plain: '바닥, 천장, 앞벽, 옆벽, 뒷벽에 한 번 튀어 귀에 오는 방향들의 평균입니다.',
+    effect: '청취창과 모양이 비슷할수록 반사음이 정면 소리와 잘 어울립니다.',
+    typical: '중요한 이유: 첫 반사는 직접음 바로 뒤에 와서 음색과 소리 넓이를 바꿉니다.',
+  },
+  dirSoundPower: {
+    term: '음향 파워',
+    full: '모든 방향 소리의 합 (Sound Power)',
+    plain: '70 방향을 각자 맡은 구면 넓이로 가중해 평균한 값입니다. 사방으로 나간 소리 전체입니다.',
+    effect: '고음으로 갈수록 천천히 내려가는 것이 보통입니다. 갑자기 파이면 어느 방향이 빕니다.',
+    typical: '중요한 이유: 방에 남는 울림 소리는 이 곡선을 따라갑니다.',
+  },
+  dirPir: {
+    term: '예상 실내 응답',
+    full: '방에서 들릴 소리 추정 (Predicted In-Room Response)',
+    plain: '청취창 12 %, 초기 반사 44 %, 음향 파워 44 % 를 에너지로 섞은 값입니다.',
+    effect: '보통 방에서 청취 위치 마이크로 잰 고음 기울기와 비슷합니다. 저음 방 울림은 빠집니다.',
+    typical: '중요한 이유: 실제 방에서 들릴 고음 기울기를 미리 짐작하게 해 줍니다.',
+  },
+  dirDi: {
+    term: '지향 지수',
+    full: '청취창과 평균의 차, 지향 지수 (Directivity Index, DI)',
+    plain: '청취창이 초기 반사나 음향 파워보다 몇 dB 큰지입니다. 0 dB 는 사방으로 똑같다는 뜻입니다.',
+    effect: '값이 클수록 소리가 앞으로 모입니다. 선이 매끈하면 방향 변화가 고르게 일어납니다.',
+    typical: '중요한 이유: 웨이가 바뀌는 곳에서 DI 가 튀면 반사음 색이 바뀝니다.',
+  },
+  dirMap: {
+    term: '지향성 지도',
+    full: '각도와 주파수별 소리 크기 지도 (Directivity map)',
+    plain: '가로는 주파수, 세로는 돌린 각도, 색은 정면보다 몇 dB 작은지입니다.',
+    effect: '점선은 −6 dB 경계입니다. 점선 사이가 좁아지면 소리가 앞으로 모입니다.',
+    typical: '중요한 이유: 어느 주파수에서 어느 방향이 비는지 한눈에 보입니다.',
+  },
+  dirTable: {
+    term: '빔폭 표',
+    full: '옥타브별 −6 dB 빔폭 숫자 표 (Beamwidth table)',
+    plain: '옥타브마다 소리가 정면보다 6 dB 작아지는 각도 폭을 숫자로 보여 줍니다.',
+    effect: '360° 를 넘게 넓으면 "넓음" 으로 적습니다. 화면 낭독기로 읽기 좋습니다.',
+    typical: '보통 저음은 넓고, 고음은 진동판 지름에 따라 좁아집니다.',
+  },
 } as const satisfies Record<string, HelpEntry>
 
 export type EditorHelpKey = keyof typeof EDITOR_HELP
@@ -1049,6 +1128,8 @@ export const ACTION_KEYS = [
   'deleteCleanup',
   'orphanParts',
   'diaphragmReset',
+  'dirOpen',
+  'dirTable',
 ] as const satisfies readonly EditorHelpKey[]
 
 /** 그래프·읽기값 항목: effect/typical 을 "읽는 법"/"참고" 로 보여 준다 */
@@ -1071,4 +1152,13 @@ export const GRAPH_KEYS = [
   'xoChartElectric',
   'xoCrossList',
   'loadImpedance',
+  'dirStatus',
+  'dirSpinorama',
+  'dirOnAxis',
+  'dirListeningWindow',
+  'dirEarlyReflections',
+  'dirSoundPower',
+  'dirPir',
+  'dirDi',
+  'dirMap',
 ] as const satisfies readonly EditorHelpKey[]

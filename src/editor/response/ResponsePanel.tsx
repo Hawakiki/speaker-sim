@@ -29,6 +29,8 @@ interface Props {
   readonly store: ResponseStore
   /** '자세히' 창 열기 (연 버튼 = 포커스 돌아올 곳) */
   readonly onOpenDetail: (opener: HTMLElement) => void
+  /** 지향성 창 열기 (연 버튼 = 포커스 돌아올 곳) */
+  readonly onOpenDirectivity?: (opener: HTMLElement) => void
 }
 
 const maxFinite = (arrs: readonly Float64Array[]) => {
@@ -78,6 +80,19 @@ export function ResponsePanel(p: Props) {
             </span>
           )}
         </EditorHelpTip>
+        {p.onOpenDirectivity && (
+          <EditorHelpTip topic="dirOpen">
+            {(h) => (
+              <span className="ed-tool">
+                <button type="button" onClick={(e) => p.onOpenDirectivity?.(e.currentTarget)}>
+                  지향성
+                </button>
+                {h.button}
+                {h.panel}
+              </span>
+            )}
+          </EditorHelpTip>
+        )}
       </div>
       <BandToggle band={p.band} onBand={p.onBand} />
       <EditorHelpTip topic="respStatus">
