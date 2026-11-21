@@ -1,0 +1,443 @@
+/**
+ * 3D 스피커 에디터 (주소에 ?editor). 상태 = SpeakerScene 히스토리 + 선택.
+ * 끌기·숫자 입력·키보드 모두 ops.ts 의 순수 연산을 거쳐 히스토리에 1건씩 기록한다.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { EXAMPLE_SCENES, TWO_WAY_SEALED } from '../scene/examples'
+import { innerSize } from '../scene/geometry'
+import type { SpeakerScene, Vec3 } from '../scene/types'
+import './editor.css'
+import { EditorHelpTip } from './help/EditorHelpTip'
+import { commit, createHistory, redo, undo, type History } from './history'
+import { addFromLibrary, addTargetFor, DRAG_MIME, dropFromLibrary, LIBRARY, type AddResult, type LibraryItem } from './library'
+import { FACE_LABEL, SNAP, type Selection } from './model'
+import { validSelection } from './selection'
+import {
+  deleteConnector,
+  deleteDivider,
+  deleteEnclosure,
+  duplicateConnector,
+  duplicateEnclosure,
+  moveConnector,
+  moveEnclosure,
+  uniqueId,
+  updateDivider,
+} from './ops'
+import { InfoBar } from './panels/InfoBar'
+import { Inspector } from './panels/Inspector'
+import { LibraryPanel } from './panels/LibraryPanel'
+import { ObjectList } from './panels/ObjectList'
+import { exportScene, importSceneJson, loadAutosave, saveAutosave } from './persist'
+import type { PickHit } from './pick'
+import { useLatest } from './useLatest'
+import { EditorViewport } from './viewport/EditorViewport'
+
+type Status = { readonly text: string; readonly error: boolean } | null
+
+function initialScene(): SpeakerScene {
+  try {
+    return loadAutosave(window.localStorage) ?? TWO_WAY_SEALED
+  } catch {
+    return TWO_WAY_SEALED
+  }
+}
+
+const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+
+export default function Editor() {
+  const [hist, setHist] = useState<History>(() => createHistory(initialScene()))
+  const scene = hist.present
+  const [rawSel, setSelection] = useState<Selection>(null)
+  const selection = validSelection(scene, rawSel)
+  const [section, setSection] = useState(false)
+  const [mode, setMode] = useState<'translate' | 'rotate'>('translate')
+  const [status, setStatus] = useState<Status>(null)
+  const [fitToken, setFitToken] = useState(0)
+  const [fitAllToken, setFitAllToken] = useState(0)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  /** 연산 적용 → 히스토리 1건. 실패하면 상태 줄에 알리고 다시 던짐 */
+  const apply = useCallback(
+    (fn: (s: SpeakerScene) => SpeakerScene, label: string, mergeKey?: string) => {
+      let next: SpeakerScene
+      try {
+        next = fn(hist.present)
+      } catch (e) {
+        setStatus({ text: (e as Error).message, error: true })
+        throw e
+      }
+      if (next === hist.present) return
+      setHist((h) => commit(h, next, mergeKey ?? null))
+      setStatus({ text: label, error: false })
+    },
+    [hist.present],
+  )
+
+  const commitScene = useCallback((next: SpeakerScene, label: string) => {
+    setHist((h) => commit(h, next))
+    setStatus({ text: label, error: false })
+  }, [])
+
+  const select = useCallback((sel: Selection) => setSelection(sel), [])
+
+  // 자동 저장 (0.4 s 디바운스)
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        saveAutosave(window.localStorage, scene)
+      } catch {
+        // 저장소 없음
+      }
+    }, 400)
+    return () => window.clearTimeout(t)
+  }, [scene])
+
+  const loadScene = (s: SpeakerScene, label: string) => {
+    setHist((h) => commit(h, s))
+    setSelection(null)
+    setStatus({ text: label, error: false })
+    setFitAllToken((k) => k + 1)
+  }
+
+  const doUndo = () => {
+    if (hist.past.length === 0) return setStatus({ text: '되돌릴 것이 없습니다', error: false })
+    setHist(undo)
+    setStatus({ text: '되돌렸습니다', error: false })
+  }
+  const doRedo = () => {
+    if (hist.future.length === 0) return setStatus({ text: '다시 할 것이 없습니다', error: false })
+    setHist(redo)
+    setStatus({ text: '다시 했습니다', error: false })
+  }
+
+  const runAdd = (f: () => AddResult) => {
+    try {
+      const r = f()
+      setHist((h) => commit(h, r.scene))
+      setSelection(r.selection)
+      setStatus({ text: r.message, error: false })
+    } catch (e) {
+      setStatus({ text: (e as Error).message, error: true })
+    }
+  }
+  const onAdd = (item: LibraryItem) => runAdd(() => addFromLibrary(scene, item, selection))
+  const onDropItem = (itemId: string, hit: PickHit | null, floor: Vec3 | null) => {
+    const item = LIBRARY.find((i) => i.id === itemId)
+    if (item) runAdd(() => dropFromLibrary(scene, item, hit, floor))
+  }
+
+  const safely = (f: () => void) => {
+    try {
+      f()
+    } catch {
+      // apply 가 상태 줄에 알림
+    }
+  }
+
+  const deleteSelected = () => {
+    const sel = selection
+    if (!sel) return
+    safely(() => {
+      if (sel.kind === 'connector') {
+        const c = scene.connectors.find((x) => x.id === sel.id)
+        apply((s) => deleteConnector(s, sel.id), '부품을 지웠습니다')
+        setSelection(c ? { kind: 'enclosure', id: c.mount.enclosureId } : null)
+      } else if (sel.kind === 'enclosure') {
+        apply((s) => deleteEnclosure(s, sel.id), '상자를 지웠습니다')
+        setSelection(null)
+      } else if (sel.kind === 'divider') {
+        apply((s) => deleteDivider(s, sel.enclosureId, sel.id), '칸막이를 지웠습니다. 두 공기 방이 합쳐졌습니다')
+        setSelection({ kind: 'enclosure', id: sel.enclosureId })
+      } else setStatus({ text: '공기 방은 직접 지울 수 없습니다. 칸막이를 지우면 합쳐집니다', error: true })
+    })
+  }
+
+  const duplicateSelected = () => {
+    const sel = selection
+    if (!sel) return
+    safely(() => {
+      if (sel.kind === 'connector') {
+        const nid = uniqueId(scene, sel.id)
+        apply((s) => duplicateConnector(s, sel.id, nid), '부품을 복제했습니다')
+        setSelection({ kind: 'connector', id: nid })
+      } else if (sel.kind === 'enclosure') {
+        const nid = uniqueId(scene, sel.id)
+        apply((s) => duplicateEnclosure(s, sel.id, nid), '상자를 복제했습니다')
+        setSelection({ kind: 'enclosure', id: nid })
+      } else setStatus({ text: '상자나 부품만 복제할 수 있습니다', error: true })
+    })
+  }
+
+  /** 방향키 이동 (격자 SNAP, Shift ×10) */
+  const nudge = (dx: number, dy: number, dz: number, big: boolean) => {
+    const sel = selection
+    if (!sel) return
+    const k = (big ? 10 : 1) * SNAP
+    safely(() => {
+      if (sel.kind === 'connector') {
+        const c = scene.connectors.find((x) => x.id === sel.id)
+        if (!c) return
+        apply(
+          (s) => moveConnector(s, c.id, [c.mount.uv[0] + dx * k, c.mount.uv[1] + dy * k], SNAP),
+          `${c.name}: u ${Math.round((c.mount.uv[0] + dx * k) * 1000)} mm, v ${Math.round((c.mount.uv[1] + dy * k) * 1000)} mm`,
+          `nudge:${c.id}`,
+        )
+      } else if (sel.kind === 'enclosure') {
+        const e = scene.enclosures.find((x) => x.id === sel.id)
+        if (!e) return
+        // ↑ = 화면 안쪽(−z), PageUp = 위(+y)
+        const p: Vec3 = [e.position[0] + dx * k, e.position[1] + dz * k, e.position[2] - dy * k]
+        apply(
+          (s) => moveEnclosure(s, e.id, p, SNAP),
+          `${e.name}: x ${Math.round(p[0] * 1000)}, y ${Math.round(p[1] * 1000)}, z ${Math.round(p[2] * 1000)} mm`,
+          `nudge:${e.id}`,
+        )
+      } else if (sel.kind === 'divider') {
+        const e = scene.enclosures.find((x) => x.id === sel.enclosureId)
+        const d = e?.dividers.find((x) => x.id === sel.id)
+        if (!e || !d) return
+        const L = innerSize(e)[d.axis === 'x' ? 0 : d.axis === 'y' ? 1 : 2]
+        const delta = (dx + dy + dz) * k
+        apply(
+          (s) => updateDivider(s, e.id, d.id, { at: (d.at * L + delta) / L }),
+          `칸막이 위치 ${Math.round((d.at * L + delta) * 1000)} mm`,
+          `nudge:${d.id}`,
+        )
+      }
+    })
+  }
+
+  // ---- 키보드 단축키 ----
+  const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || isTyping(e.target)) return
+    const mod = e.ctrlKey || e.metaKey
+    const key = e.key
+    if (mod && (key === 'z' || key === 'Z')) {
+      e.preventDefault()
+      if (e.shiftKey) doRedo()
+      else doUndo()
+    } else if (mod && (key === 'y' || key === 'Y')) {
+      e.preventDefault()
+      doRedo()
+    } else if (mod && (key === 'd' || key === 'D')) {
+      e.preventDefault()
+      duplicateSelected()
+    } else if (mod) {
+      return
+    } else if (key === 'Delete' || key === 'Backspace') {
+      if (!selection) return
+      e.preventDefault()
+      deleteSelected()
+    } else if (key === 'Escape') {
+      if (selection) setSelection(null)
+    } else if (key === 'f' || key === 'F') {
+      if (selection) setFitToken((t) => t + 1)
+      else setFitAllToken((t) => t + 1)
+    } else if (key.startsWith('Arrow') || key === 'PageUp' || key === 'PageDown') {
+      if (!selection || (e.target instanceof HTMLElement && e.target.closest('[role="listbox"],[role="radiogroup"]'))) return
+      e.preventDefault()
+      const dir = {
+        ArrowLeft: [-1, 0, 0],
+        ArrowRight: [1, 0, 0],
+        ArrowUp: [0, 1, 0],
+        ArrowDown: [0, -1, 0],
+        PageUp: [0, 0, 1],
+        PageDown: [0, 0, -1],
+      }[key]
+      if (dir) nudge(dir[0], dir[1], dir[2], e.shiftKey)
+    }
+  }
+  const keyRef = useLatest(onKey)
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keyRef.current(e)
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [keyRef])
+
+  // ---- 내보내기/가져오기 ----
+  const doExport = () => {
+    const blob = new Blob([exportScene(scene)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${scene.name.replace(/[\\/:*?"<>|]+/g, '_') || 'speaker'}.json`
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setStatus({ text: 'JSON 파일로 내보냈습니다', error: false })
+  }
+  const [importErrors, setImportErrors] = useState<string[] | null>(null)
+  const doImport = async (file: File) => {
+    const text = await file.text()
+    const r = importSceneJson(text)
+    if (!r.ok) {
+      setImportErrors(r.errors)
+      setStatus({ text: `가져오지 못했습니다: ${r.errors[0]}${r.errors.length > 1 ? ` 외 ${r.errors.length - 1}건` : ''}`, error: true })
+      return
+    }
+    setImportErrors(null)
+    loadScene(r.scene, `"${r.scene.name}" 을(를) 가져왔습니다`)
+  }
+
+  const target = addTargetFor(scene, selection)
+  const targetText = useMemo(() => {
+    if (!target) return '상자 없음'
+    const e = scene.enclosures.find((x) => x.id === target.enclosureId)
+    return `${e?.name ?? target.enclosureId} · ${target.kind === 'face' ? FACE_LABEL[target.face] : `칸막이 ${target.dividerId}`}`
+  }, [scene, target])
+
+  return (
+    <div className="editor">
+      <header className="ed-toolbar">
+        <h1>Speaker Sim 에디터</h1>
+        <a className="ed-link" href="./">
+          계산기로
+        </a>
+        <EditorHelpTip topic="examples">
+          {(h) => (
+            <span className="ed-tool">
+              <label htmlFor="ed-example">예제</label>
+              <select
+                id="ed-example"
+                value=""
+                onChange={(e) => {
+                  const s = EXAMPLE_SCENES[Number(e.target.value)]
+                  if (s) loadScene(s, `예제 "${s.name}" 을(를) 불러왔습니다`)
+                }}
+              >
+                <option value="">불러오기…</option>
+                {EXAMPLE_SCENES.map((s, i) => (
+                  <option key={s.name} value={i}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <EditorHelpTip topic="history">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={doUndo} disabled={hist.past.length === 0} aria-keyshortcuts="Control+Z">
+                되돌리기
+              </button>
+              <button type="button" onClick={doRedo} disabled={hist.future.length === 0} aria-keyshortcuts="Control+Shift+Z Control+Y">
+                다시하기
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <EditorHelpTip topic="sectionView">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" aria-pressed={section} onClick={() => setSection((v) => !v)}>
+                단면 보기
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <EditorHelpTip topic="gizmoMode">
+          {(h) => (
+            <span className="ed-tool" role="group" aria-label="끌기 도구">
+              <button type="button" aria-pressed={mode === 'translate'} onClick={() => setMode('translate')}>
+                이동
+              </button>
+              <button type="button" aria-pressed={mode === 'rotate'} onClick={() => setMode('rotate')}>
+                회전
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <EditorHelpTip topic="fileExport">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={doExport}>
+                내보내기
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <EditorHelpTip topic="fileImport">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={() => fileRef.current?.click()}>
+                가져오기
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  e.target.value = ''
+                  if (f) void doImport(f)
+                }}
+              />
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <p className={status?.error ? 'ed-status ed-status-error' : 'ed-status'} role="status" aria-live="polite">
+          {status?.text ?? ''}
+        </p>
+      </header>
+
+      <aside className="ed-left">
+        <LibraryPanel targetText={targetText} onAdd={onAdd} />
+        <ObjectList scene={scene} selection={selection} onSelect={select} />
+      </aside>
+
+      <main className="ed-main">
+        <EditorViewport
+          scene={scene}
+          selection={selection}
+          section={section}
+          mode={mode}
+          fitToken={fitToken}
+          fitAllToken={fitAllToken}
+          onSelect={select}
+          onCommit={commitScene}
+          onDropItem={onDropItem}
+          dragMime={DRAG_MIME}
+        />
+        <p className="ed-keys" id="ed-keys">
+          <kbd>←→↑↓</kbd> 선택 이동 (5 mm, <kbd>Shift</kbd> 50 mm) · <kbd>PageUp/Down</kbd> 상자 높이 · <kbd>F</kbd> 맞춤 ·{' '}
+          <kbd>Delete</kbd> 삭제 · <kbd>Ctrl+D</kbd> 복제 · <kbd>Ctrl+Z</kbd> 되돌리기 · <kbd>Esc</kbd> 선택 해제
+        </p>
+      </main>
+
+      <aside className="ed-right">
+        <Inspector scene={scene} selection={selection} apply={apply} onSelect={select} />
+        {importErrors && (
+          <section className="ed-panel ed-import-errors" aria-labelledby="ed-import-title">
+            <h2 id="ed-import-title">가져오기 실패 이유</h2>
+            <ul>
+              {importErrors.slice(0, 20).map((m, i) => (
+                <li key={i}>{m}</li>
+              ))}
+            </ul>
+            <button type="button" onClick={() => setImportErrors(null)}>
+              닫기
+            </button>
+          </section>
+        )}
+      </aside>
+
+      <footer className="ed-bottom">
+        <InfoBar scene={scene} onSelect={select} />
+      </footer>
+    </div>
+  )
+}

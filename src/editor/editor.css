@@ -1,0 +1,541 @@
+/* ---- 에디터 색 (index.css 의 기본 팔레트 위에 에디터 전용 역할) ---- */
+.editor {
+  /* 글자 대비: 모두 surface-1/2 위에서 4.5:1 이상 */
+  --ed-text-muted: var(--text-secondary);
+  --ed-error: #ff8a80;
+  --ed-ok: #7ee0a1;
+  --ed-accent: #f2b33d;
+  --ed-current-bg: rgba(242, 179, 61, 0.14);
+  --ed-viewport-bg: #141413;
+  /* 3D (colors.ts 가 읽음) */
+  --ed-wood: #9a7650;
+  --ed-wood-edge: #3b2c1c;
+  --ed-divider: #b99368;
+  --ed-select: #f2b33d;
+  --ed-frame: #4a4a4a;
+  --ed-cone: #262626;
+  --ed-dome: #c9c9c9;
+  --ed-magnet: #6b6f76;
+  --ed-port: #2f2f2f;
+  --ed-pr: #3c3c3c;
+  --ed-hole: #080808;
+  --ed-handle: #3987e5;
+  --ed-handle-hover: #79b0ff;
+  --ed-grid-cell: #2c2c2a;
+  --ed-grid-section: #45443f;
+}
+
+@media (prefers-color-scheme: light) {
+  .editor {
+    --ed-error: #b42318;
+    --ed-ok: #1a7f37;
+    --ed-accent: #9a5b00;
+    --ed-current-bg: rgba(154, 91, 0, 0.1);
+    --ed-viewport-bg: #ecebe6;
+    --ed-wood: #c39a69;
+    --ed-wood-edge: #6b4f31;
+    --ed-divider: #d8b88d;
+    --ed-select: #d98a00;
+    --ed-frame: #5a5a5a;
+    --ed-cone: #303030;
+    --ed-magnet: #7b7f86;
+    --ed-handle: #2a78d6;
+    --ed-handle-hover: #0b4ea2;
+    --ed-grid-cell: #d6d5cd;
+    --ed-grid-section: #b3b2a8;
+  }
+}
+
+/* ---- 레이아웃: 위 도구 | 왼쪽 라이브러리·목록 | 3D | 오른쪽 인스펙터 | 아래 정보 ---- */
+.editor {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 320px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'top top top'
+    'left main right'
+    'bottom bottom bottom';
+  height: 100%;
+}
+
+@media (max-width: 1100px) {
+  .editor {
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-rows: auto 60vh auto auto;
+    grid-template-areas:
+      'top top'
+      'left main'
+      'left right'
+      'bottom bottom';
+    height: auto;
+    min-height: 100%;
+  }
+}
+
+.ed-toolbar {
+  grid-area: top;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.ed-toolbar h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ed-tool {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 툴바 설명 카드는 다음 줄 전체 폭으로 */
+.ed-tool > .helptip-slot:not(:empty) {
+  flex-basis: 100%;
+  max-width: 420px;
+}
+
+.ed-link {
+  color: var(--text-secondary);
+}
+
+.ed-status {
+  flex: 1 1 200px;
+  margin: 0;
+  min-height: 1.4em;
+  text-align: right;
+  color: var(--text-secondary);
+}
+
+.ed-status-error {
+  color: var(--ed-error);
+  font-weight: 600;
+}
+
+.ed-left {
+  grid-area: left;
+  display: grid;
+  grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr);
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+/* 라이브러리와 객체 목록은 각자 스크롤 (목록이 화면 밖으로 밀리지 않게) */
+.ed-left > .ed-panel {
+  min-height: 0;
+  overflow: auto;
+}
+
+.ed-right {
+  grid-area: right;
+  min-height: 0;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.ed-main {
+  grid-area: main;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ed-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 300px;
+  background: var(--ed-viewport-bg);
+}
+
+.ed-keys {
+  margin: 0;
+  padding: 4px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.ed-bottom {
+  grid-area: bottom;
+  max-height: 180px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+/* ---- 패널 공통 ---- */
+.ed-panel {
+  padding: 10px 12px;
+}
+
+.ed-panel + .ed-panel {
+  border-top: 1px solid var(--border);
+}
+
+.ed-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: none;
+}
+
+.ed-panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ed-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-muted,
+.ed-hint {
+  margin: 4px 0 8px;
+  color: var(--ed-text-muted);
+}
+
+.ed-hint {
+  font-size: 12px;
+}
+
+.ed-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- 버튼·입력 공통: 포커스 링 2px, 최소 24px ---- */
+.editor button,
+.editor select,
+.editor input[type='text'] {
+  min-height: 26px;
+  border: 1px solid var(--text-secondary);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.editor button {
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.editor button.helptip-button {
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.editor button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.editor button[aria-pressed='true'] {
+  border-color: var(--ed-accent);
+  background: var(--ed-current-bg);
+  box-shadow: inset 0 0 0 1px var(--ed-accent);
+}
+
+.editor :is(button, select, input, a):focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.editor input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0 6px 0 0;
+  accent-color: var(--ed-accent);
+}
+
+.editor input[aria-invalid='true'] {
+  border-color: var(--ed-error);
+  box-shadow: inset 0 0 0 1px var(--ed-error);
+}
+
+.editor kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  font: 11px/1.5 ui-monospace, Consolas, monospace;
+  color: var(--text-primary);
+}
+
+.ed-danger {
+  color: var(--ed-error) !important;
+}
+
+/* ---- 라이브러리 ---- */
+.ed-target p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 4px;
+}
+
+.ed-lib-group h3 {
+  margin-top: 12px;
+}
+
+.ed-lib-item {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 0 0 4px;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  cursor: grab;
+}
+
+.ed-lib-item > .helptip-slot {
+  grid-column: 1 / -1;
+}
+
+.ed-lib-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ed-lib-name {
+  font-weight: 600;
+}
+
+.ed-lib-detail {
+  color: var(--ed-text-muted);
+  font-size: 12px;
+}
+
+/* ---- 객체 목록 ---- */
+.ed-tree + .ed-tree {
+  margin-top: 6px;
+}
+
+.ed-obj-child {
+  padding-inline-start: 14px;
+}
+
+.editor .ed-obj {
+  display: block;
+  width: 100%;
+  margin: 1px 0;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+}
+
+.editor .ed-obj:hover {
+  border-color: var(--border);
+}
+
+.editor .ed-obj[aria-current='true'] {
+  border-color: var(--ed-accent);
+  background: var(--ed-current-bg);
+  box-shadow: inset 3px 0 0 var(--ed-accent);
+}
+
+.ed-obj-icon {
+  display: inline-block;
+  width: 1.3em;
+  color: var(--text-secondary);
+}
+
+.ed-obj-detail {
+  color: var(--ed-text-muted);
+  font-size: 12px;
+}
+
+/* ---- 인스펙터 ---- */
+.ed-field {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 4px 0;
+}
+
+.ed-field > .helptip-slot,
+.ed-field > .ed-field-error {
+  grid-column: 1 / -1;
+}
+
+.ed-field-label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ed-field-check {
+  grid-template-columns: 1fr;
+}
+
+.ed-field-input {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ed-field-input > input,
+.ed-field-input > select {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+}
+
+.ed-unit {
+  min-width: 36px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.ed-readout {
+  display: block;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-field-error {
+  color: var(--ed-error);
+  font-size: 12px;
+}
+
+.ed-group {
+  margin: 8px 0;
+  padding: 4px 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.ed-group legend {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ed-group .ed-field {
+  grid-template-columns: 100px 1fr;
+}
+
+.ed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.ed-import-errors li {
+  margin: 2px 0;
+  color: var(--ed-error);
+}
+
+/* ---- 아래 정보 ---- */
+.ed-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 4px 20px;
+}
+
+.ed-info h3 {
+  margin-top: 0;
+}
+
+.ed-volumes ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ed-chip {
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-problems li {
+  margin: 1px 0;
+}
+
+.editor .ed-issue {
+  display: block;
+  width: 100%;
+  padding: 2px 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ed-error);
+  text-align: left;
+}
+
+.editor button.ed-issue:hover {
+  border-color: var(--ed-error);
+}
+
+.ed-ok {
+  margin: 0;
+  color: var(--ed-ok);
+  font-weight: 600;
+}
+
+.ed-badge {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 5px;
+  border: 1px solid var(--ed-ok);
+  border-radius: 9px;
+  color: var(--ed-ok);
+  font-size: 11px;
+  text-align: center;
+}
+
+.ed-badge-bad {
+  border-color: var(--ed-error);
+  color: var(--ed-error);
+}
+
+/* ---- 3D 위 글자 (끌기 중 치수·부피) ---- */
+.ed-3d-label {
+  padding: 3px 8px;
+  border: 1px solid var(--ed-accent);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: 12px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
