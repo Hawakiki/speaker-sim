@@ -40,6 +40,8 @@ export interface InspectorProps {
   /** fn 을 적용해 히스토리에 기록. 실패하면 상태 줄에 알리고 Error 를 다시 던진다 (입력칸이 보여 줌) */
   readonly apply: (fn: (s: SpeakerScene) => SpeakerScene, label: string, mergeKey?: string) => void
   readonly onSelect: (sel: Selection) => void
+  /** 연결체 삭제 요청 (드라이버면 전용 크로스오버 정리 확인창). 없으면 바로 지움 */
+  readonly onDeleteConnector?: (id: string) => void
 }
 
 export function Inspector(p: InspectorProps) {
@@ -368,6 +370,7 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
           p.onSelect({ kind: 'connector', id: nid })
         }}
         onDelete={() => {
+          if (p.onDeleteConnector) return p.onDeleteConnector(id)
           ap((s) => deleteConnector(s, id), '부품을 지웠습니다')
           p.onSelect({ kind: 'enclosure', id: c.mount.enclosureId })
         }}

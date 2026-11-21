@@ -15,6 +15,7 @@ import { amplifierOutputResistance, sourceImpedance as cableSourceImpedance } fr
 import { Complex } from '../sim/complex'
 import type { ImpedanceFn } from '../sim/mna'
 import type { Grade, MountAxis, RealismInput, RealismReport } from '../realism/types'
+import { orphanGroups, seriesLc, seriesLcText } from './orphanXover'
 
 export interface RealismItem {
   /** 연결체 id (동축 HF 는 `${id}#hf`) */
@@ -119,6 +120,8 @@ function safeBox(scene: SpeakerScene, c: Connector): RealismInput['box'] {
 export const LOAD_LIMITS = { minor: 2, major: 1 } as const
 /** 판정 대역 [Hz] */
 export const LOAD_BAND = [20, 20000] as const
+/** |Z|min 주파수와 직렬 LC 공진 주파수가 이 비율 안이면 원인 후보 (±10 %) */
+export const LC_MATCH = 0.1
 
 export interface LoadFinding {
   readonly id: string
@@ -196,9 +199,22 @@ export function loadFindings(scene: SpeakerScene, r: SceneResponse, air: Air = S
       return res
     })
     const sp = ways.length > 1 ? seriesParallel(ways.length, ways[0]) : null
-    const fix = sp
-      ? ` 직렬-병렬로 이으세요: ${ways.length}개면 ${sp.s} 직렬 × ${sp.p} 병렬 ≈ ${f2(sp.ohms)} Ω 입니다.`
-      : ' 드라이버를 직렬로 묶거나 임피던스가 높은 유닛을 쓰세요.'
+    // 원인 후보: 이 노드에서 gnd 로 가는 직렬 LC 중 공진이 |Z|min 주파수 ±10 % 안 (가까운 순)
+    const lcs = seriesLc(scene, t.node)
+      .filter((x) => Math.abs(x.f0 / r.freqs[k] - 1) <= LC_MATCH)
+      .sort((a, b) => Math.abs(Math.log(a.f0 / r.freqs[k])) - Math.abs(Math.log(b.f0 / r.freqs[k])))
+    const ghostIds = new Set(orphanGroups(scene).flatMap((g) => g.parts.map((p) => p.id)))
+    const ghost = lcs.some((x) => ghostIds.has(x.l.id) && ghostIds.has(x.c.id))
+    const fix =
+      lcs.length > 0
+        ? ` 원인 후보: ${lcs.map((x) => seriesLcText(scene, x)).join(', ')}.${
+            ghost
+              ? ' 연결된 드라이버가 없는 가지입니다. 문제 목록에서 "지우기" 를 누르세요.'
+              : ' L·C 사이 노드에 드라이버나 저항이 있는지 확인하세요.'
+          }`
+        : sp
+          ? ` 직렬-병렬로 이으세요: ${ways.length}개면 ${sp.s} 직렬 × ${sp.p} 병렬 ≈ ${f2(sp.ohms)} Ω 입니다.`
+          : ' 드라이버를 직렬로 묶거나 임피던스가 높은 유닛을 쓰세요.'
     const head = `${t.label}가 보는 임피던스가 ${f2(r.freqs[k])} Hz 에서 ${f2(z)} Ω 까지 내려갑니다.`
     const message =
       severity === 'major'

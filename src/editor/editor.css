@@ -1077,3 +1077,60 @@
   overflow: auto;
   font-size: 12px;
 }
+/* ---- 크로스오버 경고 (유령 가지) ---- */
+.ed-badge-warn {
+  border-color: var(--status-warning);
+  color: var(--text-primary);
+}
+
+.ed-warnings h3 {
+  margin-top: 6px;
+}
+
+.editor .ed-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 8px;
+  border-left: 3px solid var(--status-warning);
+}
+
+.ed-warning > span {
+  flex: 1;
+}
+
+/* ---- 확인창 ---- */
+.editor .ed-dialog {
+  max-width: min(480px, 92vw);
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+.ed-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.ed-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.ed-dialog fieldset {
+  margin: 10px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.ed-dialog ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-dialog .ed-actions {
+  justify-content: flex-end;
+}

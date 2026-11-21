@@ -909,7 +909,29 @@ export const EDITOR_HELP = {
     plain: '켜 두면 기준 드라이버나 배열을 옮길 때 청취점이 저절로 그 축으로 옮겨 갑니다.',
     effect: '부품 이동과 청취점 이동이 한 번의 편집으로 묶여, 되돌리기 한 번에 함께 돌아갑니다.',
     typical: '청취점을 직접 옮길 때는 따라가지 않습니다.',
-  },} as const satisfies Record<string, HelpEntry>
+  },
+  deleteCleanup: {
+    term: '같이 지우기',
+    full: '드라이버만 쓰던 크로스오버 부품 정리 (Remove dedicated crossover parts)',
+    plain: '드라이버를 지우면 그 드라이버에 소리를 보내던 코일·커패시터·저항이 남습니다. 함께 지울지 고릅니다.',
+    effect: '다른 드라이버와 같이 쓰는 부품은 남깁니다. 되돌리기 한 번에 드라이버와 부품이 함께 돌아옵니다.',
+    typical: '대부분 같이 지웁니다. 다른 드라이버를 그 자리에 다시 달 생각이면 남겨 둡니다.',
+  },
+  orphanParts: {
+    term: '유령 가지',
+    full: '드라이버에 이어지지 않은 크로스오버 부품 (Orphan crossover branch)',
+    plain: '앰프에서 시작해 드라이버를 거치지 않고 바로 접지로 돌아가는 부품 묶음입니다. 소리는 안 나고 전류만 흐릅니다.',
+    effect: '지우기를 누르면 그 묶음을 지웁니다. 응답 계산은 막지 않지만 앰프 부하가 크게 바뀔 수 있습니다.',
+    typical: '드라이버만 지우고 그 필터를 남겼을 때 자주 생깁니다.',
+  },
+  seriesResonance: {
+    term: '직렬 공진',
+    full: '코일과 커패시터가 한 줄로 이어진 공진 (Series LC resonance)',
+    plain: '코일과 커패시터를 한 줄로 이으면 한 주파수에서 둘이 전류를 막는 힘이 서로 지워집니다. 그때는 선 저항만 남습니다.',
+    effect: '그 주파수에서 앰프가 거의 합선을 봅니다. 전류가 크게 흘러 앰프 보호 회로가 끊거나 앰프가 망가질 수 있습니다.',
+    typical: '공진 주파수는 1/(2π√(LC)) 입니다. 남는 저항은 코일 DCR 과 커패시터 ESR 의 합입니다.',
+  },
+} as const satisfies Record<string, HelpEntry>
 
 export type EditorHelpKey = keyof typeof EDITOR_HELP
 
@@ -947,6 +969,8 @@ export const ACTION_KEYS = [
   'circuitDiagram',
   'listenAlignTweeter',
   'listenAlignArray',
+  'deleteCleanup',
+  'orphanParts',
 ] as const satisfies readonly EditorHelpKey[]
 
 /** 그래프·읽기값 항목: effect/typical 을 "읽는 법"/"참고" 로 보여 준다 */
