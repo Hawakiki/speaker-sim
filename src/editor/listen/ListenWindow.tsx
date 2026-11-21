@@ -24,6 +24,7 @@ import { P_REF } from '../../sim/air'
 import type { SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
+import { MotionPanel } from '../motion/MotionPanel'
 import { CheckField, NumberField } from '../panels/fields'
 import { DB } from '../panels/units'
 import type { SpaceMode } from '../response/compute'
@@ -621,6 +622,8 @@ export function ListenWindow(p: Props) {
           <Meters set={meterSet} view={shownMeters} playing={playing} on={meterOn} onReset={resetMax} />
         ) : null}
       </section>
+      {/* 움직임 (3D) · 사인 톤 — src/editor/motion */}
+      <MotionPanel audio={audio} scene={p.scene} current={cur} snapshot={snapshot?.set ?? null} selected={sel} kv={kv} musicPlaying={playing} onToneStart={() => playing && togglePlay()} />
     </div>
   )
 }
