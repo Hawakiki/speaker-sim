@@ -23,9 +23,10 @@ import { prSuspensionResistance, type PassiveRadiatorParams } from '../sim/syste
 import {
   addBoxAir,
   boxCompliance,
-  PORT_END_CORRECTION,
   portArea,
-  portEquivalentRadius,
+  portEndCorrection,
+  portInnerEndCorrection,
+  portRadiationImpedance,
 } from '../sim/systems/vented'
 import { baffleEdgePaths, type EdgeDiffractionOptions, type EdgePaths } from './diffraction'
 import { add, chamberVolume, length, mountFrame, mountPose, scale, type Frame } from './geometry'
@@ -184,25 +185,24 @@ function prParams(c: PassiveRadiatorConnector): PassiveRadiatorParams {
   return { Sd: c.Sd, Mmd: c.Mmd, Cms: c.Cms, Qms: c.Qms, addedMass: c.addedMass }
 }
 
-/** 포트 안쪽 끝 보정 계수 (챔버 쪽 끝 하나) */
-function innerEndK(c: PortConnector): number {
-  return PORT_END_CORRECTION[c.crossSection.innerEnd ?? 'free']
+/** 포트 안쪽 끝단 보정 길이 [m] (챔버 쪽 끝 하나, 사각은 사각 피스톤 해석) — vented.portInnerEndCorrection */
+function innerEndDelta(c: PortConnector): number {
+  return portInnerEndCorrection(c.crossSection)
 }
 
 /**
  * 연결체가 챔버에 거는 음향 질량·컴플라이언스 (누설 기준 공진 계산용, 반대쪽은 압력 0 으로 봄).
- *   포트(바깥): Ma = ρ(L + (k_in + 0.8488)a)/Sp — vented.portAcousticMass 와 같음, Ca = ∞
- *   포트(챔버↔챔버): Ma = ρ(L + 2k_in·a)/Sp
+ *   포트(바깥): Ma = ρ(L + Δin + Δout)/Sp — vented.portAcousticMass 와 같음, Ca = ∞
+ *   포트(챔버↔챔버): Ma = ρ(L + 2Δin)/Sp
  *   PR: Ma = Mmp/Sd² (양면 공기 포함), Ca = Cms·Sd²  — prTuningFrequency 와 같은 꼴
  *   드라이버: Ma = Mms/Sd², Ca = Cms·Sd²  — 밀폐형 fc = Fs·√(1 + Vas/Vb) 를 준다
  */
 function acousticLoad(scene: SpeakerScene, c: Connector, air: Air): { Ma: number; Ca: number } {
   switch (c.kind) {
     case 'port': {
-      const a = portEquivalentRadius(c.crossSection)
       const outside = c.sideA.kind === 'outside' || c.sideB.kind === 'outside'
-      const ends = outside ? innerEndK(c) + PORT_END_CORRECTION.flanged : 2 * innerEndK(c)
-      return { Ma: (air.rho * (c.length + ends * a)) / portArea(c.crossSection), Ca: Infinity }
+      const ends = outside ? portEndCorrection(c.crossSection) : 2 * innerEndDelta(c)
+      return { Ma: (air.rho * (c.length + ends)) / portArea(c.crossSection), Ca: Infinity }
     }
     case 'pr': {
       const a = Math.sqrt(c.Sd / Math.PI)
@@ -385,14 +385,13 @@ export function buildSceneCircuit(
       }
       case 'port': {
         // crossSection.count 는 쓰지 않음 (포트 여러 개 = 연결체 여러 개, types.ts)
-        const ap = portEquivalentRadius(con.crossSection)
         const Sp = portArea(con.crossSection)
-        const kIn = innerEndK(con)
+        const dIn = innerEndDelta(con)
         const sA = con.sideA
         const sB = con.sideB
         const pos = mountPose(scene, con).position
         const tube = (ends: number) => {
-          const M = (air.rho * (con.length + ends * kIn * ap)) / Sp
+          const M = (air.rho * (con.length + ends * dIn)) / Sp
           return (w: number) => new Complex(0, w * M)
         }
         if (sA.kind === 'chamber' && sB.kind === 'chamber') {
@@ -400,13 +399,14 @@ export function buildSceneCircuit(
           const branch = c.impedance(chamberNode(sB.chamberId), chamberNode(sA.chamberId), tube(2), `${con.id}.tube`)
           ports.push({ id: con.id, branch, area: Sp })
         } else {
-          // 챔버 쪽 끝만 안쪽 보정, 바깥 끝은 방사 임피던스 (저주파 0.8488a 를 자동으로 넣음)
+          // 챔버 쪽 끝만 안쪽 보정, 바깥 끝은 방사 임피던스 (저주파 바깥 끝단 질량을 자동으로 넣음)
           const outSide: 'A' | 'B' = sA.kind === 'outside' ? 'A' : 'B'
           const inner = outSide === 'A' ? sB : sA
           if (inner.kind !== 'chamber') throw new Error(`${con.id}: 포트 안쪽이 챔버가 아님`)
           const mouth = outSide === 'A' ? nA : nB
           const tubeBr = c.impedance(chamberNode(inner.chamberId), mouth, tube(1), `${con.id}.tube`)
-          const branch = c.impedance(mouth, GND, pistonRadiationImpedance(ap, air), `${con.id}:${outSide}.Zrad`)
+          const zrad = portRadiationImpedance(con.crossSection, air)
+          const branch = c.impedance(mouth, GND, zrad, `${con.id}:${outSide}.Zrad`)
           radiators.push({
             connectorId: con.id,
             kind: 'port',
