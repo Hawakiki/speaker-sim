@@ -28,11 +28,26 @@ import {
   updateEnclosure,
   WALL_RANGE,
 } from '../ops'
+import {
+  chooseMaterial,
+  diaphragmEdited,
+  diaphragmInfo,
+  isUltrasonic,
+  MATERIAL_IDS,
+  resetDiaphragm,
+  setDiaphragm,
+  THICKNESS_RANGE,
+  wayOf,
+  type DiaphragmWay,
+} from '../diaphragm'
+import { EditorHelpTip } from '../help/EditorHelpTip'
 import { connectorRealism } from '../realism'
+import { DIAPHRAGM_MATERIALS } from '../../sim/materials'
+import type { DiaphragmMaterialId } from '../../scene/types'
 import { CheckField, FieldGroup, NumberField, ReadoutField, SelectField, TextField } from './fields'
 import { RealismSection } from './realismView'
 import { sideText, volumeText } from './text'
-import { CM2, DEG, formatNumber, GRAM, KG_M3, LITER, MM, MM_PER_N, NONE, PERCENT } from './units'
+import { CM2, DEG, formatNumber, GRAM, KG_M3, LITER, MICRON, MM, MM_PER_N, NONE, PERCENT } from './units'
 
 export interface InspectorProps {
   readonly scene: SpeakerScene
@@ -347,6 +362,10 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
             onChange={() => ap((s) => flipConnector(s, id), c.reversed ? '바로 장착으로 돌렸습니다' : '뒤집어 장착했습니다')}
           />
           <DriverModelInfo scene={p.scene} connector={c} />
+          <DiaphragmFields scene={p.scene} apply={ap} modelId={c.modelId} way="lf" />
+          {p.scene.driverModels.find((m) => m.id === c.modelId)?.coaxial && (
+            <DiaphragmFields scene={p.scene} apply={ap} modelId={c.modelId} way="hf" />
+          )}
           <ReadoutField label={c.hfTerminals ? 'LF 배선' : '배선'} help="terminals">
             + → {c.terminals.plus}, − → {c.terminals.minus}
           </ReadoutField>
@@ -397,6 +416,101 @@ function DriverModelInfo(p: { scene: SpeakerScene; connector: DriverConnector })
         </ReadoutField>
       )}
     </>
+  )
+}
+
+type MaterialChoice = 'none' | DiaphragmMaterialId
+
+/** 진동판 재질·두께 편집 + 계산값 (장면 모델 사본을 고침 — T/S 는 그대로, 브레이크업만 바뀜) */
+function DiaphragmFields(p: { scene: SpeakerScene; apply: InspectorProps['apply']; modelId: string; way: DiaphragmWay }) {
+  const { scene, modelId, way } = p
+  const m = scene.driverModels.find((x) => x.id === modelId)
+  const w = m ? wayOf(m, way) : null
+  const info = useMemo(() => {
+    const x = m ? wayOf(m, way) : null
+    return x?.spec ? diaphragmInfo(x.ts, x.shape, x.spec) : null
+  }, [m, way])
+  if (!m || !w) return null
+  const ap = p.apply
+  const coax = m.coaxial !== undefined
+  const legend = `진동판${coax ? (way === 'lf' ? ' (LF)' : ' (HF)') : ''}`
+  const shapeName = w.shape === 'cone' ? '콘' : w.shape === 'dome' ? '돔' : '리본'
+  const users = scene.connectors.filter((c) => c.kind === 'driver' && c.modelId === modelId).length
+  const edited = diaphragmEdited(scene, modelId, way)
+  const khz = (f: number) => (f >= 1000 ? `${formatNumber(f / 1000, 1)} kHz` : `${formatNumber(f, 0)} Hz`)
+  const g = (kg: number) => `${Number((kg * 1e3).toPrecision(3))} g`
+  return (
+    <fieldset className="ed-group">
+      <legend>
+        {legend} · {shapeName}
+      </legend>
+      <SelectField<MaterialChoice>
+        label="재질"
+        help="diaphragmMaterial"
+        value={w.spec?.material ?? 'none'}
+        options={[
+          { value: 'none', label: '지정 안 함 (휘지 않는 판)' },
+          ...MATERIAL_IDS.map((id) => ({ value: id, label: DIAPHRAGM_MATERIALS[id].name })),
+        ]}
+        onChange={(v) => ap((s) => chooseMaterial(s, modelId, way, v), '진동판 재질을 바꿨습니다')}
+      />
+      {w.spec && (
+        <NumberField
+          label="두께"
+          help="diaphragmThickness"
+          value={w.spec.thickness}
+          unit={MICRON}
+          min={THICKNESS_RANGE[0] * 1e6}
+          max={THICKNESS_RANGE[1] * 1e6}
+          step={w.spec.thickness < 1e-4 ? 1 : 10}
+          digits={1}
+          onCommit={(v) => {
+            const spec = w.spec!
+            ap((s) => setDiaphragm(s, modelId, way, { material: spec.material, thickness: v }), '진동판 두께를 바꿨습니다')
+          }}
+        />
+      )}
+      {w.spec && info && (
+        <>
+          <ReadoutField label="진동판 질량" help="diaphragmMass">
+            {g(info.md)}
+            {Number.isFinite(info.Mmd) && ` — 진동 질량 ${g(info.Mmd)} 의 ${formatNumber((info.md / info.Mmd) * 100, 0)} %`}
+          </ReadoutField>
+          {info.error ? (
+            <p className="ed-field-error" role="alert">
+              {info.error}
+            </p>
+          ) : (
+            <>
+              <ReadoutField label="브레이크업" help="breakupFreq">
+                {info.fBu === null ? '없음 — 리본은 휘지 않는 판으로 계산' : `${khz(info.fBu)}${isUltrasonic(info.fBu) ? ' (가청대역 밖)' : ' (가청대역 안)'}`}
+              </ReadoutField>
+              {info.peakDb !== null && (
+                <ReadoutField label="봉우리" help="breakupPeak">
+                  +{formatNumber(info.peakDb, 1)} dB
+                </ReadoutField>
+              )}
+            </>
+          )}
+        </>
+      )}
+      <p className="ed-muted ed-diaphragm-note">
+        T/S 값은 그대로, 브레이크업만 바뀝니다.{users > 1 ? ` 같은 모델을 쓰는 드라이버 ${users}개에 함께 적용됩니다.` : ''}
+      </p>
+      {edited && (
+        <EditorHelpTip topic="diaphragmReset">
+          {(h) => (
+            <div className="ed-actions">
+              <button type="button" onClick={() => act(() => ap((s) => resetDiaphragm(s, modelId, way), '진동판을 라이브러리 원래 값으로 돌렸습니다'))}>
+                원래 재질로
+              </button>
+              {h.button}
+              {h.panel}
+            </div>
+          )}
+        </EditorHelpTip>
+      )}
+    </fieldset>
   )
 }
 

@@ -36,7 +36,7 @@ import { DrivePanel, ListeningPanel } from './panels/SetupPanels'
 import { exportScene, importSceneJson, loadAutosave, saveAutosave } from './persist'
 import type { PickHit } from './pick'
 import { useLatest } from './useLatest'
-import type { SpaceMode } from './response/compute'
+import type { FreqBand, SpaceMode } from './response/compute'
 import { CrossoverCharts } from './response/CrossoverCharts'
 import { ResponseDetail, ResponsePanel } from './response/ResponsePanel'
 import { createResponseStore } from './response/responseStore'
@@ -62,6 +62,17 @@ function initialSpace(): SpaceMode {
     return window.localStorage.getItem(SPACE_KEY) === 'freeSpaceDiffraction' ? 'freeSpaceDiffraction' : 'halfSpace'
   } catch {
     return 'halfSpace'
+  }
+}
+
+/** 그래프 주파수 범위 기억 (계산 옵션) */
+const BAND_KEY = 'speaker-sim:editor:band:v1'
+
+function initialBand(): FreqBand {
+  try {
+    return window.localStorage.getItem(BAND_KEY) === 'ultrasonic' ? 'ultrasonic' : 'audible'
+  } catch {
+    return 'audible'
   }
 }
 
@@ -124,6 +135,15 @@ export default function Editor() {
       return ws.map((x) => (x.id === id && x.z !== top ? { ...x, z: top + 1 } : x))
     })
   const [space, setSpaceState] = useState<SpaceMode>(initialSpace)
+  const [band, setBandState] = useState<FreqBand>(initialBand)
+  const setBand = (v: FreqBand) => {
+    setBandState(v)
+    try {
+      window.localStorage.setItem(BAND_KEY, v)
+    } catch {
+      // 저장소 없음
+    }
+  }
   const [tab, setTab] = useState<Tab>('selection')
   // 청취점 맞춤 기준·따라가기 (장면 데이터가 아닌 편집 설정)
   const [listenTarget, setListenTarget] = useState<ListenTarget>({ kind: 'auto' })
@@ -626,7 +646,7 @@ export default function Editor() {
       </aside>
 
       <aside className="ed-resp">
-        <ResponsePanel scene={scene} draft={draftStore} space={space} store={respStore} onOpenDetail={(el) => openWindow('response', el)} />
+        <ResponsePanel scene={scene} draft={draftStore} space={space} band={band} onBand={setBand} store={respStore} onOpenDetail={(el) => openWindow('response', el)} />
       </aside>
 
       <footer className="ed-bottom">
@@ -650,7 +670,7 @@ export default function Editor() {
           onClose={() => closeWindow(w.id)}
           onRaise={() => raiseWindow(w.id)}
         >
-          {w.kind === 'response' ? <ResponseDetail store={respStore} /> : <CrossoverCharts store={respStore} size="large" />}
+          {w.kind === 'response' ? <ResponseDetail store={respStore} band={band} onBand={setBand} /> : <CrossoverCharts store={respStore} size="large" />}
         </FloatingWindow>
       ))}
     </div>
