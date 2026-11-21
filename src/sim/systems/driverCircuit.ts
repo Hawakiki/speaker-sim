@@ -22,6 +22,12 @@ export interface DriverPorts {
  *   음향: front ─[ ]─ rear  (외부에서 방사/박스 부하 연결)
  *
  * 반환: 진동판 속도 u [m/s] 분기 (앞으로 + 방향).
+ *
+ * d.breakup 이 있으면 기계 부분이 2질량 (분할 진동):
+ *   기계: ┌ M1 ─ Rms ─ Cms ─ T(S1) ─ k ─ M2 ─ T(S2) ┐   (k 노드 ─ Zk ─ GND)
+ *   M1 = Mmd − m2 (코일 쪽, 속도 u1), M2 = m2 (바깥, 속도 u2). Zk 의 전류 = u1 − u2, 전압 = 결합 힘.
+ *   두 트랜스포머가 같은 앞/뒤 음향 노드로 S1·u1 + S2·u2 를 흘린다 (면적 가중 방사).
+ *   coneVelocity = u1 (코일 속도 → 편심), outerVelocity = u2.
  */
 export function addDriver(
   c: Circuit,
@@ -29,7 +35,7 @@ export function addDriver(
   air: Air,
   ports: DriverPorts,
   prefix: string,
-): { coneVelocity: Branch } {
+): { coneVelocity: Branch; outerVelocity?: Branch } {
   const n = (s: string) => `${prefix}.${s}`
 
   c.resistor(ports.elecPlus, n('e1'), d.Re, n('Re'))
@@ -50,10 +56,27 @@ export function addDriver(
   }
   c.gyrator(coilEnd, ports.elecMinus ?? GND, n('m0'), GND, d.Bl, n('motor'))
 
-  const mass = c.inductor(n('m0'), n('m1'), movingMassWithoutAir(d, air), n('Mmd'))
+  const bu = d.breakup
+  if (!bu) {
+    const mass = c.inductor(n('m0'), n('m1'), movingMassWithoutAir(d, air), n('Mmd'))
+    c.resistor(n('m1'), n('m2'), suspensionResistance(d, air), n('Rms'))
+    c.capacitor(n('m2'), n('m3'), d.Cms, n('Cms'))
+    c.transformer(n('m3'), GND, ports.front, ports.rear, d.Sd, n('Sd'))
+    return { coneVelocity: mass }
+  }
+
+  const m1 = movingMassWithoutAir(d, air) - bu.m2
+  const S1 = d.Sd - bu.S2
+  if (!(m1 > 0 && bu.m2 > 0)) throw new Error(`${d.name}: 브레이크업 질량 m2(${bu.m2}) 가 Mmd 보다 큼`)
+  if (!(S1 >= 0 && bu.S2 > 0)) throw new Error(`${d.name}: 브레이크업 면적 S2(${bu.S2}) 가 Sd 밖`)
+  const { k, eta } = bu
+  const mass = c.inductor(n('m0'), n('m1'), m1, n('M1'))
   c.resistor(n('m1'), n('m2'), suspensionResistance(d, air), n('Rms'))
   c.capacitor(n('m2'), n('m3'), d.Cms, n('Cms'))
-  c.transformer(n('m3'), GND, ports.front, ports.rear, d.Sd, n('Sd'))
-
-  return { coneVelocity: mass }
+  c.transformer(n('m3'), n('k'), ports.front, ports.rear, S1, n('S1'))
+  // 결합 스프링: Zk = k(1 + jη)/(jω) = ηk/ω − j·k/ω
+  c.impedance(n('k'), GND, (w) => new Complex((eta * k) / w, -k / w), n('Kbu'))
+  const outer = c.inductor(n('k'), n('o1'), bu.m2, n('M2'))
+  c.transformer(n('o1'), GND, ports.front, ports.rear, bu.S2, n('S2'))
+  return { coneVelocity: mass, outerVelocity: outer }
 }
