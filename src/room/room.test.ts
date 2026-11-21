@@ -34,6 +34,9 @@ function monopoles(freqs: Float64Array, sources: readonly { position: Vec3; U: n
     side: 'A',
     position: s.position,
     baffle: null,
+    // 점음원 (반지름 0 → 지향성 없음, physics.withPointSources 와 같은 규약)
+    axis: [0, 0, 1],
+    aperture: { kind: 'circle', radius: 0 },
     uRe: new Float64Array(freqs.length).fill(s.U),
     uIm: new Float64Array(freqs.length),
   }))

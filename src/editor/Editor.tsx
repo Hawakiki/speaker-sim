@@ -41,6 +41,7 @@ import { CrossoverCharts } from './response/CrossoverCharts'
 import { ResponseDetail, ResponsePanel } from './response/ResponsePanel'
 import { createResponseStore } from './response/responseStore'
 import { FloatingWindow } from './panels/FloatingWindow'
+import { DirectivityWindow } from './directivity/DirectivityWindow'
 import { presetRect, type Rect } from './panels/windowRect'
 import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
 import { RoomDetail } from './room/RoomDetail'
@@ -50,10 +51,17 @@ type Status = { readonly text: string; readonly error: boolean } | null
 
 interface DetailWindow {
   readonly id: number
-  readonly kind: 'response' | 'crossover' | 'room'
+  readonly kind: 'response' | 'crossover' | 'directivity' | 'room'
   readonly opener: HTMLElement | null
   readonly z: number
   readonly rect: Rect
+}
+
+const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
+  response: '응답 자세히',
+  crossover: '크로스오버 자세히',
+  directivity: '지향성 (스피노라마)',
+  room: '방 자세히',
 }
 
 /** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
@@ -124,7 +132,7 @@ export default function Editor() {
   const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement) => {
     const id = ++winSeq.current
     const { vw, vh } = { vw: window.innerWidth, vh: window.innerHeight }
-    const base = presetRect(kind === 'crossover' ? 'center' : 'right', vw, vh)
+    const base = presetRect(kind === 'response' || kind === 'room' ? 'right' : 'center', vw, vh)
     const off = (windows.length % 4) * 28
     setWindows((ws) => [...ws.slice(-3), { id, kind, opener, z: id, rect: { ...base, x: base.x - off, y: base.y + off } }])
   }
@@ -668,7 +676,16 @@ export default function Editor() {
       </aside>
 
       <aside className="ed-resp">
-        <ResponsePanel scene={scene} draft={draftStore} space={space} band={band} onBand={setBand} store={respStore} onOpenDetail={(el) => openWindow('response', el)} />
+        <ResponsePanel
+          scene={scene}
+          draft={draftStore}
+          space={space}
+          band={band}
+          onBand={setBand}
+          store={respStore}
+          onOpenDetail={(el) => openWindow('response', el)}
+          onOpenDirectivity={(el) => openWindow('directivity', el)}
+        />
       </aside>
 
       <footer className="ed-bottom">
@@ -686,7 +703,7 @@ export default function Editor() {
       {windows.map((w) => (
         <FloatingWindow
           key={w.id}
-          title={w.kind === 'response' ? '응답 자세히' : w.kind === 'room' ? '방 자세히' : '크로스오버 자세히'}
+          title={WINDOW_TITLE[w.kind]}
           initial={w.rect}
           z={100 + w.z}
           onClose={() => closeWindow(w.id)}
@@ -696,6 +713,8 @@ export default function Editor() {
             <ResponseDetail store={respStore} band={band} onBand={setBand} />
           ) : w.kind === 'room' ? (
             <RoomDetail store={respStore} hasRoom={scene.room !== undefined} space={space} onSpace={setSpace} />
+          ) : w.kind === 'directivity' ? (
+            <DirectivityWindow scene={scene} draft={draftStore} />
           ) : (
             <CrossoverCharts store={respStore} size="large" />
           )}
