@@ -58,5 +58,6 @@ export function replyTransfer(r: ResponseReply): ArrayBuffer[] {
   for (const d of Object.values(s.drivers)) arrays.push(d.terminalVoltage, d.terminalPhase, d.excursionPeak)
   for (const p of Object.values(s.ports)) arrays.push(p.velocityPeak)
   for (const p of Object.values(s.prs)) arrays.push(p.excursionPeak)
+  for (const c of Object.values(s.channels)) arrays.push(c.impedanceMag, c.impedancePhase, c.outputVoltage, c.outputPhase)
   return [...new Set(arrays.map((a) => a.buffer as ArrayBuffer))]
 }

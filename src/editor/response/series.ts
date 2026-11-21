@@ -1,10 +1,10 @@
 /**
- * 응답 → 차트 시리즈 (순수). 색은 연결체(엔티티)에 고정한다:
+ * 응답 → 차트 시리즈 (순수). 색은 엔티티 (연결체·동축 HF 웨이·액티브 채널) 에 고정한다:
  *   assignSlots 가 연결체 id → 팔레트 칸(0~7)을 기억하고, 지우거나 걸러도 남은 것의 칸은 그대로.
  *   동시에 8개를 넘으면 칸이 없는 것들은 "기타" 하나로 묶는다 (SPL 은 복소 합, 편심·속도는 최댓값).
  * 합계·임피던스처럼 연결체가 아닌 시리즈는 중립색 (TOTAL_COLOR).
  */
-import type { SceneResponse } from '../../scene/physics'
+import { HF_WAY_SUFFIX, hfWayId, type SceneResponse } from '../../scene/physics'
 import type { SpeakerScene } from '../../scene/types'
 import { P_REF } from '../../sim/air'
 
@@ -50,9 +50,28 @@ export function assignSlots(prev: ReadonlyMap<string, number>, ids: readonly str
   return next
 }
 
-/** 색이 필요한 연결체 id (장면 순서) */
+/**
+ * 색이 필요한 엔티티 id (장면 순서): 연결체, 동축 유닛 HF 웨이 (hfWayId — LF 바로 뒤), 액티브 채널.
+ * 동축 HF 는 LF 와 다른 엔티티라 자기 칸을 따로 받는다.
+ */
 export function colorIds(scene: SpeakerScene): string[] {
-  return scene.connectors.map((c) => c.id)
+  const ids: string[] = []
+  for (const c of scene.connectors) {
+    ids.push(c.id)
+    if (c.kind === 'driver' && c.hfTerminals) ids.push(hfWayId(c.id))
+  }
+  for (const ch of scene.network.channels ?? []) ids.push(ch.id)
+  return ids
+}
+
+/** 웨이 id → 화면 이름: 보통 연결체 이름, 동축이면 "이름 LF" / "이름 HF" */
+export function wayName(scene: SpeakerScene, wayId: string): string {
+  const hf = wayId.endsWith(HF_WAY_SUFFIX)
+  const id = hf ? wayId.slice(0, -HF_WAY_SUFFIX.length) : wayId
+  const c = scene.connectors.find((x) => x.id === id)
+  if (!c) return wayId
+  if (hf) return `${c.name} HF`
+  return c.kind === 'driver' && c.hfTerminals ? `${c.name} LF` : c.name
 }
 
 export interface ViewSeries {
@@ -76,9 +95,13 @@ export interface ResponseView {
   readonly excursion: readonly ViewSeries[]
   /** 포트 공기 속도 peak [m/s] */
   readonly ports: readonly ViewSeries[]
+  /** 액티브 채널별 입력 임피던스 |Z| [Ω] (패시브면 []) */
+  readonly channelImpedance: readonly ViewSeries[]
+  /** 채널별 위상 [°] (channelImpedance 와 같은 순서, 읽기값·표 전용) */
+  readonly channelImpedancePhaseDeg: readonly Float64Array[]
+  /** 채널 전기 전달: 20·log10(|채널 출력 전압| / 입력 전압) [dB] (DSP·게인·소스 임피던스 포함) */
+  readonly channelGain: readonly ViewSeries[]
 }
-
-const nameOf = (scene: SpeakerScene, id: string) => scene.connectors.find((c) => c.id === id)?.name ?? id
 
 function maxOf(arrays: readonly Float64Array[], n: number): Float64Array {
   const out = new Float64Array(n).fill(-Infinity)
@@ -97,7 +120,7 @@ export function buildView(scene: SpeakerScene, r: SceneResponse, slots: Readonly
   const otherIm = new Float64Array(n)
   let others = 0
   for (const rad of r.radiators) {
-    const s = slotOf(rad.connectorId)
+    const s = slotOf(rad.wayId)
     if (s === undefined) {
       others++
       for (let i = 0; i < n; i++) {
@@ -107,7 +130,7 @@ export function buildView(scene: SpeakerScene, r: SceneResponse, slots: Readonly
       continue
     }
     const side = rad.side === 'B' ? ' (뒷면)' : ''
-    spl.push({ key: `${rad.connectorId}:${rad.side}`, label: `${nameOf(scene, rad.connectorId)}${side}`, color: slotColor(s), values: rad.splDb })
+    spl.push({ key: `${rad.wayId}:${rad.side}`, label: `${wayName(scene, rad.wayId)}${side}`, color: slotColor(s), values: rad.splDb })
   }
   if (others > 0) {
     const v = new Float64Array(n)
@@ -118,21 +141,21 @@ export function buildView(scene: SpeakerScene, r: SceneResponse, slots: Readonly
   // ---- 편심 % Xmax ----
   const excursion: ViewSeries[] = []
   const excOther: Float64Array[] = []
+  // 웨이마다 (동축은 LF·HF 각자 Xmax): [웨이 id, 편심, Xmax]
+  const ways: [string, Float64Array | undefined, number][] = []
   for (const c of scene.connectors) {
-    let peak: Float64Array | undefined
-    let xmax = 0
     if (c.kind === 'driver') {
-      peak = r.drivers[c.id]?.excursionPeak
-      xmax = scene.driverModels.find((m) => m.id === c.modelId)?.ts.Xmax ?? 0
-    } else if (c.kind === 'pr') {
-      peak = r.prs[c.id]?.excursionPeak
-      xmax = c.Xmax
-    }
+      const m = scene.driverModels.find((x) => x.id === c.modelId)
+      ways.push([c.id, r.drivers[c.id]?.excursionPeak, m?.ts.Xmax ?? 0])
+      if (c.hfTerminals) ways.push([hfWayId(c.id), r.drivers[hfWayId(c.id)]?.excursionPeak, m?.coaxial?.ts.Xmax ?? 0])
+    } else if (c.kind === 'pr') ways.push([c.id, r.prs[c.id]?.excursionPeak, c.Xmax])
+  }
+  for (const [id, peak, xmax] of ways) {
     if (!peak || !(xmax > 0)) continue
     const pct = peak.map((x) => (100 * x) / xmax)
-    const s = slotOf(c.id)
+    const s = slotOf(id)
     if (s === undefined) excOther.push(pct)
-    else excursion.push({ key: c.id, label: c.name, color: slotColor(s), values: pct })
+    else excursion.push({ key: id, label: wayName(scene, id), color: slotColor(s), values: pct })
   }
   if (excOther.length > 0)
     excursion.push({ key: 'other', label: `기타 ${excOther.length}개 (최대)`, color: OTHER_COLOR, values: maxOf(excOther, n) })
@@ -150,6 +173,21 @@ export function buildView(scene: SpeakerScene, r: SceneResponse, slots: Readonly
   if (portOther.length > 0)
     ports.push({ key: 'other', label: `기타 ${portOther.length}개 (최대)`, color: OTHER_COLOR, values: maxOf(portOther, n) })
 
+  // ---- 액티브 채널 (칸이 없으면 기타 대신 중립색: 채널은 최대 8개라 거의 없음) ----
+  const channelImpedance: ViewSeries[] = []
+  const channelImpedancePhaseDeg: Float64Array[] = []
+  const channelGain: ViewSeries[] = []
+  const Vg = scene.drive.voltage
+  for (const ch of scene.network.channels ?? []) {
+    const cr = r.channels[ch.id]
+    if (!cr) continue
+    const s = slotOf(ch.id)
+    const color = s === undefined ? OTHER_COLOR : slotColor(s)
+    channelImpedance.push({ key: ch.id, label: ch.name, color, values: cr.impedanceMag })
+    channelImpedancePhaseDeg.push(cr.impedancePhase.map((x) => (x * 180) / Math.PI))
+    channelGain.push({ key: ch.id, label: ch.name, color, values: cr.outputVoltage.map((v) => 20 * Math.log10(v / Vg)) })
+  }
+
   return {
     freqs: r.freqs,
     spl,
@@ -157,5 +195,8 @@ export function buildView(scene: SpeakerScene, r: SceneResponse, slots: Readonly
     impedancePhaseDeg: r.impedancePhase.map((x) => (x * 180) / Math.PI),
     excursion,
     ports,
+    channelImpedance,
+    channelImpedancePhaseDeg,
+    channelGain,
   }
 }
