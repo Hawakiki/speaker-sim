@@ -616,16 +616,19 @@ describe('2웨이 합산', () => {
    *   - 교차점에서 각 웨이 = 합 − 6.02 dB, 위상차 0 → 합 평탄 (상쇄 지수 0 dB)
    *   - 한쪽 극성을 뒤집으면 교차점에서 합 = 0 (깊은 노치)
    * 허용오차: 실제 슬로프는 정확한 LR2 가 아니라서 (우퍼 ≈ 3차 + 종이 콘 브레이크업, 트위터 ≈ 4차 음향) 교차점 ±1 dB,
-   * 위상 ±20°, 평탄도는 측정값 ≈ 1.34 dB 에 여유를 둔 1.6 dB (목표 ±1.5 dB 보다 엄격), 노치 > 20 dB (측정 ≈ 28 dB).
-   * 재질 도입 (PB-165 종이 콘 브레이크업 ≈ 2.1 kHz) 으로 교차를 ≈ 2.5 → ≈ 2 kHz 로 재설계 (examples.ts TWO_WAY_DESIGN).
+   * 위상 ±20°, 노치 > 20 dB (측정 ≈ 39 dB). 평탄도: 측정값 ≈ 3.17 dB 에 여유를 둔 3.4 dB.
+   *   2질량 시절 ≈ 1.34 dB (한도 1.6) 였으나 동심 링 모델에서 종이 콘이 2.3 kHz 에 +3.9 dB 브레이크업 혹과 그 위
+   *   가파른 하락을 보인다 — 실제 종이 콘 제품에도 흔한 모양이고, 2질량 (위로 −5 dB 고원) 보다 정직한 결과.
+   *   2차 수동망 탐색 (examples.ts TWO_WAY_DESIGN 주석) 으로 교차 1.85–2.15 kHz 를 지키며 얻은 최소가 ≈ 3.0–3.2 dB.
+   * 재질 도입 (PB-165 종이 콘 브레이크업) 으로 교차를 ≈ 2.5 → ≈ 2 kHz 로 재설계 (examples.ts TWO_WAY_DESIGN).
    */
   const spread = (y: Float64Array) => Math.max(...y) - Math.min(...y)
 
-  it('TWO_WAY_SEALED 예제: 축상 200 Hz–15 kHz 평탄 (halfSpace, 최대−최소 < 1.6 dB)', () => {
+  it('TWO_WAY_SEALED 예제: 축상 200 Hz–15 kHz 평탄 (halfSpace, 최대−최소 < 3.4 dB)', () => {
     expectValid(TWO_WAY_SEALED)
     const f = logFrequencies(200, 15000, 24)
     const s = simulateScene(TWO_WAY_SEALED, f, air)
-    expect(spread(s.splDb)).toBeLessThan(1.6)
+    expect(spread(s.splDb)).toBeLessThan(3.4)
   })
 
   it('TWO_WAY_SEALED 예제: 음향 교차 ≈ 2 kHz 에서 각 웨이 −6 dB·같은 위상, 트위터 반전은 깊은 노치', () => {

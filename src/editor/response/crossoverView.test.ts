@@ -25,16 +25,16 @@ describe('크로스오버 그래프 데이터', () => {
     ])
     expect(v.crosses).toHaveLength(1)
     const c = v.crosses[0]
-    // 예제 주석 (examples.ts TWO_WAY_DESIGN): 음향 교차 ≈ 1.99 kHz, 위상차 ≈ −6° → 같은 크기 두 벡터 합 = 2·cos(3°)
-    // → 각 −6.02 dB. 종이 콘 브레이크업 (≈ 2.1 kHz) 때문에 재설계 전 2.47 kHz 보다 낮다
+    // 예제 주석 (examples.ts TWO_WAY_DESIGN): 음향 교차 ≈ 1.93 kHz, 위상차 ≈ +2° → 같은 크기 두 벡터 합 ≈ 2
+    // → 각 −6.02 dB. 종이 콘 브레이크업 (≈ 2.3 kHz 혹) 때문에 재설계 전 2.47 kHz 보다 낮다
     expect(c.f).toBeGreaterThan(1850)
     expect(c.f).toBeLessThan(2150)
     expect(c.levelsDb[0]).toBeCloseTo(-6.02, 0)
     expect(c.levelsDb[1]).toBeCloseTo(-6.02, 0)
     expect(c.warning).toBeNull()
-    // 설계 차단 (우퍼 LP 2.7 kHz, 트위터 HP 2.5 kHz) 이 둘 다 실제 교차 (≈ 1.99 kHz) 와 1/6 옥타브 (×1.12) 넘게 다름
-    // — 우퍼 Le·브레이크업 롤오프와 경로차를 감안해 전기 차단을 교차보다 높게 둔 비대칭 설계
-    expect(c.designOff).toEqual([TWO_WAY_DESIGN.woofer.fc, TWO_WAY_DESIGN.tweeter.fc])
+    // 설계 차단: 우퍼 LP 2.0 kHz 는 실제 교차 (≈ 1.93 kHz) 와 1/6 옥타브 (×1.12) 안, 트위터 HP 2.3 kHz 만 넘게 다름
+    // — 트위터 2차 고역·경로차를 감안해 트위터 전기 차단을 교차보다 높게 둔 비대칭 설계
+    expect(c.designOff).toEqual([TWO_WAY_DESIGN.tweeter.fc])
     expect(crossText(c, formatHz)).toMatch(/^1\.\d+k Hz 에서 교차, 각 −6\.\d dB$/)
     // 지배 구간: 우퍼가 아래, 트위터가 위
     expect(v.bands[0].dominant[0][0]).toBeLessThan(100)

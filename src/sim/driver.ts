@@ -28,24 +28,31 @@ export interface Driver {
   readonly Sd: number
   /** 선형 최대 편심 (한쪽, peak) [m] */
   readonly Xmax: number
-  /** 분할 진동(브레이크업) 2질량 모델. 없으면 강체 피스톤 (materials.ts withBreakup 이 채움) */
+  /** 분할 진동(브레이크업) 동심 링 모델. 없으면 강체 피스톤 (materials.ts withBreakup 이 채움) */
   readonly breakup?: BreakupParams
 }
 
 /**
- * 분할 진동 2질량 모델 (공기 제외 질량 기준).
- *   코일 쪽 질량 m1 = Mmd − m2, 면적 S1 = Sd − S2
- *   바깥 질량 m2 ─ 결합 스프링 Zk = k(1 + jη)/(jω) (구조 감쇠) ─ m1
- * 저주파 (Zk → ∞) 에서 두 질량이 같이 움직여 강체 피스톤 (Mmd, Sd) 과 같다.
+ * 분할 진동 동심 링 사다리 (공기 제외 질량 기준).
+ *   링 0 = 코일 링 (코일·보빈 + 코일 쪽 진동판 몫): 질량 Mmd − Σm_i, 면적 Sd − ΣS_i
+ *   링 i (i ≥ 1) = rings[i − 1]: 질량 m_i, 방사 면적 S_i, 링 i−1 과 스프링 Zk_i = k_i(1 + jη_i)/(jω) 로 연결
+ * 저주파 (Zk → ∞) 에서 모든 링이 같이 움직여 강체 피스톤 (Mmd, Sd) 과 같다. 링 1개 = 예전 2질량 (m2, S2, k, η).
  */
 export interface BreakupParams {
-  /** 코일에서 먼 쪽 (분리되는) 진동판 질량 [kg] */
-  readonly m2: number
-  /** m2 가 방사하는 면적 [m²] (0 < S2 < Sd) */
-  readonly S2: number
-  /** 결합 스프링 강성 [N/m] */
+  /** 코일에서 먼 쪽으로 차례대로 (콘: 안쪽 → 서라운드, 돔: 테두리 → 꼭지) */
+  readonly rings: readonly BreakupRing[]
+  /** 서스펜션 (1/Cms, Rms) 중 마지막 링에 걸리는 몫 0~1 (콘의 서라운드). 없으면 0 = 모두 코일 링 */
+  readonly outerSuspensionShare?: number
+}
+
+export interface BreakupRing {
+  /** 링 질량 [kg] */
+  readonly m: number
+  /** 링 방사 면적 [m²] */
+  readonly S: number
+  /** 안쪽 이웃 링과의 결합 강성 [N/m] */
   readonly k: number
-  /** 결합 손실계수 (재질 η + 테두리 종단 손실) */
+  /** 결합 손실계수 (구조 감쇠) */
   readonly eta: number
 }
 

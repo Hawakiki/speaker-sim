@@ -61,7 +61,7 @@ describe('자동 설계 (designWay)', () => {
   it('BW2 하이패스 (s → ωc/s: C = 1/(√2·R·ωc), L = √2·R/ωc) + L-pad: 식 Rs = R(1 − k), Rp = Rk/(1 − k), k = 10^(−dB/20)', () => {
     const s = designWay(BARE, TWEETER)
     clean(s)
-    const k = 10 ** (-6 / 20)
+    const k = 10 ** (-TWO_WAY_DESIGN.tweeter.lpadDb / 20)
     expect(part(s, 'tweeter-Rs')).toMatchObject({ a: 'tweeter.1', b: 'tweeter.2', ohms: 4.8 * (1 - k) })
     const rp = part(s, 'tweeter-Rp')
     expect(rp.kind === 'R' && rp.ohms).toBeCloseTo((4.8 * k) / (1 - k), 12)

@@ -1,7 +1,8 @@
 import type { Air } from '../air'
-import { Complex } from '../complex'
+import { Complex, ZERO } from '../complex'
 import { movingMassWithoutAir, suspensionResistance, type Driver } from '../driver'
-import { GND, type Branch, type Circuit } from '../mna'
+import { driverRingChain, solveRingChain } from '../materials'
+import { GND, type Branch, type Circuit, type Solution } from '../mna'
 
 export interface DriverPorts {
   /** 전기 + 단자 노드 */
@@ -23,11 +24,20 @@ export interface DriverPorts {
  *
  * 반환: 진동판 속도 u [m/s] 분기 (앞으로 + 방향).
  *
- * d.breakup 이 있으면 기계 부분이 2질량 (분할 진동):
- *   기계: ┌ M1 ─ Rms ─ Cms ─ T(S1) ─ k ─ M2 ─ T(S2) ┐   (k 노드 ─ Zk ─ GND)
- *   M1 = Mmd − m2 (코일 쪽, 속도 u1), M2 = m2 (바깥, 속도 u2). Zk 의 전류 = u1 − u2, 전압 = 결합 힘.
- *   두 트랜스포머가 같은 앞/뒤 음향 노드로 S1·u1 + S2·u2 를 흘린다 (면적 가중 방사).
- *   coneVelocity = u1 (코일 속도 → 편심), outerVelocity = u2.
+ * d.breakup 이 있으면 진동판이 동심 링 사다리 (분할 진동, 링 0 = 코일 링, 링 1..N−1 = breakup.rings):
+ *   링 i 힘 평형:  F_i − F_{i+1} = jω·m_i·u_i + S_i·Δp (+ 서라운드 Z_s·u_{N−1}),  F_i = Zk_i·(u_{i−1} − u_i)
+ *   Zk_i = k_i(1 + jη_i)/(jω), Δp = p_앞 − p_뒤, 방사 체적속도 U = Σ S_i·u_i (방사 임피던스는 전체 피스톤 기준 —
+ *   링별 위상·위치 차에 따른 상호 방사 변화는 무시하는 근사).
+ *   행렬로 Z·u = F₀·e₀ − Δp·S. 링 사다리를 회로에 링마다 소자로 넣으면 미지수가 링당 5 개 늘어 (밀집 LU ∝ n³)
+ *   스윕이 몇 배 느려지므로, 정확한 2포트로 줄여 넣는다 (슈어 보수, 주파수마다 O(N) 삼중대각 풀이):
+ *     y = Z⁻¹e₀, w = Z⁻¹S,  a = y₀, b = Sᵀy/Sd (= w₀/Sd, 대칭), c = Sᵀw/Sd²
+ *     포트 1 (힘 F₀, 코일 속도 u₀) · 포트 2 (힘 Sd·Δp, 등가 속도 U/Sd → 트랜스포머 Sd 로 음향):
+ *       u₀ = a·F₀ − b·(Sd·Δp),   U/Sd = b·F₀ − c·(Sd·Δp)
+ *     → π 회로: 직렬 1/b (포트 1 ─ 포트 2), 병렬 1/(a − b) (포트 1 ─ GND), 1/(c − b) (포트 2 ─ GND).
+ *     저주파 (강체) 에서 a ≈ b ≈ c ≈ 1/(jωM) 라 병렬 가지는 사실상 열림 (T 회로와 달리 상쇄로 발산하지 않음).
+ *   기계: ┌ Rms·(1 − s) ─ Cms/(1 − s) ─[π]─ T(Sd) ┐,  서라운드 몫 s = outerSuspensionShare 는 Z_s = s·Rms + s/(jωCms)
+ *   로 마지막 링 (Z 안). 저주파에서 링이 같이 움직이면 합 = Rms, 1/Cms (강체와 같음).
+ *   coneVelocity = u₀ (코일 속도 → 편심), ringVelocities(sol, ω) = [u₀ … u_{N−1}] (풀이 뒤 복원).
  */
 export function addDriver(
   c: Circuit,
@@ -35,7 +45,7 @@ export function addDriver(
   air: Air,
   ports: DriverPorts,
   prefix: string,
-): { coneVelocity: Branch; outerVelocity?: Branch } {
+): { coneVelocity: Branch; ringVelocities?: (sol: Solution, omega: number) => Complex[] } {
   const n = (s: string) => `${prefix}.${s}`
 
   c.resistor(ports.elecPlus, n('e1'), d.Re, n('Re'))
@@ -65,18 +75,81 @@ export function addDriver(
     return { coneVelocity: mass }
   }
 
-  const m1 = movingMassWithoutAir(d, air) - bu.m2
-  const S1 = d.Sd - bu.S2
-  if (!(m1 > 0 && bu.m2 > 0)) throw new Error(`${d.name}: 브레이크업 질량 m2(${bu.m2}) 가 Mmd 보다 큼`)
-  if (!(S1 >= 0 && bu.S2 > 0)) throw new Error(`${d.name}: 브레이크업 면적 S2(${bu.S2}) 가 Sd 밖`)
-  const { k, eta } = bu
-  const mass = c.inductor(n('m0'), n('m1'), m1, n('M1'))
-  c.resistor(n('m1'), n('m2'), suspensionResistance(d, air), n('Rms'))
-  c.capacitor(n('m2'), n('m3'), d.Cms, n('Cms'))
-  c.transformer(n('m3'), n('k'), ports.front, ports.rear, S1, n('S1'))
-  // 결합 스프링: Zk = k(1 + jη)/(jω) = ηk/ω − j·k/ω
-  c.impedance(n('k'), GND, (w) => new Complex((eta * k) / w, -k / w), n('Kbu'))
-  const outer = c.inductor(n('k'), n('o1'), bu.m2, n('M2'))
-  c.transformer(n('o1'), GND, ports.front, ports.rear, bu.S2, n('S2'))
-  return { coneVelocity: mass, outerVelocity: outer }
+  const chain = driverRingChain(d, air)!
+  for (const r of bu.rings)
+    if (!(r.m > 0 && r.S >= 0 && r.k > 0 && r.eta >= 0)) throw new Error(`${d.name}: 브레이크업 링 값이 물리적이지 않음`)
+  if (!(chain.m[0] > 0)) throw new Error(`${d.name}: 브레이크업 링 질량 합이 Mmd 이상`)
+  if (!(chain.S[0] >= 0 && chain.S[0] < d.Sd)) throw new Error(`${d.name}: 브레이크업 링 면적 합이 Sd 밖`)
+  const share = bu.outerSuspensionShare ?? 0
+  if (!(share >= 0 && share < 1)) throw new Error(`${d.name}: outerSuspensionShare 는 0 이상 1 미만`)
+  const rms = suspensionResistance(d, air)
+  const { Sd, Cms } = d
+  const ground = (w: number) => (share > 0 ? new Complex(share * rms, -share / (w * Cms)) : undefined)
+
+  // 주파수마다 한 번만 풀기 (π 의 세 소자가 같은 ω 로 연달아 부름)
+  let lastW = NaN
+  let a = ZERO
+  let b = ZERO
+  let cc = ZERO
+  const update = (w: number) => {
+    if (w === lastW) return
+    const { yRe, yIm, wRe, wIm } = solveRingChain(chain, w, ground(w), true)
+    let syRe = 0
+    let syIm = 0
+    let swRe = 0
+    let swIm = 0
+    for (let i = 0; i < chain.S.length; i++) {
+      syRe += chain.S[i] * yRe[i]
+      syIm += chain.S[i] * yIm[i]
+      swRe += chain.S[i] * wRe![i]
+      swIm += chain.S[i] * wIm![i]
+    }
+    a = new Complex(yRe[0], yIm[0])
+    b = new Complex(syRe / Sd, syIm / Sd)
+    cc = new Complex(swRe / (Sd * Sd), swIm / (Sd * Sd))
+    lastW = w
+  }
+  const inv = (z: Complex) => new Complex(1, 0).div(z)
+
+  const coil = c.resistor(n('m0'), n('m1'), rms * (1 - share), n('Rms'))
+  c.capacitor(n('m1'), n('p'), Cms / (1 - share), n('Cms'))
+  c.impedance(
+    n('p'),
+    n('q'),
+    (w) => {
+      update(w)
+      return inv(b)
+    },
+    n('BUser'),
+  )
+  c.impedance(
+    n('p'),
+    GND,
+    (w) => {
+      update(w)
+      return inv(a.sub(b))
+    },
+    n('BUp'),
+  )
+  c.impedance(
+    n('q'),
+    GND,
+    (w) => {
+      update(w)
+      return inv(cc.sub(b))
+    },
+    n('BUq'),
+  )
+  c.transformer(n('q'), GND, ports.front, ports.rear, Sd, n('Sd'))
+
+  // u = y·F₀ − w·Δp (F₀ = 포트 1 힘 = V(p), Δp = 앞 − 뒤 압력)
+  const ringVelocities = (sol: Solution, w: number): Complex[] => {
+    const { yRe, yIm, wRe, wIm } = solveRingChain(chain, w, ground(w), true)
+    const F = sol.voltage(n('p'))
+    const dp = sol.voltage(ports.front).sub(sol.voltage(ports.rear))
+    return Array.from(yRe, (_, i) =>
+      new Complex(yRe[i], yIm[i]).mul(F).sub(new Complex(wRe![i], wIm![i]).mul(dp)),
+    )
+  }
+  return { coneVelocity: coil, ringVelocities }
 }

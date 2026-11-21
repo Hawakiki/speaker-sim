@@ -3,11 +3,28 @@ import { Complex } from './complex'
 import { movingMassWithoutAir, type BreakupParams, type Driver } from './driver'
 
 /**
- * 진동판 재질 표와 분할 진동(브레이크업) 2질량 모델 설계.
+ * 진동판 재질 표와 분할 진동(브레이크업) 모델 설계: 2질량 (보정·기준) → 동심 N 링 사다리 (회로에 쓰는 것).
  *
- * 모델 (driverCircuit.addDriver 의 breakup 분기)
+ * 2질량 (twoMassFor, 보정 기준)
  *   코일 쪽 질량 m1 = Mmd − m2 ─ 결합 스프링 k(1 + jη) ─ 바깥 질량 m2.  방사 = S1·u1 + S2·u2.
  *   저주파에서는 강체 피스톤, f_bu = (1/2π)·√(k(m1 + m2)/(m1·m2)) 에서 봉우리, 그 위로 m2 가 분리.
+ *   모드가 하나뿐이라 봉우리 위에서 S1·u1 과 S2·u2 의 상쇄가 한 주파수에 몰려 깊은 반공진 딥 + 회복이 생긴다
+ *   (AL-165: 7.2 kHz −14 dB 뒤 10 kHz 회복). 실제 콘은 모드가 겹치고 위치마다 위상이 퍼져 "봉우리 뒤 하락" 이 된다.
+ *
+ * 동심 N 링 (ringChainFor / withBreakup, 회로: driverCircuit 의 2포트 축약)
+ *   면적 좌표 x (콘 r²/a², 돔 1 − r²/a²; 코일 0 → 먼 끝 1) 를 N − 1 등분해 마디마다 집중 질량·방사 면적
+ *   (양 끝 반 칸), 링 0 에 코일·보빈 (Mmd − m_d) 을 더한다. 이웃 링은 같은 구간 강성 (N − 1)·K0 (x 에 대해 균일한 현
+ *   = 원주 변형으로 반경이 작을수록 단단한 콘 막 강성의 근사). K0 의 크기·재질 의존은 아래 2질량 강성 ω_c 그대로,
+ *   N 마다 첫 모드가 같은 기준점에 오도록 배율 하나만 보정 → 고차 모드는 이 현 모델이 예측. N = 2 면 2질량과 같다.
+ *   서스펜션 30 % (서라운드 몫) 는 콘의 마지막 링에, 나머지는 코일 링 (driverCircuit).
+ *
+ * 테두리 손실의 위치 (링 모델)
+ *   2질량의 η_테두리 를 링 스프링에 가중 w(x) (평균 1) 로 나눠 준다. 콘: w = 3x² — 바깥으로 가는 굽힘·막 파동을
+ *   고무 서라운드·접착부가 감쇠 종단으로 흡수 (흡수층처럼 손실을 서서히 키워야 손실 경계 자체의 반사가 작다).
+ *   그래서 금속 콘은 바깥 링들이 고차 모드에서 위상이 퍼진 채 흡수돼 단일 딥 없이 하락한다. 대신 첫 모드의 변형은
+ *   (무거운 코일 쪽 끝) 코일 근처에 몰려 있어 거의 재질 η 만 받는다 → 종이·PP 처럼 η_테두리 가 큰 재질도 첫 봉우리는
+ *   2질량보다 높다 (PB-165: 회로 +1.1 → +3.9 dB @ 2.3 kHz) — 실제 종이 콘에도 흔한 브레이크업 혹. 균일 손실을 섞으면
+ *   종이는 완만해지지만 금속 딥이 10 kHz 로 옮겨 가 되살아나서 쓰지 않는다. 돔: 서라운드가 코일 테두리 → w = 3(1 − x)².
  *
  * 질량·면적 나누기
  *   진동판 질량 m_d = ρ·h·A, A = (면적 계수)·Sd (콘 1.13: 반꼭지각 ≈ 62° 원뿔 옆면 / 바닥, 돔 1.0: 구면 캡
@@ -33,7 +50,7 @@ import { movingMassWithoutAir, type BreakupParams, type Driver } from './driver'
  * 기준점 (보정에 쓴 값, 출처 성격: 공개 데이터시트·측정 그래프에서 흔히 보이는 대표값, 특정 제품 아님)
  *   콘: 알루미늄 6.5" (Sd 132 cm², 0.2 mm, Mmd 22 g) 첫 봉우리 5.5 kHz, +10 dB
  *   돔: 알루미늄 1" (Sd 8.5 cm², 40 µm, Mmd 0.176 g) 첫 봉우리 25 kHz, +10 dB
- *   봉우리 높이 = 자유 2질량계 (공기·서스펜션 없음, 힘 구동) 에서 max |U/U_강체| (breakupPeak).
+ *   봉우리 높이 = 자유 2질량계·링 사다리 (공기·서스펜션 없음, 힘 구동) 에서 max |U/U_강체| (breakupPeak, ringPeak).
  */
 
 /** 진동판 재질 id (scene/types.ts DiaphragmMaterialId 와 같아야 함) */
@@ -279,13 +296,20 @@ export function breakupGain(t: TwoMass, f: number): Complex {
 
 /** 자유 2질량계 봉우리: max |G| 의 주파수 [Hz] 와 높이 [dB] (0.3~3 f_bu 격자 + 황금분할) */
 export function breakupPeak(t: TwoMass): { f: number; db: number } {
-  const f0 = breakupFrequency(t)
-  const g = (f: number) => breakupGain(t, f).abs()
+  return peakSearch((f) => breakupGain(t, f).abs(), breakupFrequency(t))
+}
+
+/**
+ * f0·10^(−0.5 … 0.5) 로그 격자 (600 칸, fMax 위는 건너뜀) 에서 최대 g 를 찾고 황금분할로 다듬는다.
+ * 반환: 주파수 [Hz], 20·log10(최대) [dB].
+ */
+function peakSearch(g: (f: number) => number, f0: number, fMax = Infinity): { f: number; db: number } {
   const N = 600
   let best = 0
   let bestF = f0
   for (let i = 0; i <= N; i++) {
     const f = f0 * 10 ** (-0.5 + i / N)
+    if (f > fMax) break
     const v = g(f)
     if (v > best) {
       best = v
@@ -294,7 +318,7 @@ export function breakupPeak(t: TwoMass): { f: number; db: number } {
   }
   const r = 10 ** (1 / N)
   let lo = bestF / r
-  let hi = bestF * r
+  let hi = Math.min(bestF * r, fMax)
   const gr = (Math.sqrt(5) - 1) / 2
   for (let i = 0; i < 80; i++) {
     const x1 = hi - gr * (hi - lo)
@@ -362,21 +386,301 @@ export function twoMassFor(design: DiaphragmDesign, Sd: number, Mmd: number, lab
   return { ...s, k: s.m2 * wc * wc, eta: breakupLossFactor(design) }
 }
 
-/** 드라이버의 2질량계 (breakup 없으면 null) — 회로와 같은 m1 = Mmd − m2, S1 = Sd − S2 */
-export function driverTwoMass(d: Driver, air: Air): TwoMass | null {
+// ── 동심 링 모델 ──────────────────────────────────────────────────────────────
+
+/**
+ * 기본 링 개수 N (코일 링 포함). 근거: N = 128 대비 라이브러리 전체 20 Hz–20 kHz 에서 강체 −20 dB 위 ≤ 0.2 dB
+ * (N = 24 는 종이·PP 대형 우퍼에서 ~0.9 dB). 회로는 2포트로 줄여 넣어 스윕 시간은 N 과 거의 무관 (scene/breakup.test).
+ */
+export const BREAKUP_RING_COUNT = 48
+
+/**
+ * 서스펜션 (1/Cms, Rms) 중 서라운드 몫. 콘: 마지막 링 (스파이더가 복원력 60~80 % 인 경우가 흔해 대표값 0.3),
+ * 돔: 서라운드가 코일 테두리에 붙어 링 0 → 0.
+ */
+export const SURROUND_SUSPENSION_SHARE: Readonly<Record<'cone' | 'dome', number>> = { cone: 0.3, dome: 0 }
+
+/** 링 사다리 전체 (링 0 = 코일 링 포함). m, S 는 N 개, k, eta 는 N − 1 개 (k[i] = 링 i ↔ i + 1) */
+export interface RingChain {
+  readonly m: readonly number[]
+  readonly S: readonly number[]
+  readonly k: readonly number[]
+  readonly eta: readonly number[]
+}
+
+/** 링 수별 보정 계수: 결합 강성 배율 (2질량 k 기준), 등가 테두리 임피던스 Z_t [kg/(m·s)] */
+export interface RingCoefficients {
+  readonly stiffnessScale: number
+  readonly edgeImpedance: number
+}
+
+/**
+ * 테두리 손실 가중 w(x) (∫₀¹ w dx = 1) 의 구간 [xa, xb] 평균. x = 코일에서 잰 면적 좌표.
+ *   콘: w = 3x² (서라운드·접착부가 있는 바깥 끝 x = 1 에 몰림), 돔: w = 3(1 − x)² (서라운드가 코일 테두리 x = 0)
+ */
+function edgeLossWeight(shape: 'cone' | 'dome', xa: number, xb: number): number {
+  return shape === 'cone' ? (xb ** 3 - xa ** 3) / (xb - xa) : ((1 - xa) ** 3 - (1 - xb) ** 3) / (xb - xa)
+}
+
+type ShapedDesign = DiaphragmDesign & { readonly shape: 'cone' | 'dome' }
+
+/** 링 사다리 만들기 (보정 계수를 직접 받음) */
+function buildRingChain(
+  design: ShapedDesign,
+  Sd: number,
+  Mmd: number,
+  N: number,
+  co: RingCoefficients,
+  label: string,
+): RingChain {
+  if (!(Number.isInteger(N) && N >= 2)) throw new Error(`${label}: 링 개수 N 은 2 이상 정수`)
+  if (!(design.thickness > 0)) throw new Error(`${label}: 진동판 두께는 양수`)
+  const mat = DIAPHRAGM_MATERIALS[design.material]
+  const md = diaphragmMass(design, Sd)
+  if (!(md < Mmd)) throw new Error(`${label}: 진동판 질량 ${md} kg 이 공기 제외 진동 질량 Mmd ${Mmd} kg 이상`)
+  const b = BREAKUP_COEFFICIENTS[design.shape]
+  const wc = clampedOmega(mat, design.thickness, Math.sqrt(Sd / Math.PI), b.kappaM, b.kappaB)
+  // 2질량 결합 강성 k₂ = ½m_d·ω_c² 를 연속 현 장력 K0 = s·k₂ 로 보고, N − 1 등분 구간 강성 = (N − 1)·K0
+  const kSeg = co.stiffnessScale * (N - 1) * BREAKUP_OUTER_FRACTION * md * wc * wc
+  const etaEdge = co.edgeImpedance / diaphragmWaveImpedance(design.material, design.thickness)
+  const seg = 1 / (N - 1)
+  const m = [0]
+  const S = [0]
+  const k: number[] = []
+  const eta: number[] = []
+  for (let i = 1; i < N; i++) {
+    const w = i === N - 1 ? seg / 2 : seg
+    m.push(md * w)
+    S.push(Sd * w)
+    k.push(kSeg)
+    eta.push(mat.eta + etaEdge * edgeLossWeight(design.shape, (i - 1) * seg, i * seg))
+  }
+  // 링 0 = 나머지 (회로와 같은 계산: Mmd − Σ, Sd − Σ)
+  m[0] = Mmd - m.reduce((a, x) => a + x, 0)
+  S[0] = Sd - S.reduce((a, x) => a + x, 0)
+  return { m, S, k, eta }
+}
+
+/**
+ * 비감쇠 자유 사다리 (공기·서스펜션 없음) 의 강체 모드 위 고유진동수 [Hz] 를 낮은 것부터 count 개.
+ * K·v = ω²·M·v → 대칭 삼중대각 M^(−½)·K·M^(−½) 의 Sturm 수열 + 이분법 (기계 정밀도까지).
+ */
+export function ringModeFrequencies(c: RingChain, count: number): number[] {
+  const N = c.m.length
+  const a = c.m.map((mi, i) => ((i > 0 ? c.k[i - 1] : 0) + (i < N - 1 ? c.k[i] : 0)) / mi)
+  const b2 = c.k.map((ki, i) => (ki * ki) / (c.m[i] * c.m[i + 1]))
+  // λ 보다 작은 고유값 개수 (LDLᵀ 피벗 부호)
+  const below = (lam: number) => {
+    let n = 0
+    let d = 1
+    for (let i = 0; i < N; i++) {
+      d = a[i] - lam - (i > 0 ? b2[i - 1] / d : 0)
+      if (d === 0) d = -Number.MIN_VALUE
+      if (d < 0) n++
+    }
+    return n
+  }
+  // Gershgorin 위 한계
+  let top = 0
+  for (let i = 0; i < N; i++)
+    top = Math.max(top, a[i] + (i > 0 ? Math.sqrt(b2[i - 1]) : 0) + (i < N - 1 ? Math.sqrt(b2[i]) : 0))
+  const out: number[] = []
+  for (let j = 1; j <= Math.min(count, N - 1); j++) {
+    let lo = 0
+    let hi = top
+    for (;;) {
+      const mid = (lo + hi) / 2
+      if (mid <= lo || mid >= hi) break
+      if (below(mid) >= j + 1) hi = mid
+      else lo = mid
+    }
+    out.push(Math.sqrt(hi) / (2 * Math.PI))
+  }
+  return out
+}
+
+/** 링 사다리 기본 해 (실수·허수 따로): y = Z⁻¹·e₀, w = Z⁻¹·S (w 는 요청했을 때만) */
+export interface RingSolution {
+  readonly yRe: Float64Array
+  readonly yIm: Float64Array
+  readonly wRe?: Float64Array
+  readonly wIm?: Float64Array
+}
+
+/**
+ * 링 사다리 기계 임피던스 (속도 기준) Z·u = F·e₀ − Δp·S 의 기본 해 y = Z⁻¹e₀ (코일 힘), w = Z⁻¹S (압력).
+ *   Z_ii = jω·m_i + Zk_i + Zk_{i+1} (+ ground: 마지막 링 → 땅 임피던스), Z_{i,i+1} = −Zk_{i+1}, Zk = k(1 + jη)/(jω)
+ * 대칭 삼중대각 Thomas (피벗 없음). Re Z = 손실 라플라시안 (η > 0) 이라 앞쪽 부분행렬은 접지 스프링으로 실수부가
+ * 양정치 → 피벗이 0 이 되지 않는다. 전체 행렬은 강체 모드 jω·M (+ ground) 로 정칙 (ω > 0).
+ */
+export function solveRingChain(c: RingChain, omega: number, ground?: Complex, withArea = false): RingSolution {
+  const N = c.m.length
+  const iw = 1 / omega
+  const cRe = new Float64Array(N)
+  const cIm = new Float64Array(N)
+  const yRe = new Float64Array(N)
+  const yIm = new Float64Array(N)
+  const wRe = withArea ? new Float64Array(N) : undefined
+  const wIm = withArea ? new Float64Array(N) : undefined
+  let pRe = 0
+  let pIm = 0
+  for (let i = 0; i < N; i++) {
+    // 비대각 o_i = −Zk_{i+1} = −(η·k/ω − j·k/ω)
+    const oRe = i < N - 1 ? -c.eta[i] * c.k[i] * iw : 0
+    const oIm = i < N - 1 ? c.k[i] * iw : 0
+    let dRe = -pRe - oRe
+    let dIm = omega * c.m[i] - pIm - oIm
+    if (i === N - 1 && ground) {
+      dRe += ground.re
+      dIm += ground.im
+    }
+    let rRe = i === 0 ? 1 : 0
+    let rIm = 0
+    let sRe = c.S[i]
+    let sIm = 0
+    if (i > 0) {
+      // d −= o_{i−1}·c'_{i−1},  r −= o_{i−1}·r'_{i−1}
+      dRe -= pRe * cRe[i - 1] - pIm * cIm[i - 1]
+      dIm -= pRe * cIm[i - 1] + pIm * cRe[i - 1]
+      rRe -= pRe * yRe[i - 1] - pIm * yIm[i - 1]
+      rIm -= pRe * yIm[i - 1] + pIm * yRe[i - 1]
+      if (wRe && wIm) {
+        sRe -= pRe * wRe[i - 1] - pIm * wIm[i - 1]
+        sIm -= pRe * wIm[i - 1] + pIm * wRe[i - 1]
+      }
+    }
+    const den = dRe * dRe + dIm * dIm
+    cRe[i] = (oRe * dRe + oIm * dIm) / den
+    cIm[i] = (oIm * dRe - oRe * dIm) / den
+    yRe[i] = (rRe * dRe + rIm * dIm) / den
+    yIm[i] = (rIm * dRe - rRe * dIm) / den
+    if (wRe && wIm) {
+      wRe[i] = (sRe * dRe + sIm * dIm) / den
+      wIm[i] = (sIm * dRe - sRe * dIm) / den
+    }
+    pRe = oRe
+    pIm = oIm
+  }
+  for (let i = N - 2; i >= 0; i--) {
+    const re = yRe[i] - (cRe[i] * yRe[i + 1] - cIm[i] * yIm[i + 1])
+    yIm[i] -= cRe[i] * yIm[i + 1] + cIm[i] * yRe[i + 1]
+    yRe[i] = re
+    if (wRe && wIm) {
+      const wr = wRe[i] - (cRe[i] * wRe[i + 1] - cIm[i] * wIm[i + 1])
+      wIm[i] -= cRe[i] * wIm[i + 1] + cIm[i] * wRe[i + 1]
+      wRe[i] = wr
+    }
+  }
+  return { yRe, yIm, wRe, wIm }
+}
+
+/**
+ * 자유 사다리 (공기·서스펜션 없음, 코일 링에 힘 F) 의 체적속도 비 G = U/U_강체.
+ *   u = Z⁻¹·e₀·F,  U = Σ S_i·u_i,  U_강체 = Sd·F/(jω·M)  →  G = jω·M·(Sᵀy)/Sd
+ * 링 1개 (N = 2) 면 breakupGain 과 같다.
+ */
+export function ringGain(c: RingChain, f: number): Complex {
+  const w = 2 * Math.PI * f
+  const { yRe, yIm } = solveRingChain(c, w)
+  let M = 0
+  let Sd = 0
+  let uRe = 0
+  let uIm = 0
+  for (let i = 0; i < c.m.length; i++) {
+    M += c.m[i]
+    Sd += c.S[i]
+    uRe += c.S[i] * yRe[i]
+    uIm += c.S[i] * yIm[i]
+  }
+  // jω·M/Sd·(uRe + j·uIm)
+  const g = (w * M) / Sd
+  return new Complex(-g * uIm, g * uRe)
+}
+
+/** 자유 사다리 첫 봉우리: 첫 모드 f1 둘레 max |G| (f1·10^±0.5, 둘째 모드가 있으면 √(f1·f2) 아래만) */
+export function ringPeak(c: RingChain): { f: number; db: number } {
+  const [f1, f2] = ringModeFrequencies(c, 2)
+  return peakSearch((f) => ringGain(c, f).abs(), f1, f2 === undefined ? Infinity : Math.sqrt(f1 * f2))
+}
+
+const RING_COEFFICIENTS = new Map<string, RingCoefficients>()
+
+/**
+ * 링 수 N 별 보정 (2질량과 같은 기준점): 첫 모드 = 기준 f_bu 가 되도록 강성 배율 (모든 스프링 비례 → ω² ∝ 배율,
+ * 닫힌식), 첫 봉우리 = 기준 높이가 되도록 Z_t (이분법). N = 2 는 2질량 보정과 같은 값 (배율 1, 같은 Z_t).
+ */
+export function ringCoefficients(shape: 'cone' | 'dome', N: number): RingCoefficients {
+  const key = `${shape}:${N}`
+  const hit = RING_COEFFICIENTS.get(key)
+  if (hit) return hit
+  const A = BREAKUP_ANCHORS[shape]
+  const design = { material: A.material, thickness: A.thickness, shape }
+  const label = `기준점 ${shape}`
+  const unit = buildRingChain(design, A.Sd, A.Mmd, N, { stiffnessScale: 1, edgeImpedance: 0 }, label)
+  const stiffnessScale = (A.fBu / ringModeFrequencies(unit, 1)[0]) ** 2
+  const zc = diaphragmWaveImpedance(A.material, A.thickness)
+  const peak = (etaEdge: number) =>
+    ringPeak(buildRingChain(design, A.Sd, A.Mmd, N, { stiffnessScale, edgeImpedance: etaEdge * zc }, label)).db
+  // 평균 테두리 η 범위 (봉우리는 η 에 대해 단조 감소)
+  let lo = 0
+  let hi = 4
+  if (peak(lo) <= A.peakDb) throw new Error(`${label}: 재질 감쇠만으로 봉우리가 기준보다 낮음 (N = ${N})`)
+  if (peak(hi) > A.peakDb) throw new Error(`${label}: 테두리 손실 범위 안에서 기준 봉우리까지 못 낮춤 (N = ${N})`)
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2
+    if (peak(mid) > A.peakDb) lo = mid
+    else hi = mid
+  }
+  const co = { stiffnessScale, edgeImpedance: ((lo + hi) / 2) * zc }
+  RING_COEFFICIENTS.set(key, co)
+  return co
+}
+
+/**
+ * 진동판 설계 + Sd·Mmd → N 링 사다리 (리본이면 null = 강체).
+ * 링 나누기: 면적 좌표 x (콘 x = r²/a², 돔 x = 1 − r²/a²: 둘 다 코일에서 0) 를 N − 1 등분한 마디에 집중 질량
+ * (양 끝 마디는 반 칸) → 링 0 = 코일·보빈 + 첫 반 칸. 결합은 x 에 대해 균일한 현 (구간 강성 같음), 손실은
+ * 재질 η + 테두리 가중 η (edgeLossWeight). N = 2 면 m2 = ½m_d, S2 = ½Sd, 2질량 k·η 그대로 (twoMassFor 와 같음).
+ * @param Mmd 공기 제외 진동 질량 [kg]
+ */
+export function ringChainFor(
+  design: DiaphragmDesign,
+  Sd: number,
+  Mmd: number,
+  N = BREAKUP_RING_COUNT,
+  label = 'driver',
+): RingChain | null {
+  const { shape } = design
+  if (shape === 'ribbon') return null
+  return buildRingChain({ ...design, shape }, Sd, Mmd, N, ringCoefficients(shape, N), label)
+}
+
+/** 드라이버의 링 사다리 (breakup 없으면 null) — 회로와 같은 링 0 = Mmd − Σm, Sd − ΣS */
+export function driverRingChain(d: Driver, air: Air): RingChain | null {
   const bu = d.breakup
   if (!bu) return null
-  return { m1: movingMassWithoutAir(d, air) - bu.m2, m2: bu.m2, S1: d.Sd - bu.S2, S2: bu.S2, k: bu.k, eta: bu.eta }
+  const r = bu.rings
+  const mo = r.reduce((a, x) => a + x.m, 0)
+  const So = r.reduce((a, x) => a + x.S, 0)
+  return {
+    m: [movingMassWithoutAir(d, air) - mo, ...r.map((x) => x.m)],
+    S: [d.Sd - So, ...r.map((x) => x.S)],
+    k: r.map((x) => x.k),
+    eta: r.map((x) => x.eta),
+  }
 }
 
 /**
  * 드라이버에 진동판 재질을 입힌다 (T/S 는 그대로 — 이 재질로 만든 상태의 측정값으로 본다).
- * 리본이면 그대로 반환 (강체).
+ * 리본이면 그대로 반환 (강체). N = 링 개수 (코일 링 포함, 기본 BREAKUP_RING_COUNT).
  */
-export function withBreakup(d: Driver, design: DiaphragmDesign, air: Air): Driver {
-  const t = twoMassFor(design, d.Sd, movingMassWithoutAir(d, air), d.name)
-  if (!t) return d
-  const breakup: BreakupParams = { m2: t.m2, S2: t.S2, k: t.k, eta: t.eta }
+export function withBreakup(d: Driver, design: DiaphragmDesign, air: Air, N = BREAKUP_RING_COUNT): Driver {
+  const { shape } = design
+  if (shape === 'ribbon') return d
+  const c = buildRingChain({ ...design, shape }, d.Sd, movingMassWithoutAir(d, air), N, ringCoefficients(shape, N), d.name)
+  const rings = c.k.map((k, i) => ({ m: c.m[i + 1], S: c.S[i + 1], k, eta: c.eta[i] }))
+  const share = SURROUND_SUSPENSION_SHARE[shape]
+  const breakup: BreakupParams = share > 0 ? { rings, outerSuspensionShare: share } : { rings }
   return { ...d, breakup }
 }
 
