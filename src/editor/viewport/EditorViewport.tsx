@@ -600,7 +600,7 @@ function CameraPreset(p: { scene: SpeakerScene; view?: { name: CameraViewName; t
     if (token === 0) return
     const { center, radius } = name === 'room' ? roomBounds(latest.current) : sceneBounds(latest.current)
     const d = new Vector3(...VIEW_DIR[name]).normalize()
-    camera.position.copy(center).addScaledVector(d, radius * (name === 'room' ? 2.2 : 2.6))
+    camera.position.copy(center).addScaledVector(d, radius * (name === 'room' ? 3.2 : 2.6))
     camera.lookAt(center)
     if (controls) {
       controls.target.copy(center)

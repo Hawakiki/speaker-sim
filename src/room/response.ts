@@ -117,6 +117,23 @@ const POWER_SEGMENT = 0.03
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
+/** 확산음 파워 표본 간격 [점/옥타브] */
+const POWER_PER_OCTAVE = 6
+
+/** [i0, i1) 에서 대략 perOctave 간격 인덱스 (양 끝 포함) */
+function coarseIndices(freqs: Float64Array, i0: number, i1: number, perOctave: number): number[] {
+  const out = [i0]
+  for (let i = i0 + 1; i < i1 - 1; i++) if (Math.log2(freqs[i] / freqs[out[out.length - 1]]) >= 1 / perOctave - 1e-9) out.push(i)
+  if (i1 - 1 > i0) out.push(i1 - 1)
+  return out
+}
+
+/** 고른 주파수 인덱스만 남긴 풀이 (복사) */
+function pickSolution(sol: SceneSolution, idx: readonly number[]): SceneSolution {
+  const take = (a: Float64Array) => Float64Array.from(idx, (i) => a[i])
+  return { ...sol, freqs: take(sol.freqs), radiators: sol.radiators.map((r) => ({ ...r, uRe: take(r.uRe), uIm: take(r.uIm) })) }
+}
+
 /** 주파수 범위 [i0, i1) 만 남긴 풀이 (부분 배열이라 복사 없음) */
 function sliceSolution(sol: SceneSolution, i0: number, i1: number): SceneSolution {
   return {
@@ -251,10 +268,24 @@ export function roomResponse(sol: SceneSolution, room: RoomSpec, listener: Vec3,
   const center: Vec3 = [0, 1, 2].map((a) => sol.radiators.reduce((s, r) => s + r.position[a], 0) / Math.max(1, nr)) as unknown as Vec3
   // 파워는 구면 평균이라 회절 이산화를 굵게 (요소 안 경로 적분이 sinc 로 들어가 오차가 작다) — 계산 시간 ≈ 1/3
   const powerField: FieldOptions = { ...field, edges: { segmentLength: POWER_SEGMENT, ...options.edges } }
-  const powerHi = nr > 0 ? radiatedPower(hiSol, center, 5, powerField, options.spherePoints ?? 128) : new Float64Array(nf - iHi)
-  const powerMs = now() - tp
   const powerW = new Float64Array(nf)
-  powerW.set(powerHi, iHi)
+  if (nr > 0 && iHi < nf) {
+    // 확산음은 통계량 (밴드 평균 개념) 이라 파워를 ≈ 1/6 옥타브 간격 표본에서만 구하고 log f 에 대해 dB 선형 보간
+    const pick = coarseIndices(freqs, iHi, nf, POWER_PER_OCTAVE)
+    const sub = pickSolution(sol, pick)
+    const Wc = radiatedPower(sub, center, 5, powerField, options.spherePoints ?? 128)
+    let k = 0
+    for (let i = iHi; i < nf; i++) {
+      while (k < pick.length - 2 && freqs[pick[k + 1]] < freqs[i]) k++
+      const f0 = freqs[pick[k]]
+      const f1 = freqs[pick[Math.min(k + 1, pick.length - 1)]]
+      const t = f1 > f0 ? Math.min(1, Math.max(0, Math.log(freqs[i] / f0) / Math.log(f1 / f0))) : 0
+      const w0 = Wc[k]
+      const w1 = Wc[Math.min(k + 1, pick.length - 1)]
+      powerW[i] = w0 > 0 && w1 > 0 ? Math.exp(Math.log(w0) * (1 - t) + Math.log(w1) * t) : w0 * (1 - t) + w1 * t
+    }
+  }
+  const powerMs = now() - tp
   const lateSq = new Float64Array(nf)
   for (let i = iHi; i < nf; i++)
     lateSq[i] = reverberantPressureSquared(powerW[i], S, meanAbsorption(size, alpha, freqs[i]), rho, c, maxOrder)
