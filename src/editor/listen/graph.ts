@@ -1,0 +1,236 @@
+/**
+ * 듣기 Web Audio 그래프 (BaseAudioContext — 실시간·오프라인 공통).
+ *
+ *   input ─┬─ [지금 설계 IR] ─ sel.current ─┐
+ *          ├─ [고정한 설계 IR] ─ sel.snapshot ┼─ output ─ (destination)
+ *          ├─ [평탄 기준 IR] ─ sel.flat ──────┘      └─ 계기 (출력 피크)
+ *          └─ meterIn (× k_v [V/FS]) ─ [계기 필터 IR …] ─ 계기 워크릿 (편심·포트 속도·앰프 V·A)
+ *
+ * - 세 경로를 늘 같이 돌리고 (같은 앞 지연 → 시간 정렬) 선택은 이득 자동화 (샘플 단위 정확) 로 짧게 교차 페이드.
+ * - IR 교체: 경로마다 컨볼버 두 개를 번갈아 쓴다. 새 IR 은 쉬는 쪽에 넣고 교차 페이드 → 끊김·딸깍 없음.
+ * - ConvolverNode.normalize = false (IR 의 물리 크기 그대로). 모노 IR 이라 스테레오 입력은 L/R 각각 같은 IR.
+ * 출처 (패턴): music-player/src/lib/player/audio-nodes.ts smoothParam — 예약을 끝까지 정리해 노드가 쉬게 한다.
+ */
+import { PATHS, type PathId } from './levels'
+
+/** 경로 선택 교차 페이드 [s] (짧게: 비교 기억이 끊기지 않게, 길게: 딸깍 없음) */
+export const SELECT_FADE_S = 0.03
+/** IR 교체 교차 페이드 [s] */
+export const SWAP_FADE_S = 0.05
+
+/** 이득을 지금 값에서 target 까지 선형으로 (샘플 단위 예약) */
+export function rampParam(param: AudioParam, target: number, now: number, seconds: number): void {
+  param.cancelScheduledValues(now)
+  param.setValueAtTime(param.value, now)
+  param.linearRampToValueAtTime(target, now + seconds)
+}
+
+function monoBuffer(ctx: BaseAudioContext, data: Float32Array): AudioBuffer {
+  const b = ctx.createBuffer(1, Math.max(1, data.length), ctx.sampleRate)
+  b.copyToChannel(data as Float32Array<ArrayBuffer>, 0)
+  return b
+}
+
+function convolver(ctx: BaseAudioContext, data: Float32Array): ConvolverNode {
+  const c = ctx.createConvolver()
+  c.normalize = false
+  c.buffer = monoBuffer(ctx, data)
+  return c
+}
+
+/** 컨볼버 두 개를 번갈아 쓰는 경로 (IR 교체 때 교차 페이드) */
+class SwapConvolver {
+  readonly out: GainNode
+  private readonly ctx: BaseAudioContext
+  private readonly input: AudioNode
+  private slots: [{ conv: ConvolverNode | null; gain: GainNode }, { conv: ConvolverNode | null; gain: GainNode }]
+  private active = 0
+
+  constructor(ctx: BaseAudioContext, input: AudioNode) {
+    this.ctx = ctx
+    this.input = input
+    this.out = ctx.createGain()
+    const slot = () => {
+      const gain = ctx.createGain()
+      gain.gain.value = 0
+      gain.connect(this.out)
+      return { conv: null, gain }
+    }
+    this.slots = [slot(), slot()]
+  }
+
+  /** 새 IR 로 교차 페이드 (처음이면 바로) */
+  set(data: Float32Array, fade = SWAP_FADE_S): void {
+    const now = this.ctx.currentTime
+    const first = this.slots[this.active].conv === null
+    const idle = first ? this.active : 1 - this.active
+    const s = this.slots[idle]
+    if (s.conv) {
+      this.input.disconnect(s.conv)
+      s.conv.disconnect()
+    }
+    s.conv = convolver(this.ctx, data)
+    this.input.connect(s.conv)
+    s.conv.connect(s.gain)
+    if (first) {
+      s.gain.gain.cancelScheduledValues(now)
+      s.gain.gain.setValueAtTime(1, now)
+      return
+    }
+    rampParam(this.slots[this.active].gain.gain, 0, now, fade)
+    rampParam(s.gain.gain, 1, now, fade)
+    this.active = idle
+  }
+
+  dispose(): void {
+    for (const s of this.slots) {
+      s.conv?.disconnect()
+      s.gain.disconnect()
+    }
+    this.out.disconnect()
+  }
+}
+
+/** 계기 한 묶음 (선택한 설계의 필터) */
+export interface MeterFilters {
+  /** 피크 계기 IR (단위/V) — 편심·포트 속도 */
+  readonly peaks: readonly Float32Array[]
+  /** 앰프 [전압 IR (V/V), 전류 IR (A/V)] */
+  readonly amps: readonly { readonly voltageIr: Float32Array; readonly currentIr: Float32Array }[]
+}
+
+/** 워크릿이 보내는 계기 값 (POST 간격 안 최대·평균). peaks[0] = 출력 피크 [FS], 이후 MeterFilters.peaks 순서 */
+export interface MeterFrame {
+  readonly peaks: Float32Array
+  readonly power: Float32Array
+  readonly instPower: Float32Array
+  readonly voltagePeak: Float32Array
+}
+
+export class ListenGraph {
+  readonly ctx: BaseAudioContext
+  /** 음원을 여기에 (스테레오) */
+  readonly input: GainNode
+  /** 최종 출력 (destination 에 이음) */
+  readonly output: GainNode
+  private readonly paths: Record<PathId, SwapConvolver>
+  private readonly meterIn: GainNode
+  private meterNodes: AudioNode[] = []
+  private worklet: AudioWorkletNode | null = null
+  private readonly sink: GainNode
+  private workletUrl: string | null
+  private workletReady: Promise<boolean> | null = null
+  private meterSeq = 0
+  private onMeter: ((m: MeterFrame) => void) | null = null
+
+  constructor(ctx: BaseAudioContext, workletUrl: string | null) {
+    this.ctx = ctx
+    this.workletUrl = workletUrl
+    this.input = ctx.createGain()
+    this.output = ctx.createGain()
+    this.paths = {
+      current: new SwapConvolver(ctx, this.input),
+      snapshot: new SwapConvolver(ctx, this.input),
+      flat: new SwapConvolver(ctx, this.input),
+    }
+    for (const id of PATHS) {
+      this.paths[id].out.gain.value = 0
+      this.paths[id].out.connect(this.output)
+    }
+    this.meterIn = ctx.createGain()
+    this.meterIn.gain.value = 0
+    this.input.connect(this.meterIn)
+    // 워크릿이 렌더 그래프에서 빠지지 않게 0 이득으로 destination 에 잇는다
+    this.sink = ctx.createGain()
+    this.sink.gain.value = 0
+    this.sink.connect(ctx.destination)
+  }
+
+  /** 계기 값 받는 곳 (null = 끔) */
+  setMeterListener(fn: ((m: MeterFrame) => void) | null): void {
+    this.onMeter = fn
+  }
+
+  /** 경로 IR 교체 (디지털 배율 곱한 값) */
+  setIr(path: PathId, data: Float32Array): void {
+    this.paths[path].set(data)
+  }
+
+  /** 선택 + 경로 이득: 선택한 경로만 gains[id], 나머지 0 (짧은 교차 페이드) */
+  select(selected: PathId, gains: Readonly<Record<PathId, number>>, fade = SELECT_FADE_S): void {
+    const now = this.ctx.currentTime
+    for (const id of PATHS) rampParam(this.paths[id].out.gain, id === selected ? gains[id] : 0, now, fade)
+  }
+
+  /** 가상 청취 음량 배율 k_v [V/FS] */
+  setVoltageScale(kv: number): void {
+    rampParam(this.meterIn.gain, kv, this.ctx.currentTime, 0.02)
+  }
+
+  private loadWorklet(): Promise<boolean> {
+    if (!this.workletUrl) return Promise.resolve(false)
+    this.workletReady ??= this.ctx.audioWorklet.addModule(this.workletUrl).then(
+      () => true,
+      () => false,
+    )
+    return this.workletReady
+  }
+
+  /** 계기 필터 교체 (null = 계기 끔, 예: 평탄 기준). 워크릿을 새로 만든다 (입력 수가 바뀜) */
+  async setMeters(f: MeterFilters | null): Promise<boolean> {
+    const seq = ++this.meterSeq
+    // 들어오는 연결도 끊어야 (meterIn → c) 옛 컨볼버가 계속 돌지 않는다
+    for (const n of this.meterNodes) {
+      this.meterIn.disconnect(n)
+      n.disconnect()
+    }
+    this.meterNodes = []
+    if (this.worklet) {
+      this.output.disconnect(this.worklet)
+      this.worklet.port.close()
+      this.worklet.disconnect()
+    }
+    this.worklet = null
+    if (!f) return false
+    if (!(await this.loadWorklet())) return false
+    if (seq !== this.meterSeq) return false
+    const ctx = this.ctx
+    const peaks = 1 + f.peaks.length
+    const node = new AudioWorkletNode(ctx, 'listen-meter', {
+      numberOfInputs: peaks + 2 * f.amps.length,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'discrete',
+      processorOptions: { peaks, amps: f.amps.length },
+    })
+    node.port.onmessage = (e: MessageEvent<MeterFrame>) => this.onMeter?.(e.data)
+    node.connect(this.sink)
+    this.output.connect(node, 0, 0)
+    const add = (ir: Float32Array, input: number) => {
+      const c = convolver(ctx, ir)
+      this.meterIn.connect(c)
+      c.connect(node, 0, input)
+      this.meterNodes.push(c)
+    }
+    f.peaks.forEach((ir, i) => add(ir, 1 + i))
+    f.amps.forEach((a, i) => {
+      add(a.voltageIr, peaks + 2 * i)
+      add(a.currentIr, peaks + 2 * i + 1)
+    })
+    this.worklet = node
+    return true
+  }
+
+  dispose(): void {
+    for (const id of PATHS) this.paths[id].dispose()
+    for (const n of this.meterNodes) n.disconnect()
+    this.worklet?.port.close()
+    this.worklet?.disconnect()
+    this.input.disconnect()
+    this.meterIn.disconnect()
+    this.output.disconnect()
+    this.sink.disconnect()
+  }
+}

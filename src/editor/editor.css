@@ -1421,3 +1421,140 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+
+/* ---- 듣기 창 ---- */
+.ed-listen {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 100%;
+  border: 2px dashed transparent;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 파일을 끌어 올렸을 때 (모양 + 테두리, 색만이 아님) */
+.ed-listen.drag {
+  border-color: var(--ed-accent);
+  background: var(--ed-current-bg);
+}
+
+.ed-listen-notes {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--ed-text-muted);
+}
+
+.ed-listen-sec {
+  padding: 4px 0 6px;
+  border-top: 1px solid var(--border);
+}
+
+.ed-listen-sec h3 {
+  margin: 2px 0 4px;
+}
+
+.ed-listen-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.ed-listen-row > .helptip-slot:not(:empty) {
+  flex-basis: 100%;
+}
+
+.ed-listen-file {
+  margin: 2px 0;
+  font-size: 12px;
+}
+
+.ed-listen-seek {
+  flex: 1;
+  min-width: 140px;
+}
+
+.ed-listen-time {
+  min-width: 7em;
+  font-size: 12px;
+}
+
+.ed-listen-paths {
+  display: grid;
+  gap: 2px;
+}
+
+.ed-listen-path {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.ed-listen-gain {
+  color: var(--ed-text-muted);
+  font-size: 12px;
+}
+
+.ed-listen-meters {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ed-listen-meters th,
+.ed-listen-meters td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ed-listen-meters tbody th {
+  font-weight: 500;
+}
+
+/* 상태 칸은 기호 + 글자 (✓ 여유 / ! 주의 / ✕ 넘침), 줄 왼쪽 굵은 띠는 보조 */
+.ed-listen-meters tr.lv-warn > th {
+  box-shadow: inset 4px 0 0 var(--status-warning);
+}
+
+.ed-listen-meters tr.lv-over > th {
+  box-shadow: inset 4px 0 0 var(--ed-error);
+}
+
+.ed-listen-meters tr.lv-over > td:last-child {
+  font-weight: 700;
+}
+
+.ed-listen-bar {
+  position: relative;
+  display: inline-block;
+  width: 150px;
+  height: 16px;
+  border: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.ed-listen-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ed-cat-1);
+  opacity: 0.45;
+}
+
+.ed-listen-meters tr.lv-warn .ed-listen-bar-fill {
+  background: var(--status-warning);
+}
+
+.ed-listen-meters tr.lv-over .ed-listen-bar-fill {
+  background: var(--ed-error);
+}
+
+.ed-listen-bar-text {
+  position: relative;
+  padding-left: 4px;
+  line-height: 16px;
+}
