@@ -86,6 +86,27 @@ export function fmt(v: number): string {
 
 const ok = (...vs: (number | undefined)[]) => vs.every((v) => v !== undefined && Number.isFinite(v) && v > 0)
 
+/**
+ * 관 공명 봉우리의 실제 레벨: f1 의 ±10 % 안에서 포트 소리 (portSplDb) 가 가장 큰 주파수와,
+ * 그 주파수에서 포트 소리가 우퍼 앞면 소리 (frontSplDb) 보다 몇 dB 작은지 (음수면 포트가 더 큼).
+ * 응답이 없거나 그 대역의 봉우리를 못 찾으면 null. 계산 모델의 첫 봉우리는 f1 보다 0~2 % 위 (방사 리액턴스).
+ */
+export function pipePeakLevel(input: RealismInput, f1: number): { f: number; belowDb: number } | null {
+  const r = input.response
+  const port = r?.portSplDb
+  const front = r?.frontSplDb
+  if (!r || !port || !front || port.length !== r.freqs.length || front.length !== r.freqs.length) return null
+  let best = -1
+  for (let i = 0; i < r.freqs.length; i++) {
+    const f = r.freqs[i]
+    if (f < 0.9 * f1 || f > 1.1 * f1 || !Number.isFinite(port[i]) || !Number.isFinite(front[i])) continue
+    if (best < 0 || port[i] > port[best]) best = i
+  }
+  // 대역 끝에 걸린 최대는 봉우리가 아니다 (격자가 너무 성기거나 대역을 못 덮음)
+  if (best <= 0 || best >= r.freqs.length - 1 || !(port[best] > port[best - 1] && port[best] > port[best + 1])) return null
+  return { f: r.freqs[best], belowDb: front[best] - port[best] }
+}
+
 interface Draft<R extends string = RuleKind, T extends string = RealismTarget> {
   readonly id: string
   readonly rule: R
@@ -576,7 +597,7 @@ function portFindings(input: RealismInput, air: Air): Finding[] {
     )
   }
 
-  // 관 파이프 공명 f1 ≈ c/(2·Leff)
+  // 관 파이프 공명 f1 ≈ c/(2·Leff). 계산 모델의 포트는 전송선이라 이 공명이 응답 (포트 소리) 에 실제로 나온다
   const Leff = L + portEndCorrection(port)
   if (Leff > 0) {
     const f1 = air.c / (2 * Leff)
@@ -584,6 +605,13 @@ function portFindings(input: RealismInput, air: Air): Finding[] {
     const pl = RULES.portPipe
     const sev: Severity | null = !sub && f1 < pl.minorBelowHz ? 'minor' : f1 < pl.infoBelowHz ? 'info' : null
     if (sev) {
+      const peak = pipePeakLevel(input, f1)
+      const formula = `f1 ≈ c/(2·Leff) = ${fmt(air.c)} / (2 × ${fmt(Leff * 100)} cm)`
+      const level = peak
+        ? peak.belowDb >= 0
+          ? `계산된 봉우리 ${fmt(peak.f)} Hz: 포트 소리가 우퍼 소리보다 ${fmt(peak.belowDb)} dB 작습니다`
+          : `계산된 봉우리 ${fmt(peak.f)} Hz: 포트 소리가 우퍼 소리보다 ${fmt(-peak.belowDb)} dB 큽니다`
+        : '그래프의 포트 소리에 이 공명이 봉우리로 보입니다'
       out.push(
         finding({
           id: 'port.pipe',
@@ -595,9 +623,9 @@ function portFindings(input: RealismInput, air: Air): Finding[] {
           typicalRange: [pl.minorBelowHz, Infinity],
           message:
             sev === 'minor'
-              ? `포트 관이 ${fmt(f1)} Hz 에서 피리처럼 울립니다. 유닛이 아직 소리를 내는 대역이라 포트로 샐 수 있습니다.`
-              : `포트 관이 ${fmt(f1)} Hz 에서 피리처럼 울립니다. 흔한 일이라 감점은 없습니다.`,
-          detail: `f1 ≈ c/(2·Leff) = ${fmt(air.c)} / (2 × ${fmt(Leff * 100)} cm), 이 계산 모델은 관 공명을 넣지 않음`,
+              ? `포트 관이 ${fmt(f1)} Hz 에서 피리처럼 울립니다. 유닛이 아직 소리를 내는 대역이라 포트로 샙니다. 그래프의 포트 소리에 이 봉우리가 보입니다.`
+              : `포트 관이 ${fmt(f1)} Hz 에서 피리처럼 울립니다. 흔한 일이라 감점은 없습니다. 그래프의 포트 소리에 이 봉우리가 보입니다.`,
+          detail: `${formula}. ${level}. 상자 안 정재파와 흡음재 위치는 계산에 없어서 실제 크기는 달라질 수 있습니다`,
         }),
       )
     }

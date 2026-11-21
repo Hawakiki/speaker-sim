@@ -83,6 +83,10 @@ export interface RealismResponse {
   readonly prExcursionPeak?: Float64Array
   /** 포트 공기 속도 peak [m/s] */
   readonly portVelocityPeak?: Float64Array
+  /** 포트 입구만의 음압 [dB SPL] (VentedResponse.portSplDb) — 관 공명 알림에 실제 레벨을 넣는다 */
+  readonly portSplDb?: Float64Array
+  /** 진동판 앞면만의 음압 [dB SPL] (VentedResponse.frontSplDb) */
+  readonly frontSplDb?: Float64Array
 }
 
 export interface RealismInput {
