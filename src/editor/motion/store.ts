@@ -7,9 +7,24 @@
 import { MotionBlocks } from './blocks'
 import type { MotionElement } from './transfer'
 
-/** 배율: 실제 변위 × 이 값으로 그린다. 'auto' = 가장 크게 움직이는 진동판이 AUTO_TARGET_M 쯤 보이게 */
-export type MotionScale = 1 | 10 | 50 | 'auto'
-export const MOTION_SCALES: readonly MotionScale[] = [1, 10, 50, 'auto']
+/**
+ * 배율: 실제 변위 × 이 값으로 그린다 (모든 요소 같은 배율 → 콘·PR·포트 사이 비율은 실제 그대로).
+ *   'xmax' (기본) = 가장 큰 진동판이 자기 Xmax 에서 반지름의 XMAX_VIEW_FRACTION 만큼 움직이게 고정 →
+ *     보통 음량에선 조금, Xmax 에 다가갈 때만 크게 (실제 몇 배 안 됨: 6.5" 우퍼 ×2 안팎)
+ *   'auto' = 가장 크게 움직이는 진동판이 늘 AUTO_TARGET_M 쯤 보이게 (작은 움직임도 크게 — 실제보다 훨씬 과장)
+ */
+export type MotionScale = 'xmax' | 1 | 10 | 50 | 'auto'
+export const MOTION_SCALES: readonly MotionScale[] = ['xmax', 1, 10, 50, 'auto']
+
+/** 'xmax' 배율: Xmax 일 때 화면 변위 = 진동판 반지름 × 이 비율 */
+export const XMAX_VIEW_FRACTION = 0.15
+
+/** 'xmax' 배율 값: 반지름이 가장 큰 진동판 (드라이버·PR) 기준. 진동판이 없으면 null */
+export function xmaxScale(elements: readonly MotionElement[]): number | null {
+  let ref: MotionElement | null = null
+  for (const e of elements) if (e.kind !== 'port' && e.xmax > 0 && e.radius > 0 && (!ref || e.radius > ref.radius)) ref = e
+  return ref ? (XMAX_VIEW_FRACTION * ref.radius) / ref.xmax : null
+}
 
 /** 자동 배율 목표: 가장 크게 움직이는 진동판의 화면 변위 [m] (상자 0.3 m 에서 잘 보이는 크기) */
 export const AUTO_TARGET_M = 0.015
@@ -75,7 +90,7 @@ interface Live {
 const listeners = new Set<Listener>()
 let settings: MotionSettings = {
   enabled: defaultMotionEnabled(typeof window !== 'undefined' ? window.matchMedia?.bind(window) : undefined),
-  scale: 'auto',
+  scale: 'xmax',
 }
 let live: Live | null = null
 let sourceState: { source: MotionSource | null } = { source: null }
@@ -164,7 +179,8 @@ export function motionFrame(key: number): MotionView | null {
     const k = 1 - Math.exp(-dt / AUTO_TAU_S)
     L.auto = Math.exp(Math.log(L.auto) + (Math.log(target) - Math.log(L.auto)) * (dt > 0 ? k : 1))
   }
-  const scale = settings.scale === 'auto' ? L.auto : settings.scale
+  const scale =
+    settings.scale === 'auto' ? L.auto : settings.scale === 'xmax' ? (xmaxScale(L.source.elements) ?? 1) : settings.scale
   L.view = { elements: L.source.elements, index: L.index, min: s.min, max: s.max, last: s.last, hold: L.hold, scale, live: s.live }
   addMotionWork(performance.now() - t0)
   return L.view

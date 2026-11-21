@@ -19,6 +19,7 @@ import {
   setMotionSettings,
   setMotionSource,
   subscribeMotion,
+  xmaxScale,
   type MotionScale,
   type MotionSource,
 } from './store'
@@ -39,7 +40,8 @@ interface Props {
   readonly onToneStart: () => void
 }
 
-const SCALE_LABEL = (s: MotionScale) => (s === 'auto' ? '자동' : `×${s}${s === 1 ? ' (실제)' : ''}`)
+const SCALE_LABEL = (s: MotionScale) =>
+  s === 'xmax' ? 'Xmax 기준 (기본)' : s === 'auto' ? '자동 (작은 움직임도 크게)' : `×${s}${s === 1 ? ' (실제)' : ''}`
 const SCALE_OPTIONS = MOTION_SCALES.map((s) => ({ value: String(s), label: SCALE_LABEL(s) }))
 
 export function MotionPanel(p: Props) {
@@ -94,7 +96,8 @@ export function MotionPanel(p: Props) {
   const stats =
     settings.enabled && result && p.selected !== 'flat'
       ? `N = ${result.n} · 계산 ${result.ms.toFixed(0)} ms · 화면 ${motionWorkMs().toFixed(3)} ms/프레임` +
-        (settings.scale === 'auto' && auto !== null ? ` · 자동 배율 ×${auto.toFixed(0)}` : '')
+        (settings.scale === 'auto' && auto !== null ? ` · 자동 배율 ×${auto.toFixed(0)}` : '') +
+        (settings.scale === 'xmax' ? ` · 배율 ×${(xmaxScale(result.elements) ?? 1).toFixed(1)}` : '')
       : null
 
   return (
@@ -113,7 +116,7 @@ export function MotionPanel(p: Props) {
             help="motionScale"
             value={String(settings.scale)}
             options={SCALE_OPTIONS}
-            onChange={(v) => setMotionSettings({ scale: v === 'auto' ? 'auto' : (Number(v) as MotionScale) })}
+            onChange={(v) => setMotionSettings({ scale: v === 'auto' || v === 'xmax' ? v : (Number(v) as MotionScale) })}
           />
         )}
         <Help topic="motionStatus">
