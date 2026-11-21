@@ -1,11 +1,12 @@
 import { STANDARD_AIR, type Air } from '../air'
+import { filledBoxImpedance, type BoxFill } from '../boxFill'
 import { Complex } from '../complex'
 import { coneRadius, type Driver } from '../driver'
 import { Circuit, GND, type Branch } from '../mna'
 import { pistonAirMassAcoustic, pistonAirMassMechanical, pistonR1X1, pistonRadiationImpedance } from '../radiation'
 import { addDriver } from './driverCircuit'
 import { addBoxAir, boxCompliance, branchSeries } from './vented'
-import { computeResponse, DEFAULT_DRIVE, type DriveConditions, type FrequencyResponse, type Probes } from './response'
+import { addAmplifier, computeResponse, DEFAULT_DRIVE, type DriveConditions, type FrequencyResponse, type Probes } from './response'
 
 interface PassiveRadiatorCommon {
   /** 유효 진동판 면적 [m²] */
@@ -37,6 +38,8 @@ export interface PassiveRadiatorDesign {
   readonly QL?: number
   /** 흡음 손실 Q. 기본 Infinity */
   readonly Qa?: number
+  /** 흡음재 (없으면 빈 박스). 튜닝·Q 기준은 빈 박스 값 */
+  readonly fill?: BoxFill
 }
 
 /** PR 응답: 공통 응답 + PR 편심 */
@@ -112,8 +115,7 @@ export function buildPassiveRadiator(
   if (!(pr.Sd > 0 && pr.Mmd > 0 && pr.Cms > 0)) throw new Error('PR Sd, Mmd, Cms 는 양수')
 
   const c = new Circuit()
-  const source = c.voltageSource('amp', GND, drive.Vg, 'Vg')
-  c.resistor('amp', 'spk+', drive.Rg, 'Rg')
+  const source = addAmplifier(c, drive)
   const { coneVelocity } = addDriver(c, d, air, { elecPlus: 'spk+', front: 'front', rear: 'rear' }, 'drv')
 
   const a = coneRadius(d)
@@ -122,7 +124,8 @@ export function buildPassiveRadiator(
 
   const Cab = boxCompliance(design.Vb, air)
   const wp = 2 * Math.PI * prTuningFrequency(design.Vb, pr, n, air)
-  addBoxAir(c, 'box', Cab, wp, design.QL ?? 7, design.Qa ?? Infinity, 'box')
+  const airZ = design.fill ? filledBoxImpedance(design.Vb, design.fill, air) : undefined
+  addBoxAir(c, 'box', Cab, wp, design.QL ?? 7, design.Qa ?? Infinity, 'box', airZ)
 
   const ap = prRadius(pr)
   const S2 = pr.Sd * pr.Sd
