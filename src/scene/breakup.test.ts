@@ -8,7 +8,16 @@ import { logFrequencies } from '../sim/sweep'
 import { simulateClosedBox } from '../sim/systems/closedBox'
 import { evaluateRealism } from '../realism/evaluate'
 import { BANDPASS_4TH, DRIVER_LIBRARY, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB } from './examples'
-import { buildSceneCircuit, sceneDriver, sceneHfDriver, simulateScene } from './physics'
+import {
+  buildSceneCircuit,
+  fieldSpl,
+  sceneDriver,
+  sceneField,
+  sceneHfDriver,
+  simulateScene,
+  solveScene,
+  withPointSources,
+} from './physics'
 import type { DriverConnector, DriverModel, SpeakerScene } from './types'
 
 const model = (id: string): DriverModel => {
@@ -140,7 +149,10 @@ describe('회귀: 재질 없으면 이전 결과와 비트 단위 동일', () =>
   for (const [k, s] of [['ISO', ISOBARIC_TUNNEL_SUB], ['BP', BANDPASS_4TH], ['HW', HIDDEN_WOOFER_COAX]] as const)
     it(`${k}: 재질 뺀 예제 장면`, () => {
       const r = simulateScene(rigid(s), F, air)
-      expect(Array.from(r.splDb)).toEqual(golden[k].spl)
+      // 골든 값은 피스톤 지향성 도입 전 (점음원) → withPointSources 로 비교 (D ≡ 1 이라 비트 단위 같음).
+      // HW 는 청취점이 슬롯·동축 축에서 조금 벗어나 있어 지향성을 켜면 값이 바뀐다 (20 Hz 에서도 3e-7 dB).
+      const point = fieldSpl(sceneField(withPointSources(solveScene(rigid(s), F, air)), s.listening.position))
+      expect(Array.from(point)).toEqual(golden[k].spl)
       expect(Array.from(r.impedanceMag)).toEqual(golden[k].z)
     })
 })

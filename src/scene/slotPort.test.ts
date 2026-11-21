@@ -5,7 +5,7 @@ import { logFrequencies } from '../sim/sweep'
 import { portTuningFrequency, simulateVented } from '../sim/systems/vented'
 import { DRIVER_LIBRARY } from './examples'
 import { add, chamberVolume, geometryIssues, mountPose, scale } from './geometry'
-import { buildSceneCircuit, sceneDriver, simulateScene } from './physics'
+import { buildSceneCircuit, fieldSpl, sceneDriver, sceneField, simulateScene, solveScene, withPointSources } from './physics'
 import type { DriverConnector, DriverModel, SpeakerScene, Vec3 } from './types'
 import { validateSceneRefs } from './validate'
 
@@ -92,13 +92,16 @@ describe('슬롯 포트 장면 == simulateVented', () => {
   it('SPL·임피던스·포트 속도 일치 (반올림 수준)', () => {
     const F = logFrequencies(10, 20000, 24)
     const s = simulateScene(SCENE, F, air)
+    // simulateVented 는 축상 점음원 → 점음원 (withPointSources) 으로 비교. 지향성을 켜면 등거리 청취점이 축에서 벗어난
+    // 고역 우퍼·슬롯이 D(θ) 만큼 작아진다 (physics.test 의 벤트형 검사가 그 D 를 해석식과 비교)
+    const point = fieldSpl(sceneField(withPointSources(solveScene(SCENE, F, air)), SCENE.listening.position))
     const ref = simulateVented({ driver: sceneDriver(SCENE, driverOf(SCENE), air), Vb, port }, F, air, {
       Vg: 2.83,
       Rg: amplifierOutputResistance(1e6),
       distance: 1,
     })
     for (let i = 0; i < F.length; i++) {
-      expect(Math.abs(s.splDb[i] - ref.splDb[i])).toBeLessThan(1e-6)
+      expect(Math.abs(point[i] - ref.splDb[i])).toBeLessThan(1e-6)
       expect(Math.abs(s.impedanceMag[i] - ref.impedanceMag[i])).toBeLessThan(1e-7)
       expect(s.ports.port.velocityPeak[i] / ref.portVelocityPeak[i]).toBeCloseTo(1, 9)
     }

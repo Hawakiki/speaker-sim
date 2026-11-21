@@ -41,6 +41,7 @@ import { CrossoverCharts } from './response/CrossoverCharts'
 import { ResponseDetail, ResponsePanel } from './response/ResponsePanel'
 import { createResponseStore } from './response/responseStore'
 import { FloatingWindow } from './panels/FloatingWindow'
+import { DirectivityWindow } from './directivity/DirectivityWindow'
 import { presetRect, type Rect } from './panels/windowRect'
 import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
 
@@ -48,10 +49,16 @@ type Status = { readonly text: string; readonly error: boolean } | null
 
 interface DetailWindow {
   readonly id: number
-  readonly kind: 'response' | 'crossover'
+  readonly kind: 'response' | 'crossover' | 'directivity'
   readonly opener: HTMLElement | null
   readonly z: number
   readonly rect: Rect
+}
+
+const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
+  response: '응답 자세히',
+  crossover: '크로스오버 자세히',
+  directivity: '지향성 (스피노라마)',
 }
 
 /** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
@@ -646,7 +653,16 @@ export default function Editor() {
       </aside>
 
       <aside className="ed-resp">
-        <ResponsePanel scene={scene} draft={draftStore} space={space} band={band} onBand={setBand} store={respStore} onOpenDetail={(el) => openWindow('response', el)} />
+        <ResponsePanel
+          scene={scene}
+          draft={draftStore}
+          space={space}
+          band={band}
+          onBand={setBand}
+          store={respStore}
+          onOpenDetail={(el) => openWindow('response', el)}
+          onOpenDirectivity={(el) => openWindow('directivity', el)}
+        />
       </aside>
 
       <footer className="ed-bottom">
@@ -664,13 +680,19 @@ export default function Editor() {
       {windows.map((w) => (
         <FloatingWindow
           key={w.id}
-          title={w.kind === 'response' ? '응답 자세히' : '크로스오버 자세히'}
+          title={WINDOW_TITLE[w.kind]}
           initial={w.rect}
           z={100 + w.z}
           onClose={() => closeWindow(w.id)}
           onRaise={() => raiseWindow(w.id)}
         >
-          {w.kind === 'response' ? <ResponseDetail store={respStore} band={band} onBand={setBand} /> : <CrossoverCharts store={respStore} size="large" />}
+          {w.kind === 'response' ? (
+            <ResponseDetail store={respStore} band={band} onBand={setBand} />
+          ) : w.kind === 'directivity' ? (
+            <DirectivityWindow scene={scene} draft={draftStore} />
+          ) : (
+            <CrossoverCharts store={respStore} size="large" />
+          )}
         </FloatingWindow>
       ))}
     </div>
