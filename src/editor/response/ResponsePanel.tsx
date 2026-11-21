@@ -32,6 +32,8 @@ interface Props {
   readonly onOpenDetail: (opener: HTMLElement) => void
   /** 지향성 창 열기 (연 버튼 = 포커스 돌아올 곳) */
   readonly onOpenDirectivity?: (opener: HTMLElement) => void
+  /** 듣기 창 열기 (연 버튼 = 포커스 돌아올 곳) */
+  readonly onOpenListen?: (opener: HTMLElement) => void
 }
 
 const maxFinite = (arrs: readonly Float64Array[]) => {
@@ -87,6 +89,19 @@ export function ResponsePanel(p: Props) {
               <span className="ed-tool">
                 <button type="button" onClick={(e) => p.onOpenDirectivity?.(e.currentTarget)}>
                   지향성
+                </button>
+                {h.button}
+                {h.panel}
+              </span>
+            )}
+          </EditorHelpTip>
+        )}
+        {p.onOpenListen && (
+          <EditorHelpTip topic="listenOpen">
+            {(h) => (
+              <span className="ed-tool">
+                <button type="button" onClick={(e) => p.onOpenListen?.(e.currentTarget)}>
+                  듣기
                 </button>
                 {h.button}
                 {h.panel}
