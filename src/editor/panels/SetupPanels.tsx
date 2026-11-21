@@ -12,7 +12,10 @@ import { effectiveSpace, SPACE_LABEL, type SpaceMode } from '../response/compute
 import { DEFAULT_CABLE } from '../model'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { CheckField, FieldGroup, NumberField, SelectField } from './fields'
-import { DEG, METER, MM, MM2, NONE, VOLT } from './units'
+import { DEG, METER, MM, MM2, NONE, VOLT, WATT } from './units'
+
+/** 앰프 와트 환산 기준 부하 [Ω] (감도 관례: 2.83 V = 8 Ω 에 1 W) */
+const NOMINAL_LOAD = 8
 
 type Apply = (fn: (s: SpeakerScene) => SpeakerScene, label: string, mergeKey?: string) => void
 
@@ -145,6 +148,21 @@ export function DrivePanel(p: { scene: SpeakerScene; apply: Apply }) {
         step={0.5}
         digits={3}
         onCommit={(v) => ap((s) => updateDrive(s, { voltage: v }), `앰프 전압 ${v} V`)}
+      />
+      <NumberField
+        label="앰프 출력 (8 Ω 기준)"
+        help="drivePower"
+        value={(d.voltage * d.voltage) / NOMINAL_LOAD}
+        unit={WATT}
+        min={(VOLTAGE_RANGE[0] * VOLTAGE_RANGE[0]) / NOMINAL_LOAD}
+        max={(VOLTAGE_RANGE[1] * VOLTAGE_RANGE[1]) / NOMINAL_LOAD}
+        step={1}
+        digits={3}
+        onCommit={(w) => {
+          // P = V²/R → V = √(P·R). 입력칸 범위가 VOLTAGE_RANGE 의 제곱이라 반올림 오차만 막는다
+          const v = Math.min(VOLTAGE_RANGE[1], Math.max(VOLTAGE_RANGE[0], Math.sqrt(w * NOMINAL_LOAD)))
+          ap((s) => updateDrive(s, { voltage: v }), `앰프 출력 ${w} W (8 Ω) = ${v.toPrecision(3)} V`)
+        }}
       />
       <NumberField
         label="댐핑 팩터"

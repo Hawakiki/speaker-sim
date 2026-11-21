@@ -43,6 +43,7 @@ import { ResponseDetail, ResponsePanel } from './response/ResponsePanel'
 import { createResponseStore } from './response/responseStore'
 import { FloatingWindow } from './panels/FloatingWindow'
 import { DirectivityWindow } from './directivity/DirectivityWindow'
+import { ListenWindow } from './listen/ListenWindow'
 import { presetRect, type Rect } from './panels/windowRect'
 import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
 import { RoomDetail } from './room/RoomDetail'
@@ -52,7 +53,7 @@ type Status = { readonly text: string; readonly error: boolean } | null
 
 interface DetailWindow {
   readonly id: number
-  readonly kind: 'response' | 'crossover' | 'directivity' | 'room'
+  readonly kind: 'response' | 'crossover' | 'directivity' | 'room' | 'listen'
   readonly opener: HTMLElement | null
   readonly z: number
   readonly rect: Rect
@@ -63,6 +64,7 @@ const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
   crossover: '크로스오버 자세히',
   directivity: '지향성 (스피노라마)',
   room: '방 자세히',
+  listen: '듣기',
 }
 
 /** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
@@ -131,11 +133,20 @@ export default function Editor() {
   const [windows, setWindows] = useState<readonly DetailWindow[]>([])
   const winSeq = useRef(0)
   const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement) => {
+    // 듣기 창은 하나만 (오디오 문맥·재생 상태가 창에 있음) → 이미 있으면 앞으로
+    const open = kind === 'listen' ? windows.find((w) => w.kind === 'listen') : undefined
+    if (open) return raiseWindow(open.id)
     const id = ++winSeq.current
     const { vw, vh } = { vw: window.innerWidth, vh: window.innerHeight }
-    const base = presetRect(kind === 'response' || kind === 'room' ? 'right' : 'center', vw, vh)
+    const base = presetRect(kind === 'response' || kind === 'room' || kind === 'listen' ? 'right' : 'center', vw, vh)
     const off = (windows.length % 4) * 28
-    setWindows((ws) => [...ws.slice(-3), { id, kind, opener, z: id, rect: { ...base, x: base.x - off, y: base.y + off } }])
+    const next: DetailWindow = { id, kind, opener, z: id, rect: { ...base, x: base.x - off, y: base.y + off } }
+    // 창은 최대 4개: 오래된 것부터 닫되 듣기 창은 남긴다 (재생이 끊기지 않게)
+    setWindows((ws) => {
+      const all = [...ws, next]
+      while (all.length > 4) all.splice(all.findIndex((w) => w.kind !== 'listen'), 1)
+      return all
+    })
   }
   const closeWindow = (id: number) => {
     const w = windows.find((x) => x.id === id)
@@ -695,6 +706,7 @@ export default function Editor() {
           store={respStore}
           onOpenDetail={(el) => openWindow('response', el)}
           onOpenDirectivity={(el) => openWindow('directivity', el)}
+          onOpenListen={(el) => openWindow('listen', el)}
         />
       </aside>
 
@@ -725,6 +737,8 @@ export default function Editor() {
             <RoomDetail store={respStore} hasRoom={scene.room !== undefined} space={space} onSpace={setSpace} />
           ) : w.kind === 'directivity' ? (
             <DirectivityWindow scene={scene} draft={draftStore} />
+          ) : w.kind === 'listen' ? (
+            <ListenWindow scene={scene} space={space} />
           ) : (
             <CrossoverCharts store={respStore} size="large" />
           )}
