@@ -4,7 +4,8 @@
  *   input ─┬─ [지금 설계 IR] ─ sel.current ─┐
  *          ├─ [고정한 설계 IR] ─ sel.snapshot ┼─ output ─ (destination)
  *          ├─ [평탄 기준 IR] ─ sel.flat ──────┘      └─ 계기 (출력 피크)
- *          └─ meterIn (× k_v [V/FS]) ─ [계기 필터 IR …] ─ 계기 워크릿 (편심·포트 속도·앰프 V·A)
+ *          └─ meterIn (× k_v [V/FS]) ─┬─ [계기 필터 IR …] ─ 계기 워크릿 (편심·포트 속도·앰프 V·A)
+ *                                     └─ [움직임 IR …] (모노) ─ 움직임 워크릿 (블록별 순간 변위 → 3D)
  *
  * - 세 경로를 늘 같이 돌리고 (같은 앞 지연 → 시간 정렬) 선택은 이득 자동화 (샘플 단위 정확) 로 짧게 교차 페이드.
  * - IR 교체: 경로마다 컨볼버 두 개를 번갈아 쓴다. 새 IR 은 쉬는 쪽에 넣고 교차 페이드 → 끊김·딸깍 없음.
@@ -107,6 +108,17 @@ export interface MeterFrame {
   readonly voltagePeak: Float32Array
 }
 
+/**
+ * 움직임 워크릿이 보내는 묶음: 블록 (block 샘플) 마다 요소별 (최소, 최대, 마지막) 변위 [m].
+ *   첫 블록 시작 = frame 샘플 (문맥 시간 frame/fs). data[(b·count + e)·3 + 0..2]
+ */
+export interface MotionBatch {
+  readonly frame: number
+  readonly block: number
+  readonly count: number
+  readonly data: Float32Array
+}
+
 export class ListenGraph {
   readonly ctx: BaseAudioContext
   /** 음원을 여기에 (스테레오) */
@@ -122,6 +134,9 @@ export class ListenGraph {
   private workletReady: Promise<boolean> | null = null
   private meterSeq = 0
   private onMeter: ((m: MeterFrame) => void) | null = null
+  private motionNodes: AudioNode[] = []
+  private motionWorklet: AudioWorkletNode | null = null
+  private motionSeq = 0
 
   constructor(ctx: BaseAudioContext, workletUrl: string | null) {
     this.ctx = ctx
@@ -223,9 +238,55 @@ export class ListenGraph {
     return true
   }
 
+  /**
+   * 움직임 필터 (요소별 변위 IR [m/V], null = 끔). 계기와 같은 meterIn (× k_v) 을 타서 앰프 전압 기준.
+   * 모노: 컨볼버 입력을 1 채널로 (스테레오 음원은 L·R 평균 — 두 스피커의 가운데 성분). 워크릿 'listen-motion' 을 새로 만든다.
+   */
+  async setMotion(irs: readonly Float32Array[] | null, onBatch: ((b: MotionBatch) => void) | null): Promise<boolean> {
+    const seq = ++this.motionSeq
+    for (const n of this.motionNodes) {
+      this.meterIn.disconnect(n)
+      n.disconnect()
+    }
+    this.motionNodes = []
+    if (this.motionWorklet) {
+      this.motionWorklet.port.close()
+      this.motionWorklet.disconnect()
+    }
+    this.motionWorklet = null
+    if (!irs || irs.length === 0 || !onBatch) return false
+    if (!(await this.loadWorklet())) return false
+    if (seq !== this.motionSeq) return false
+    const ctx = this.ctx
+    const node = new AudioWorkletNode(ctx, 'listen-motion', {
+      numberOfInputs: irs.length,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'speakers',
+      processorOptions: { count: irs.length },
+    })
+    node.port.onmessage = (e: MessageEvent<MotionBatch>) => onBatch(e.data)
+    node.connect(this.sink)
+    irs.forEach((ir, i) => {
+      const c = convolver(ctx, ir)
+      c.channelCount = 1
+      c.channelCountMode = 'explicit'
+      this.meterIn.connect(c)
+      c.connect(node, 0, i)
+      this.motionNodes.push(c)
+    })
+    this.motionWorklet = node
+    return true
+  }
+
   dispose(): void {
     for (const id of PATHS) this.paths[id].dispose()
     for (const n of this.meterNodes) n.disconnect()
+    for (const n of this.motionNodes) n.disconnect()
+    this.motionWorklet?.port.close()
+    this.motionWorklet?.disconnect()
     this.worklet?.port.close()
     this.worklet?.disconnect()
     this.input.disconnect()
