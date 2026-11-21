@@ -24,6 +24,10 @@ export interface EditorColors {
   readonly roomWall: string
   readonly roomEdge: string
   readonly roomFloor: string
+  /** 움직임 잔상 띠 · Xmax 넘음 · 포트 공기 덩어리 */
+  readonly motion: string
+  readonly motionWarn: string
+  readonly motionAir: string
 }
 
 const VARS: Readonly<Record<keyof EditorColors, string>> = {
@@ -46,6 +50,9 @@ const VARS: Readonly<Record<keyof EditorColors, string>> = {
   roomWall: '--ed-room-wall',
   roomEdge: '--ed-room-edge',
   roomFloor: '--ed-room-floor',
+  motion: '--ed-motion',
+  motionWarn: '--ed-motion-warn',
+  motionAir: '--ed-motion-air',
 }
 
 /** CSS 변수가 아직 없을 때 쓰는 값 (editor.css 다크 값과 같음) */
@@ -69,6 +76,9 @@ const FALLBACK: EditorColors = {
   roomWall: '#9fb4c8',
   roomEdge: '#7f93a8',
   roomFloor: '#5b4a39',
+  motion: '#5fb8ff',
+  motionWarn: '#ff5a3c',
+  motionAir: '#a8dcff',
 }
 
 function read(el: Element | null): EditorColors {

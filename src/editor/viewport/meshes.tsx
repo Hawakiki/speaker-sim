@@ -8,10 +8,12 @@ import type { ThreeEvent } from '@react-three/fiber'
 import { memo, useMemo, useState, type ReactNode } from 'react'
 import { DoubleSide, Matrix4, Quaternion, Vector3, type Group } from 'three'
 import { faceFrame } from '../../scene/geometry'
+import { hfWayId } from '../../scene/physics'
 import type { Connector, DriverModel, Enclosure, FaceId, Vec3 } from '../../scene/types'
 import { FACES } from '../model'
 import type { EditorColors } from './colors'
 import { localEnclosure, localMountFrame, SECTION_HIDDEN } from './local'
+import { MotionDiaphragm, PortSlug } from './MotionParts'
 
 export interface MeshHandlers {
   /** 상자 판 클릭 → 상자 + 면 선택 */
@@ -221,7 +223,7 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
   if (c.kind === 'driver') {
     const m = p.models.find((x) => x.id === c.modelId)
     if (m) {
-      body = <DriverBody model={m} reversed={c.reversed} colors={p.colors} glow={sel} />
+      body = <DriverBody id={c.id} model={m} reversed={c.reversed} colors={p.colors} glow={sel} />
       outline = m.geometry.frameDiameter / 2
     }
   } else if (c.kind === 'port') {
@@ -229,7 +231,7 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
     if (c.crossSection.shape === 'round') outline = c.crossSection.diameter / 2
     else rectOutline = [c.crossSection.width / 2 + 0.008, c.crossSection.height / 2 + 0.008]
   } else {
-    body = <PrBody Sd={c.Sd} frameDiameter={c.frameDiameter} colors={p.colors} glow={sel} />
+    body = <PrBody id={c.id} Sd={c.Sd} frameDiameter={c.frameDiameter} colors={p.colors} glow={sel} />
     outline = c.frameDiameter / 2
   }
   return (
@@ -297,7 +299,7 @@ function Mat(p: { color: string; glow: string | null; metal?: number; rough?: nu
 }
 
 /** 드라이버: 프레임 링 + 서라운드 + 진동판(콘/돔) + 바스켓 + 자석. reversed 면 몸통이 +z(A면) 쪽 */
-function DriverBody(p: { model: DriverModel; reversed: boolean; colors: EditorColors; glow: string | null }) {
+function DriverBody(p: { id: string; model: DriverModel; reversed: boolean; colors: EditorColors; glow: string | null }) {
   const g = p.model.geometry
   const rF = g.frameDiameter / 2
   const rC = Math.min(Math.sqrt(p.model.ts.Sd / Math.PI), rF * 0.92)
@@ -324,47 +326,55 @@ function DriverBody(p: { model: DriverModel; reversed: boolean; colors: EditorCo
           <Mat color={c.cone} glow={p.glow} rough={0.9} />
         </mesh>
         {isDome ? (
-          <mesh position={[0, 0, 0.001]} rotation={ROT_X_POS} scale={[1, 0.55, 1]}>
-            <sphereGeometry args={[rC, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
-            <Mat color={c.dome} glow={p.glow} metal={0.3} rough={0.35} />
-          </mesh>
+          <MotionDiaphragm id={p.id} radius={rC} z0={0.001} colors={c}>
+            <mesh position={[0, 0, 0.001]} rotation={ROT_X_POS} scale={[1, 0.55, 1]}>
+              <sphereGeometry args={[rC, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
+              <Mat color={c.dome} glow={p.glow} metal={0.3} rough={0.35} />
+            </mesh>
+          </MotionDiaphragm>
         ) : (
           <>
-            {/* 판에 구멍을 뚫지 않으므로 바깥에서 보이는 진동판 면 (음영용 링 2개) */}
-            <mesh position={[0, 0, 0.0012]}>
-              <circleGeometry args={[rC, 48]} />
-              <Mat color={c.cone} glow={p.glow} rough={0.85} />
-            </mesh>
-            <mesh position={[0, 0, 0.0016]}>
-              <ringGeometry args={[rC * 0.55, rC * 0.6, 48]} />
-              <Mat color={c.frame} glow={p.glow} rough={0.7} />
-            </mesh>
-            {hfR > 0 ? (
-              <>
-                {/* 동축 HF: LF 콘 중심의 돔 + 둘레 링 (웨이브가이드 목) */}
+            {/* 진동판 (움직임: 콘 전체가 축 방향으로) */}
+            <MotionDiaphragm id={p.id} radius={rC} z0={0.0012} colors={c}>
+              {/* 판에 구멍을 뚫지 않으므로 바깥에서 보이는 진동판 면 (음영용 링 2개) */}
+              <mesh position={[0, 0, 0.0012]}>
+                <circleGeometry args={[rC, 48]} />
+                <Mat color={c.cone} glow={p.glow} rough={0.85} />
+              </mesh>
+              <mesh position={[0, 0, 0.0016]}>
+                <ringGeometry args={[rC * 0.55, rC * 0.6, 48]} />
+                <Mat color={c.frame} glow={p.glow} rough={0.7} />
+              </mesh>
+              {hfR > 0 ? (
+                // 동축 HF 둘레 링 (웨이브가이드 목) — LF 콘과 같이 그린다
                 <mesh position={[0, 0, 0.0018]}>
                   <ringGeometry args={[hfR, hfR * 1.35, 40]} />
                   <Mat color={c.frame} glow={p.glow} metal={0.5} rough={0.4} side />
                 </mesh>
+              ) : (
+                <mesh position={[0, 0, 0.0018]} rotation={ROT_X_POS} scale={[1, 0.35, 1]}>
+                  <sphereGeometry args={[rC * 0.28, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+                  <Mat color={c.cone} glow={p.glow} rough={0.5} />
+                </mesh>
+              )}
+              <mesh position={[0, 0, -coneDepth / 2]} rotation={ROT_X_NEG}>
+                <coneGeometry args={[rC, coneDepth, 48, 1, true]} />
+                <Mat color={c.cone} glow={p.glow} rough={0.8} side />
+              </mesh>
+              <mesh position={[0, 0, -coneDepth * 0.55]} rotation={ROT_X_POS} scale={[1, 0.45, 1]}>
+                <sphereGeometry args={[rC * 0.28, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+                <Mat color={c.cone} glow={p.glow} rough={0.5} />
+              </mesh>
+            </MotionDiaphragm>
+            {hfR > 0 && (
+              // 동축 HF 돔: 자석에 붙은 별도 진동판 → LF 콘과 따로 움직인다
+              <MotionDiaphragm id={hfWayId(p.id)} radius={hfR} z0={0.002} colors={c}>
                 <mesh position={[0, 0, 0.002]} rotation={ROT_X_POS} scale={[1, 0.6, 1]}>
                   <sphereGeometry args={[hfR, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
                   <Mat color={c.dome} glow={p.glow} metal={0.3} rough={0.35} />
                 </mesh>
-              </>
-            ) : (
-              <mesh position={[0, 0, 0.0018]} rotation={ROT_X_POS} scale={[1, 0.35, 1]}>
-                <sphereGeometry args={[rC * 0.28, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
-                <Mat color={c.cone} glow={p.glow} rough={0.5} />
-              </mesh>
+              </MotionDiaphragm>
             )}
-            <mesh position={[0, 0, -coneDepth / 2]} rotation={ROT_X_NEG}>
-              <coneGeometry args={[rC, coneDepth, 48, 1, true]} />
-              <Mat color={c.cone} glow={p.glow} rough={0.8} side />
-            </mesh>
-            <mesh position={[0, 0, -coneDepth * 0.55]} rotation={ROT_X_POS} scale={[1, 0.45, 1]}>
-              <sphereGeometry args={[rC * 0.28, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
-              <Mat color={c.cone} glow={p.glow} rough={0.5} />
-            </mesh>
           </>
         )}
         {/* 바스켓 (앞 rC → 뒤 rMag) 과 자석 */}
@@ -403,6 +413,7 @@ function PortBody(p: { connector: Extract<Connector, { kind: 'port' }>; colors: 
           <circleGeometry args={[r, 40]} />
           <meshBasicMaterial color={c.hole} />
         </mesh>
+        <PortSlug id={p.connector.id} length={L} shape={{ kind: 'round', r }} colors={c} />
       </group>
     )
   }
@@ -431,12 +442,13 @@ function PortBody(p: { connector: Extract<Connector, { kind: 'port' }>; colors: 
         <planeGeometry args={[w, h]} />
         <meshBasicMaterial color={c.hole} />
       </mesh>
+      <PortSlug id={p.connector.id} length={L} shape={{ kind: 'rect', w, h }} colors={c} />
     </group>
   )
 }
 
 /** 패시브 라디에이터: 프레임 링 + 평평한 진동판 */
-function PrBody(p: { Sd: number; frameDiameter: number; colors: EditorColors; glow: string | null }) {
+function PrBody(p: { id: string; Sd: number; frameDiameter: number; colors: EditorColors; glow: string | null }) {
   const rF = p.frameDiameter / 2
   const rC = Math.min(Math.sqrt(p.Sd / Math.PI), rF * 0.95)
   const c = p.colors
@@ -450,14 +462,17 @@ function PrBody(p: { Sd: number; frameDiameter: number; colors: EditorColors; gl
         <torusGeometry args={[rC * 1.03, rC * 0.05 + 0.001, 8, 64]} />
         <Mat color={c.cone} glow={p.glow} rough={0.9} />
       </mesh>
-      <mesh position={[0, 0, 0.003]}>
-        <circleGeometry args={[rC, 64]} />
-        <Mat color={c.pr} glow={p.glow} rough={0.5} side />
-      </mesh>
-      <mesh position={[0, 0, -0.01]} rotation={ROT_X_POS}>
-        <cylinderGeometry args={[rC * 0.3, rC * 0.3, 0.02, 24]} />
-        <Mat color={c.frame} glow={p.glow} metal={0.5} />
-      </mesh>
+      {/* 진동판 + 뒤 질량 (움직임: 함께 축 방향으로) */}
+      <MotionDiaphragm id={p.id} radius={rC} z0={0.003} colors={c}>
+        <mesh position={[0, 0, 0.003]}>
+          <circleGeometry args={[rC, 64]} />
+          <Mat color={c.pr} glow={p.glow} rough={0.5} side />
+        </mesh>
+        <mesh position={[0, 0, -0.01]} rotation={ROT_X_POS}>
+          <cylinderGeometry args={[rC * 0.3, rC * 0.3, 0.02, 24]} />
+          <Mat color={c.frame} glow={p.glow} metal={0.5} />
+        </mesh>
+      </MotionDiaphragm>
     </group>
   )
 }
