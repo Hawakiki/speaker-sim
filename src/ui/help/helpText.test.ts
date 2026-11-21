@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { evaluate, type DesignParams } from '../design'
 import { DEFAULT_DESIGN } from '../presets'
-import { GRAPH_KEYS, HELP_TEXT, splitFull, type HelpEntry, type HelpKey } from './helpText'
+import { GRADE_LIMITS, PENALTY } from '../../realism/rules'
+import { RULE_HELP } from '../realism'
+import { GRAPH_KEYS, HELP_TEXT, REALISM_META_KEYS, REALISM_RULE_KEYS, splitFull, type HelpEntry, type HelpKey } from './helpText'
 
 // 설명 버튼을 붙이는 화면 소스 (topic="..." / helpTopic="..." / topics={[...]} 를 긁는다)
 const SOURCES = import.meta.glob<string>('../*.tsx', {
@@ -34,6 +36,8 @@ const REQUIRED: readonly HelpKey[] = [
   'cableVsIdeal', 'cableVsCopper',
   'spl', 'impedance', 'excursion', 'excursionPr', 'portVelocity',
   'readoutFreq', 'readoutSpl', 'readoutImpedance', 'readoutExcursion', 'readoutPrExcursion', 'readoutPortVelocity',
+  ...REALISM_META_KEYS,
+  ...REALISM_RULE_KEYS,
 ]
 
 const FIELDS = ['term', 'full', 'plain', 'effect', 'typical'] as const
@@ -57,6 +61,23 @@ describe('helpText 범위', () => {
 
   it('GRAPH_KEYS 는 HELP_TEXT 의 키', () => {
     for (const k of GRAPH_KEYS) expect(HELP_TEXT).toHaveProperty(k)
+  })
+
+  it('현실성 규칙 종류마다 설명이 하나씩 (RealismPanel 의 규칙 목록 순서와 같음)', () => {
+    expect([...REALISM_RULE_KEYS]).toEqual(Object.values(RULE_HELP))
+  })
+
+  it('현실성 설명: 현실성 ≠ 좋은 소리, 존재하지만 효과 없는 것은 감점 아님', () => {
+    expect(HELP_TEXT.realismScore.plain).toContain('좋은 소리와는 다른')
+    expect(HELP_TEXT.realismScore.typical).toMatch(/실제로 팔지만 효과 없는 것은 감점하지 않습니다/)
+    expect(HELP_TEXT.realismCableExotic.plain).toContain('감점하지 않습니다')
+    // 점수 설명의 감점 숫자 = 규칙 표
+    expect(HELP_TEXT.realismScore.effect).toContain(`${PENALTY.minor}점`)
+    expect(HELP_TEXT.realismScore.effect).toContain(`${PENALTY.major}점`)
+    expect(HELP_TEXT.realismScore.effect).toContain(`${PENALTY.impossible}점`)
+    expect(HELP_TEXT.realismGrade.plain).toContain(`${GRADE_LIMITS.realistic} 이상 현실적`)
+    expect(HELP_TEXT.realismGrade.plain).toContain(`${GRADE_LIMITS.doubtful} 이상 조금 의심`)
+    expect(HELP_TEXT.realismGrade.plain).toContain(`${GRADE_LIMITS.unrealistic} 이상 비현실적`)
   })
 })
 

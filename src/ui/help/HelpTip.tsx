@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from 'react'
-import { GRAPH_KEYS, HELP_TEXT, splitFull, type HelpKey } from './helpText'
+import { GRAPH_KEYS, HELP_TEXT, REALISM_META_KEYS, REALISM_RULE_KEYS, splitFull, type HelpKey } from './helpText'
 
 /*
  * 토글팁: ⓘ 버튼 + 버튼 바로 뒤(DOM 순서)에 펼쳐지는 설명 카드.
@@ -121,27 +121,46 @@ function useHelpTip(topic: HelpKey): HelpTipParts {
   )
 
   const graph = (GRAPH_KEYS as readonly HelpKey[]).includes(topic)
+  const rule = (REALISM_RULE_KEYS as readonly HelpKey[]).includes(topic)
+  const meta = (REALISM_META_KEYS as readonly HelpKey[]).includes(topic)
+  // 현실성 항목은 3.1.5 순서 (쉬운 설명 → 왜 문제 → 흔한 범위 → 원래 용어) 로 원래 용어를 맨 끝에
+  const termLast = rule || meta
+  const [effectLabel, typicalLabel] = rule
+    ? ['왜 문제', '흔한 범위']
+    : graph || meta
+      ? ['읽는 법', '참고']
+      : ['값이 바뀌면', '흔한 값']
   const { ko, en } = splitFull(entry.full)
+  const original = (
+    <>
+      {ko}
+      {en && (
+        <>
+          {' '}
+          (<span lang="en">{en}</span>)
+        </>
+      )}
+    </>
+  )
   const panel = (
     <div id={panelId} className="helptip-slot" role="status">
       {open && (
         <div ref={cardRef} className="helptip-card">
           <p className="helptip-head">
-            <strong>{entry.term}</strong> {ko}
-            {en && (
-              <>
-                {' '}
-                (<span lang="en">{en}</span>)
-              </>
-            )}
+            <strong>{entry.term}</strong> {!termLast && original}
           </p>
           <p>{entry.plain}</p>
           <p>
-            <strong>{graph ? '읽는 법' : '값이 바뀌면'}</strong> {entry.effect}
+            <strong>{effectLabel}</strong> {entry.effect}
           </p>
           <p>
-            <strong>{graph ? '참고' : '흔한 값'}</strong> {entry.typical}
+            <strong>{typicalLabel}</strong> {entry.typical}
           </p>
+          {termLast && (
+            <p className="helptip-head">
+              <strong>원래 용어</strong> {original}
+            </p>
+          )}
           <button
             type="button"
             className="helptip-close"
