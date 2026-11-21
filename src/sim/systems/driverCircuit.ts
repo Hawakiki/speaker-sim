@@ -4,8 +4,10 @@ import { movingMassWithoutAir, suspensionResistance, type Driver } from '../driv
 import { GND, type Branch, type Circuit } from '../mna'
 
 export interface DriverPorts {
-  /** 전기 + 단자 노드 (− 단자는 GND) */
+  /** 전기 + 단자 노드 */
   readonly elecPlus: string
+  /** 전기 − 단자 노드 (기본 GND). 극성 반전 배선은 + / − 노드를 바꿔 넣는다 */
+  readonly elecMinus?: string
   /** 음향: 진동판 앞면 노드 */
   readonly front: string
   /** 음향: 진동판 뒷면 노드 */
@@ -46,7 +48,7 @@ export function addDriver(
     )
     coilEnd = n('e3')
   }
-  c.gyrator(coilEnd, GND, n('m0'), GND, d.Bl, n('motor'))
+  c.gyrator(coilEnd, ports.elecMinus ?? GND, n('m0'), GND, d.Bl, n('motor'))
 
   const mass = c.inductor(n('m0'), n('m1'), movingMassWithoutAir(d, air), n('Mmd'))
   c.resistor(n('m1'), n('m2'), suspensionResistance(d, air), n('Rms'))
