@@ -102,10 +102,73 @@ export type Mount =
     }
 
 // ---------------------------------------------------------------------------
+// 그릴
+// ---------------------------------------------------------------------------
+
+/**
+ * 그릴 재질 (투과 임피던스 모델·기본값 표는 src/scene/grille.ts).
+ *   cloth: 얇은 니트 그릴 천, sculptedFoam: 큐브 무늬 폼 (두꺼운 다공질),
+ *   perforatedSteel: 타공 금속판 (구멍 비율·지름·두께), metalMesh: 짠 금속 메쉬,
+ *   goldMesh: 순금 메쉬 (음향은 metalMesh 와 같음 — 가격만 다름),
+ *   woodSlats: 나무 살 격자 (살 사이 슬릿), solidWood: 구멍 없는 나무판 (판 진동만 통과),
+ *   glass: 유리판 (구멍 없음)
+ */
+export type GrilleMaterialId =
+  | 'cloth'
+  | 'sculptedFoam'
+  | 'perforatedSteel'
+  | 'metalMesh'
+  | 'goldMesh'
+  | 'woodSlats'
+  | 'solidWood'
+  | 'glass'
+
+/** 그릴 재질 + 선택 치수 (없으면 재질 기본값) */
+export interface GrilleMaterialSpec {
+  readonly material: GrilleMaterialId
+  /** 두께 [m] */
+  readonly thickness?: number
+  /** 열린 면적 비율 0–1 (타공판·메쉬·나무 살) */
+  readonly openArea?: number
+  /** 구멍 지름 또는 슬릿 폭 [m] (타공판·메쉬·나무 살) */
+  readonly holeSize?: number
+}
+
+/** 그릴 외곽 모양 — 장착면 uv 좌표 [m], 그릴 중심 기준 (Mount 의 u·v 규약) */
+export type GrilleShape =
+  | { readonly kind: 'rect'; readonly width: number; readonly height: number; readonly cornerRadius: number }
+  | { readonly kind: 'ellipse'; readonly width: number; readonly height: number }
+  /** 볼록·오목 모두 가능, 자기 교차 금지, 점 3개 이상 (반시계 방향) */
+  | { readonly kind: 'polygon'; readonly points: readonly (readonly [number, number])[] }
+
+/**
+ * 상자 바깥면 앞에 띄워 붙이는 그릴. 프레임은 외곽 모양 안쪽으로 frameWidth 만큼의 테두리,
+ * 그 안쪽 (개구) 을 재질 막이 덮는다. 그릴 면은 배플에서 standoff 만큼 앞.
+ */
+export interface Grille {
+  readonly id: string
+  readonly name: string
+  readonly enclosureId: string
+  readonly face: FaceId
+  /** 그릴 중심의 면 uv [m] */
+  readonly center: readonly [number, number]
+  readonly shape: GrilleShape
+  readonly material: GrilleMaterialSpec
+  /** 배플 → 그릴 막 거리 = 프레임 깊이 [m] */
+  readonly standoff: number
+  /** 프레임 테두리 폭 [m] (0 = 프레임 없이 막만) */
+  readonly frameWidth: number
+  /** 프레임 안쪽 모서리 둥글기 반지름 [m] (0 = 날카로움) */
+  readonly frameEdgeRadius: number
+  /** false = 떼어 둠 (계산·표시에서 빠짐, 설정은 유지) */
+  readonly attached: boolean
+}
+
+// ---------------------------------------------------------------------------
 // 연결체
 // ---------------------------------------------------------------------------
 
-export type DriverRole = 'woofer' | 'midrange' | 'tweeter' | 'fullrange' | 'subwoofer'
+export type DriverRole ='woofer' | 'midrange' | 'tweeter' | 'fullrange' | 'subwoofer'
 
 /** 진동판 재질 (물성은 sim/materials.ts 표) */
 export type DiaphragmMaterialId =
@@ -386,4 +449,6 @@ export interface SpeakerScene {
   readonly driverModels: readonly DriverModel[]
   /** 청취 방 (없으면 자유 공간·반공간만) */
   readonly room?: RoomSpec
+  /** 그릴 (없으면 맨 배플) */
+  readonly grilles?: readonly Grille[]
 }
