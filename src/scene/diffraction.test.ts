@@ -158,9 +158,42 @@ describe('배플 스텝 (freeSpace + 회절)', () => {
     const f = Float64Array.of(20, 5000)
     const a = simulateScene(front, f, air, FD)
     const b = simulateScene(back, f, air, FD)
-    // 20 Hz: 앞 = (1 − ½)·직접, 뒤 = 회절음만 ½ → 같은 크기 (경로 길이 차이 l_j vs d 로 ±0.1 dB)
+    // 20 Hz: 앞 = (1 − ½)·직접, 뒤 = 회절음만 +½ → 같은 크기 (경로 길이 차이 l_j vs d 로 ±0.1 dB)
     expect(Math.abs(a.splDb[0] - b.splDb[0])).toBeLessThan(0.1)
+    // 위상도 같아야 한다 (저주파 단극). 그림자 쪽 회절 부호가 틀리면 180° 차이가 남.
+    // 남는 차이는 가장자리 경로 길이(r_j + l_j ≠ d) 때문 — k·0.2 m ≈ 0.07 rad 수준이라 0.5 rad 로 판정
+    const dPhase = Math.abs(((a.splPhase[0] - b.splPhase[0] + 3 * Math.PI) % (2 * Math.PI)) - Math.PI)
+    expect(dPhase).toBeLessThan(0.5)
     expect(a.splDb[1] - b.splDb[1]).toBeGreaterThan(10)
+  })
+
+  it('그림자 경계 연속 (저주파): 장착면 평면 바로 앞·뒤 청취점의 전달 함수가 거의 같다', () => {
+    // 모든 가장자리에 같은 ±½ 를 쓰는 근사라 연속성은 저주파 극한(둘 다 → ½·직접음)에서만 성립.
+    // 중간 주파수에서는 실제 가장자리마다 각도 의존 계수가 달라 이 모델로는 경계에서 불연속이 남는다 (한계)
+    const e = baffleScene(0.4, 3).enclosures[0]
+    const frame = faceFrame(e, '+z')
+    const src: Vec3 = [0, 0, 0.15]
+    // 20 Hz 만 돼도 가장자리 경로차 k·Δ ≈ 0.1 rad 가 앞·뒤에서 반대 부호로 남아 ~16% 벡터 차 → 극한(2 Hz)에서 검사
+    const k = (2 * Math.PI * 2) / air.c
+    // 배플 평면(z = 0.15) 을 스치듯 옆으로 3 m, 평면 앞 1 mm / 뒤 1 mm
+    const lit = baffleEdgePaths(frame, src, [3, 0, 0.151]).transfer(k, 3)
+    const shadow = baffleEdgePaths(frame, src, [3, 0, 0.149]).transfer(k, 3)
+    expect(Math.hypot(lit.re - shadow.re, lit.im - shadow.im) / Math.hypot(lit.re, lit.im)).toBeLessThan(0.05)
+  })
+
+  it('뒷면 방사체 + 앞면 드라이버 저역 합이 회절을 켜도 패이지 않는다 (위상 반전 회귀)', () => {
+    // 앞면 트위터 대신 같은 상자 뒷면(-z)에 같은 드라이버를 하나 더: 저역에선 두 단극이 같은 위상
+    const base = baffleScene(0.4, 3)
+    const [t] = base.connectors
+    const s: SpeakerScene = {
+      ...base,
+      connectors: [t, { ...t, id: 'back', mount: { kind: 'face', enclosureId: 'box', face: '-z', uv: [0, 0] } }],
+    }
+    const f = Float64Array.of(30, 50)
+    const nod = simulateScene(s, f, air, { space: 'freeSpace' })
+    const dif = simulateScene(s, f, air, FD)
+    // 회절 없는 4π 단극 합과 회절 켠 합이 저역에서 1 dB 안 (위상 반전이면 수십 dB 패임)
+    for (let i = 0; i < f.length; i++) expect(Math.abs(dif.splDb[i] - nod.splDb[i])).toBeLessThan(1)
   })
 
   it('halfSpace 에서 diffraction 을 켜면 오류', () => {

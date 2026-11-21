@@ -10,6 +10,9 @@
  *   p_diff = Σ_j (−½)·(Δθ_j / 2π) · jωρU · e^{−jk(r_j + l_j)} / (2π·l_j)
  *     r_j: 음원 → 가장자리 요소, l_j: 가장자리 요소 → 청취 위치, Δθ_j: 장착면 위 음원 투영점에서 본 요소의 각
  *   p_direct = jωρU·e^{−jkd} / (2π·d)   (청취 위치가 장착면 앞쪽일 때만, 뒤쪽이면 그림자 → 0)
+ *   그림자 쪽(장착면 뒤)에서는 회절음 부호가 + 가 된다: 얇은 배플 가장자리에서 회절음은 그림자 경계를 넘으며
+ *   부호가 바뀌어 직접음의 불연속을 메운다 (경계 바로 앞: 1 − ½ = ½, 바로 뒤: 0 + ½ = ½ → 연속).
+ *   그래서 저주파에서 뒷면 방사체도 +½·p_direct = 4π 단극 (앞면과 같은 부호) 이 된다.
  *
  *   ΣΔθ_j = 2π (음원이 면 안쪽) → 저주파 (kr ≪ 1, l ≈ d): p = (1 − ½)·p_direct → 4π 단극 레벨 (−6 dB).
  *   고주파: 가장자리 경로 위상이 흩어져 회절합이 평균적으로 0 → 2π 레벨. 그 사이 전이가 배플 스텝
@@ -38,7 +41,7 @@ export interface EdgePaths {
   readonly direct: number
   /** 청취 위치가 장착면 앞쪽인가 */
   readonly visible: boolean
-  /** 요소별 −½·Δθ/2π */
+  /** 요소별 −½·Δθ/2π (앞쪽 기준 부호 — 그림자 쪽은 transfer 에서 부호를 뒤집음) */
   readonly weight: Float64Array
   /** 요소 중심 경로 길이 r + l [m] */
   readonly path: Float64Array
@@ -147,6 +150,8 @@ export function baffleEdgePaths(
     transfer(k, dRef) {
       let re = 0
       let im = 0
+      // 그림자 쪽은 회절 계수 +½ (위 머리 주석) → 앞쪽 기준 가중치의 부호를 뒤집는다
+      const side = visible ? 1 : -1
       if (visible) {
         const ph = -k * (direct - dRef)
         re += (Math.cos(ph) * inv2pi) / direct
@@ -155,7 +160,7 @@ export function baffleEdgePaths(
       for (let j = 0; j < W.length; j++) {
         const x = 0.5 * k * S[j]
         const sinc = Math.abs(x) < 1e-6 ? 1 : Math.sin(x) / x
-        const a = (W[j] * sinc * inv2pi) / L[j]
+        const a = (side * W[j] * sinc * inv2pi) / L[j]
         const ph = -k * (P[j] - dRef)
         re += a * Math.cos(ph)
         im += a * Math.sin(ph)
