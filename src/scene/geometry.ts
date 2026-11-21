@@ -367,7 +367,92 @@ export function geometryIssues(scene: SpeakerScene): string[] {
     const sideId = (s: Connector['sideA']) => (s.kind === 'outside' ? 'outside' : s.chamberId)
     if (sideId(c.sideA) !== expectA) issues.push(`${c.id}: A면이 ${expectA ?? '?'} 에 닿아야 함 (지정: ${sideId(c.sideA)})`)
     if (sideId(c.sideB) !== expectB) issues.push(`${c.id}: B면이 ${expectB ?? '?'} 에 닿아야 함 (지정: ${sideId(c.sideB)})`)
+
+    issues.push(...clearanceIssues(scene, c))
   }
 
+  return issues
+}
+
+/** 배플을 뚫는 구멍 반경 [m]: 드라이버 컷아웃, 포트 차지 반경, PR 은 프레임의 90 % 로 근사 */
+export function holeRadius(scene: SpeakerScene, c: Connector): number {
+  if (c.kind === 'driver') {
+    const m = scene.driverModels.find((x) => x.id === c.modelId)
+    if (!m) throw new Error(`${c.id}: 드라이버 모델 ${c.modelId} 없음`)
+    return m.geometry.cutoutDiameter / 2
+  }
+  if (c.kind === 'pr') return (c.frameDiameter / 2) * 0.9
+  return footprintRadius(scene, c)
+}
+
+/** 장착면에서 상자 안쪽으로 들어가는 몸통 깊이 [m] 와 그 쪽 (A/B). 없으면 null */
+function bodyDepth(scene: SpeakerScene, c: Connector): { readonly depth: number; readonly side: 'A' | 'B' } | null {
+  if (c.kind === 'driver') {
+    const m = scene.driverModels.find((x) => x.id === c.modelId)
+    if (!m) throw new Error(`${c.id}: 드라이버 모델 ${c.modelId} 없음`)
+    return { depth: m.geometry.depth, side: c.reversed ? 'A' : 'B' }
+  }
+  if (c.kind === 'port') {
+    const m = c.mount
+    const e = enclosureOf(scene, m.enclosureId)
+    const wallT = m.kind === 'face' ? e.wall : (e.dividers.find((d) => d.id === m.dividerId)?.thickness ?? 0)
+    return { depth: Math.max(0, c.length - wallT), side: 'B' }
+  }
+  return null
+}
+
+/**
+ * 실제로 만들 수 없는 배치:
+ *   - 구멍이 칸막이에 걸침 → 두 공기 방이 구멍(바스켓)으로 이어져 칸막이가 의미 없음
+ *   - 자석·바스켓·포트 관이 반대쪽 벽이나 칸막이에 닿음
+ */
+function clearanceIssues(scene: SpeakerScene, c: Connector): string[] {
+  const issues: string[] = []
+  const e = enclosureOf(scene, c.mount.enclosureId)
+  const divAxis = dividerAxis(e)
+  const body = bodyDepth(scene, c)
+  const mm = (x: number) => (x * 1000).toFixed(0)
+
+  if (c.mount.kind === 'face') {
+    const n = FACE_AXES[c.mount.face][0]
+    const a = absAxis(n)
+    const sign = n[a]
+    const local = worldToLocal(e, mountPose(scene, c).position)
+
+    if (divAxis !== null && divAxis !== a) {
+      const rh = holeRadius(scene, c)
+      for (const d of e.dividers) {
+        const gap = Math.abs(local[divAxis] - dividerCoord(e, d)) - d.thickness / 2
+        if (gap < rh - 1e-9)
+          issues.push(`${c.id}: 구멍(반경 ${mm(rh)} mm)이 칸막이 ${d.id} 에 걸침 — 두 공기 방이 구멍으로 이어짐`)
+      }
+    }
+
+    // 바깥면 배치에서 B면 = 상자 안쪽. reversed 드라이버는 몸통이 바깥(A)이라 검사 안 함
+    if (body && body.side === 'B') {
+      const inner = sign * (e.size[a] / 2 - e.wall)
+      const probe: [number, number, number] = [local[0], local[1], local[2]]
+      probe[a] = inner - sign * 1e-6
+      const cell = cellAtLocal(e, probe)
+      if (cell >= 0) {
+        const b = cellBounds(e, cell)
+        const avail = Math.abs(inner - (sign > 0 ? b.min[a] : b.max[a]))
+        if (body.depth > avail + 1e-9)
+          issues.push(`${c.id}: 몸통 깊이 ${mm(body.depth)} mm 가 안쪽 여유 ${mm(avail)} mm 보다 김 — 반대쪽 벽/칸막이에 닿음`)
+      }
+    }
+  } else if (body) {
+    const divId = c.mount.dividerId
+    const d = e.dividers.find((x) => x.id === divId)
+    if (d) {
+      const a = AXIS_INDEX[d.axis]
+      const dc = dividerCoord(e, d)
+      const cells = dividerCells(e, d.id)
+      const avail =
+        body.side === 'A' ? cellBounds(e, cells.a).max[a] - (dc + d.thickness / 2) : dc - d.thickness / 2 - cellBounds(e, cells.b).min[a]
+      if (body.depth > avail + 1e-9)
+        issues.push(`${c.id}: 몸통 깊이 ${mm(body.depth)} mm 가 칸 여유 ${mm(avail)} mm 보다 김 — 벽에 닿음`)
+    }
+  }
   return issues
 }
