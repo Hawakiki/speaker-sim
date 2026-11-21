@@ -1,0 +1,128 @@
+import { P_REF, type Air } from './air'
+import { pistonAirMassMechanical, pistonR1X1 } from './radiation'
+
+/**
+ * 드라이버 물리 파라미터 (SI 단위).
+ * Mms 는 T/S 관례대로 양면 공기 부하를 포함한다 (무한 배플 기준).
+ * 회로에서는 공기 부하를 방사/박스 임피던스가 따로 더하므로 Mmd(공기 제외)를 쓴다.
+ */
+export interface Driver {
+  readonly name: string
+  /** 보이스코일 DC 저항 [Ω] */
+  readonly Re: number
+  /** 보이스코일 직렬 인덕턴스 [H] */
+  readonly Le: number
+  /** LR-2 모델 병렬 인덕턴스 [H] (0 = 미사용) */
+  readonly L2: number
+  /** LR-2 모델 병렬 저항 [Ω] */
+  readonly R2: number
+  /** 힘 계수 [T·m] */
+  readonly Bl: number
+  /** 진동계 질량, 양면 공기 부하 포함 [kg] */
+  readonly Mms: number
+  /** 서스펜션 컴플라이언스 [m/N] */
+  readonly Cms: number
+  /** 서스펜션 기계 저항 [N·s/m] */
+  readonly Rms: number
+  /** 유효 진동판 면적 [m²] */
+  readonly Sd: number
+  /** 선형 최대 편심 (한쪽, peak) [m] */
+  readonly Xmax: number
+}
+
+/** 데이터시트식 T/S 파라미터 (SI 단위, Vas [m³]). */
+export interface TSParams {
+  readonly name?: string
+  readonly Re: number
+  readonly Le?: number
+  readonly L2?: number
+  readonly R2?: number
+  readonly Fs: number
+  readonly Qms: number
+  readonly Qes: number
+  readonly Vas: number
+  readonly Sd: number
+  readonly Xmax?: number
+}
+
+export function driverFromTS(p: TSParams, air: Air): Driver {
+  const ws = 2 * Math.PI * p.Fs
+  const Cms = p.Vas / (air.rho * air.c * air.c * p.Sd * p.Sd)
+  const Mms = 1 / (ws * ws * Cms)
+  const Rms = (ws * Mms) / p.Qms
+  const Bl = Math.sqrt((ws * Mms * p.Re) / p.Qes)
+  return {
+    name: p.name ?? 'driver',
+    Re: p.Re,
+    Le: p.Le ?? 0,
+    L2: p.L2 ?? 0,
+    R2: p.R2 ?? 0,
+    Bl,
+    Mms,
+    Cms,
+    Rms,
+    Sd: p.Sd,
+    Xmax: p.Xmax ?? 0,
+  }
+}
+
+export interface ThieleSmall {
+  readonly Fs: number
+  readonly Qms: number
+  readonly Qes: number
+  readonly Qts: number
+  /** [m³] */
+  readonly Vas: number
+  /** 기준 효율 η₀ (무한 배플, 반공간) */
+  readonly eta0: number
+  /** 1 W(Re 기준) / 1 m 반공간 감도 [dB SPL] */
+  readonly sensitivity1W: number
+  /** 2.83 V / 1 m 반공간 감도 [dB SPL] */
+  readonly sensitivity2V83: number
+}
+
+export function thieleSmall(d: Driver, air: Air): ThieleSmall {
+  const ws = 1 / Math.sqrt(d.Mms * d.Cms)
+  const Fs = ws / (2 * Math.PI)
+  const Qms = (ws * d.Mms) / d.Rms
+  const Qes = (ws * d.Mms * d.Re) / (d.Bl * d.Bl)
+  const Qts = (Qms * Qes) / (Qms + Qes)
+  const Vas = air.rho * air.c * air.c * d.Sd * d.Sd * d.Cms
+  const eta0 = ((4 * Math.PI * Math.PI) / air.c ** 3) * (Fs ** 3 * Vas) / Qes
+  // 반공간 1 m: p² = η·W·ρc / (2π r²)
+  const splPerWatt = (w: number) => 10 * Math.log10((eta0 * w * air.rho * air.c) / (2 * Math.PI) / (P_REF * P_REF))
+  return {
+    Fs,
+    Qms,
+    Qes,
+    Qts,
+    Vas,
+    eta0,
+    sensitivity1W: splPerWatt(1),
+    sensitivity2V83: splPerWatt((2.83 * 2.83) / d.Re),
+  }
+}
+
+/** 진동판 유효 반경 [m] */
+export function coneRadius(d: Driver): number {
+  return Math.sqrt(d.Sd / Math.PI)
+}
+
+/** 공기 부하를 뺀 진동계 질량 Mmd = Mms − 2·(8ρa³/3) [kg] */
+export function movingMassWithoutAir(d: Driver, air: Air): number {
+  const mmd = d.Mms - 2 * pistonAirMassMechanical(coneRadius(d), air)
+  if (!(mmd > 0)) throw new Error(`${d.name}: Mms(${d.Mms}) 가 공기 부하 질량보다 작음`)
+  return mmd
+}
+
+/**
+ * 서스펜션 손실만의 기계 저항 [N·s/m].
+ * 실측 Qms 에는 방사 손실이 섞여 있으므로 Fs 에서의 양면 방사 저항을 뺀다
+ * (회로에서는 방사 임피던스가 따로 더함 → 무한 배플에서 T/S 값이 그대로 재현됨).
+ */
+export function suspensionResistance(d: Driver, air: Air): number {
+  const fs = 1 / (2 * Math.PI * Math.sqrt(d.Mms * d.Cms))
+  const ka = ((2 * Math.PI * fs) / air.c) * coneRadius(d)
+  const rrad = air.rho * air.c * d.Sd * pistonR1X1(ka).R1
+  return Math.max(0, d.Rms - 2 * rrad)
+}
