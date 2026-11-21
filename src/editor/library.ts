@@ -4,6 +4,7 @@
 import { DRIVER_LIBRARY } from '../scene/examples'
 import { innerSize, worldToLocal } from '../scene/geometry'
 import type { Enclosure, SpeakerScene, Vec3 } from '../scene/types'
+import { diaphragmLabel } from './diaphragm'
 import type { EditorHelpKey } from './help/editorHelpText'
 import { DEFAULT_PR, DEFAULT_RECT_PORT, DEFAULT_ROUND_PORT, SNAP, type ConnectorTemplate, type MountTarget, type Selection } from './model'
 import { addConnector, addDivider, addEnclosure, allIds, snap, suggestDividerAt, targetOf, uniqueId } from './ops'
@@ -27,8 +28,8 @@ export const LIBRARY: readonly LibraryItem[] = [
       id: `driver:${m.id}`,
       label: m.name,
       detail: m.coaxial
-        ? `동축 LF+HF · 프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · 뒤 밀폐`
-        : `프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · Sd ${Math.round(m.ts.Sd * 1e4)} cm²${m.sealedRear ? ' · 뒤 밀폐' : ''}`,
+        ? `동축 LF ${diaphragmLabel(m.geometry.diaphragm, m.material)} + HF ${diaphragmLabel(m.coaxial.diaphragm, m.coaxial.material)} · 프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · 뒤 밀폐`
+        : `${diaphragmLabel(m.geometry.diaphragm, m.material)} · 프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · Sd ${Math.round(m.ts.Sd * 1e4)} cm²${m.sealedRear ? ' · 뒤 밀폐' : ''}`,
       help: m.coaxial ? 'libCoax' : 'libDriver',
       kind: 'connector',
       template: { kind: 'driver', modelId: m.id },

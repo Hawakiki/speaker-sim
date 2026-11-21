@@ -1,6 +1,6 @@
 /**
  * 에디터 ↔ 현실성 모듈 (src/realism) 연결: 장면 부품 → RealismInput (SI) → evaluateRealism.
- *   드라이버: 모델 T/S (physics.sceneDriver 와 같은 값) + 프레임 지름. 동축 유닛은 LF·HF 를 따로 평가 (HF 는 프레임 없음)
+ *   드라이버: 모델 T/S (physics.sceneDriver 와 같은 값) + 프레임 지름 + 진동판 재질 (있으면). 동축 유닛은 LF·HF 를 따로 평가 (HF 는 프레임 없음)
  *   PR: 장면 값 그대로 (개수 1 — 장면에서는 PR 하나가 연결체 하나)
  *   포트: 단면 + 관 길이, 개수 1. 상자는 안쪽 챔버의 순부피 + 그 칸의 실제 안쪽 치수 (cellBounds)
  *   진동축: 장착면 법선이 위/아래 (±y 면, y 칸막이) 면 'vertical' → 자기 무게 처짐을 판정, 아니면 'horizontal'
@@ -8,13 +8,13 @@
  */
 import { boxVolume, cellBounds, chamberVolume, enclosureOf, mountPose } from '../scene/geometry'
 import type { Connector, DriverModel, Side, SpeakerScene } from '../scene/types'
-import { evaluateRealism } from '../realism/evaluate'
+import { evaluateRealismWithDiaphragm } from '../realism/evaluate'
 import type { SceneResponse } from '../scene/physics'
 import { STANDARD_AIR, type Air } from '../sim/air'
 import { amplifierOutputResistance, sourceImpedance as cableSourceImpedance } from '../sim/cable'
 import { Complex } from '../sim/complex'
 import type { ImpedanceFn } from '../sim/mna'
-import type { Grade, MountAxis, RealismInput, RealismReport } from '../realism/types'
+import type { AnyFinding, Grade, MountAxis, RealismInput, RealismInputWithDiaphragm, RealismReport } from '../realism/types'
 import { orphanGroups, seriesLc, seriesLcText } from './orphanXover'
 
 export interface RealismItem {
@@ -23,7 +23,7 @@ export interface RealismItem {
   readonly connectorId: string
   /** 화면 이름 ("동축 유닛 HF") */
   readonly label: string
-  readonly report: RealismReport
+  readonly report: RealismReport<AnyFinding>
 }
 
 /** 장착 진동축 방향: 법선의 세로 성분이 크면 세로 (yaw 는 Y 축 회전이라 ±y 면·y 칸막이만 해당) */
@@ -48,12 +48,16 @@ function boxOf(scene: SpeakerScene, chamberId: string | null): RealismInput['box
 }
 
 /** 드라이버 모델 → 현실성 입력 (LF 또는 동축 HF) */
-export function driverRealismInput(m: DriverModel, way: 'lf' | 'hf', axis: MountAxis): RealismInput {
+export function driverRealismInput(m: DriverModel, way: 'lf' | 'hf', axis: MountAxis): RealismInputWithDiaphragm {
   if (way === 'hf') {
     if (!m.coaxial) throw new Error(`${m.name}: 동축 유닛이 아닙니다`)
-    return { driver: { ...m.coaxial.ts, axis } }
+    const x = m.coaxial
+    return { driver: { ...x.ts, axis }, ...(x.material ? { diaphragm: { ...x.material, shape: x.diaphragm } } : {}) }
   }
-  return { driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter, axis } }
+  return {
+    driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter, axis },
+    ...(m.material ? { diaphragm: { ...m.material, shape: m.geometry.diaphragm } } : {}),
+  }
 }
 
 /** 부품 하나의 현실성 (동축은 LF·HF 2개, 계산할 수 없으면 []) */
@@ -72,10 +76,10 @@ export function connectorRealism(scene: SpeakerScene, c: Connector): RealismItem
         key: c.id,
         connectorId: c.id,
         label: m.coaxial ? `${c.name} LF` : c.name,
-        report: evaluateRealism(driverRealismInput(m, 'lf', axis)),
+        report: evaluateRealismWithDiaphragm(driverRealismInput(m, 'lf', axis)),
       }
       if (!m.coaxial) return [lf]
-      return [lf, { key: `${c.id}#hf`, connectorId: c.id, label: `${c.name} HF`, report: evaluateRealism(driverRealismInput(m, 'hf', axis)) }]
+      return [lf, { key: `${c.id}#hf`, connectorId: c.id, label: `${c.name} HF`, report: evaluateRealismWithDiaphragm(driverRealismInput(m, 'hf', axis)) }]
     }
     case 'pr': {
       const input: RealismInput = {
@@ -92,11 +96,11 @@ export function connectorRealism(scene: SpeakerScene, c: Connector): RealismItem
         },
         box: safeBox(scene, c),
       }
-      return [{ key: c.id, connectorId: c.id, label: c.name, report: evaluateRealism(input) }]
+      return [{ key: c.id, connectorId: c.id, label: c.name, report: evaluateRealismWithDiaphragm(input) }]
     }
     case 'port': {
       const input: RealismInput = { port: { ...c.crossSection, length: c.length, count: 1 }, box: safeBox(scene, c) }
-      return [{ key: c.id, connectorId: c.id, label: c.name, report: evaluateRealism(input) }]
+      return [{ key: c.id, connectorId: c.id, label: c.name, report: evaluateRealismWithDiaphragm(input) }]
     }
   }
 }

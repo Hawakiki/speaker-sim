@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DOWNFIRING_SUB, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_SEALED } from '../scene/examples'
 import { chamberVolume } from '../scene/geometry'
-import { evaluateRealism } from '../realism/evaluate'
+import { evaluateRealism, evaluateRealismWithDiaphragm } from '../realism/evaluate'
 import { STANDARD_AIR } from '../sim/air'
 import { simulateScene } from '../scene/physics'
 import { logFrequencies } from '../sim/sweep'
@@ -24,9 +24,14 @@ describe('에디터 현실성: 부품 → evaluateRealism 입력', () => {
     ])
     const m = HIDDEN_WOOFER_COAX.driverModels.find((x) => x.id === 'cx110')
     if (!m?.coaxial) throw new Error('cx110')
-    // 같은 입력을 직접 만든 평가와 결과가 완전히 같음 (기존 evaluateRealism 결과 불변)
-    expect(items[0].report).toEqual(evaluateRealism({ driver: { ...m.ts, frameDiameter: 0.13, axis: 'horizontal' } }))
-    expect(items[1].report).toEqual(evaluateRealism({ driver: { ...m.coaxial.ts, axis: 'horizontal' } }))
+    // 같은 입력을 직접 만든 평가와 결과가 완전히 같음 (진동판 재질은 LF·HF 각자 것)
+    if (!m.material || !m.coaxial.material) throw new Error('cx110 재질')
+    expect(items[0].report).toEqual(
+      evaluateRealismWithDiaphragm({ driver: { ...m.ts, frameDiameter: 0.13, axis: 'horizontal' }, diaphragm: { ...m.material, shape: 'cone' } }),
+    )
+    expect(items[1].report).toEqual(
+      evaluateRealismWithDiaphragm({ driver: { ...m.coaxial.ts, axis: 'horizontal' }, diaphragm: { ...m.coaxial.material, shape: m.coaxial.diaphragm } }),
+    )
   })
 
   it('진동축: y 칸막이에 단 숨은 우퍼는 vertical (처짐 판정이 "모름" info 가 아님)', () => {

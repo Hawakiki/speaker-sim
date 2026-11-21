@@ -3,7 +3,7 @@
  * 부품 하나 (동축은 LF·HF 각각) 의 점수·등급·발견 목록.
  */
 import { fmt } from '../../realism/evaluate'
-import type { Finding } from '../../realism/types'
+import type { AnyFinding } from '../../realism/types'
 import { GRADE_STATUS, SEVERITY_LABEL, SEVERITY_STATUS } from '../../ui/realism'
 import { StatusIcon } from '../../ui/RealismBadge'
 import { EditorHelpTip } from '../help/EditorHelpTip'
@@ -79,7 +79,7 @@ export function RealismSection({ items }: { items: readonly RealismItem[] }) {
   )
 }
 
-function FindingRow({ f }: { f: Finding }) {
+function FindingRow({ f }: { f: AnyFinding }) {
   const status = SEVERITY_STATUS[f.severity]
   const help = EDITOR_RULE_HELP[f.rule]
   return (
