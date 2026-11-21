@@ -28,12 +28,33 @@ export function validateSceneRefs(s: SpeakerScene): string[] {
       issues.push(`${c.id}: 칸 번호 ${c.cell} 범위 밖 (0~${e.dividers.length})`)
   }
 
-  const models = new Set(s.driverModels.map((m) => m.id))
-  const nodes = new Set<string>([s.network.ampNode, 'gnd'])
+  const models = new Map(s.driverModels.map((m) => [m.id, m]))
+  const channels = s.network.channels ?? []
+  const nodes = new Set<string>(['gnd'])
+  if (channels.length === 0) nodes.add(s.network.ampNode)
   for (const p of s.network.parts) {
     dup(p.id, 'part')
     nodes.add(p.a)
     nodes.add(p.b)
+  }
+
+  // 액티브 채널: 노드는 서로 다르고 gnd 가 아니며, DSP 값이 말이 되어야 함
+  const channelNodes = new Set<string>()
+  for (const ch of channels) {
+    dup(ch.id, 'channel')
+    if (ch.node === 'gnd') issues.push(`${ch.id}: 채널 노드가 gnd`)
+    if (channelNodes.has(ch.node)) issues.push(`${ch.id}: 다른 채널과 같은 노드 ${ch.node}`)
+    channelNodes.add(ch.node)
+    nodes.add(ch.node)
+    if (!(ch.delay >= 0)) issues.push(`${ch.id}: 지연은 0 이상`)
+    if (!Number.isFinite(ch.gainDb)) issues.push(`${ch.id}: 게인이 숫자가 아님`)
+    ch.dsp.forEach((b, i) => {
+      if (!(b.freq > 0)) issues.push(`${ch.id}: DSP ${i + 1} 주파수는 0 보다 커야 함`)
+      if (b.kind === 'highpass' || b.kind === 'lowpass') {
+        if (!(Number.isInteger(b.order) && b.order >= 1 && b.order <= 8)) issues.push(`${ch.id}: DSP ${i + 1} 차수는 1~8`)
+        if (b.alignment === 'linkwitz-riley' && b.order % 2 !== 0) issues.push(`${ch.id}: DSP ${i + 1} 링크위츠-라일리는 짝수 차수`)
+      } else if ('q' in b && !(b.q > 0)) issues.push(`${ch.id}: DSP ${i + 1} Q 는 0 보다 커야 함`)
+    })
   }
 
   const checkSide = (cid: string, side: Side) => {
@@ -52,10 +73,15 @@ export function validateSceneRefs(s: SpeakerScene): string[] {
     checkSide(c.id, c.sideB)
     if (c.sideA.kind === 'outside' && c.sideB.kind === 'outside') issues.push(`${c.id}: 양면이 모두 바깥`)
     if (c.kind === 'driver') {
-      if (!models.has(c.modelId)) issues.push(`${c.id}: 없는 드라이버 모델 ${c.modelId}`)
-      for (const t of [c.terminals.plus, c.terminals.minus])
-        if (!nodes.has(t)) issues.push(`${c.id}: 네트워크에 없는 단자 노드 ${t}`)
-      if (c.terminals.plus === c.terminals.minus) issues.push(`${c.id}: + 와 − 단자가 같은 노드`)
+      const m = models.get(c.modelId)
+      if (!m) issues.push(`${c.id}: 없는 드라이버 모델 ${c.modelId}`)
+      const pairs = [c.terminals, ...(c.hfTerminals ? [c.hfTerminals] : [])]
+      for (const pair of pairs) {
+        for (const t of [pair.plus, pair.minus]) if (!nodes.has(t)) issues.push(`${c.id}: 네트워크에 없는 단자 노드 ${t}`)
+        if (pair.plus === pair.minus) issues.push(`${c.id}: + 와 − 단자가 같은 노드`)
+      }
+      if (m?.coaxial && !c.hfTerminals) issues.push(`${c.id}: 동축 유닛인데 HF 단자(hfTerminals)가 없음`)
+      if (m && !m.coaxial && c.hfTerminals) issues.push(`${c.id}: 동축이 아닌데 HF 단자가 있음`)
     }
   }
 

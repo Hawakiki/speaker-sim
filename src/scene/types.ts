@@ -138,6 +138,28 @@ export interface DriverModel {
     /** 진동판 형태 — 지향성·회절 모델에서 사용 */
     readonly diaphragm: 'cone' | 'dome' | 'ribbon'
   }
+  /**
+   * 뒤가 자체 밀폐 (돔 트위터·돔 미드, 밀폐 캔 미드 등). 뒤쪽 공기는 T/S 에 이미 포함되어 있고
+   * 상자 공기와 분리된다 → 다른 유닛이 만드는 상자 압력에 밀리지 않음. 없으면 false (뒤가 챔버로 열림).
+   * 몸통 부피(displacement)는 여전히 B면 챔버에서 뺀다.
+   */
+  readonly sealedRear?: boolean
+  /** 동축 유닛: 같은 장착점·같은 축에 고역 유닛(HF)이 하나 더 있음. 위 ts/geometry 는 저역 유닛(LF) */
+  readonly coaxial?: CoaxialSection
+}
+
+/**
+ * 동축 유닛의 고역부 (보통 LF 콘 중심의 트위터). 뒤는 항상 자체 밀폐 (T/S 에 포함).
+ * 장착 위치·방향은 LF 와 같고, 음향 중심 깊이만 다르다.
+ */
+export interface CoaxialSection {
+  readonly name: string
+  readonly role: DriverRole
+  /** HF T/S (SI) */
+  readonly ts: DriverModel['ts']
+  readonly diaphragm: 'cone' | 'dome' | 'ribbon'
+  /** HF 음향 중심이 장착면보다 뒤로 들어간 거리 [m] (LF 콘 안쪽이라 0 이 아닐 수 있음) */
+  readonly acousticCenterDepth: number
 }
 
 interface ConnectorBase {
@@ -158,8 +180,10 @@ export interface DriverConnector extends ConnectorBase {
    * 아이소배릭 클램셸(얼굴 마주보기) 이나 푸시풀에서 사용.
    */
   readonly reversed: boolean
-  /** 크로스오버 네트워크에서 이 드라이버의 + / − 단자 노드 */
+  /** 크로스오버 네트워크에서 이 드라이버의 + / − 단자 노드 (동축이면 LF 단자) */
   readonly terminals: { readonly plus: string; readonly minus: string }
+  /** 동축 유닛의 HF 단자 노드. 모델에 coaxial 이 있으면 필수, 없으면 넣지 않음 */
+  readonly hfTerminals?: { readonly plus: string; readonly minus: string }
 }
 
 export interface PortConnector extends ConnectorBase {
@@ -212,10 +236,49 @@ export type CrossoverPart =
     }
 
 export interface ElectricalNetwork {
-  /** 앰프 + 출력이 연결된 노드 (앰프 − 는 'gnd') */
+  /** 앰프 + 출력이 연결된 노드 (앰프 − 는 'gnd'). channels 가 있으면 쓰지 않음 */
   readonly ampNode: string
   readonly parts: readonly CrossoverPart[]
+  /**
+   * 액티브 구성: 앰프 채널 여러 개. 있으면 ampNode 대신 채널마다 독립 앰프(전압원 + 소스 임피던스)가
+   * 자기 노드를 구동하고, 입력 신호는 채널 DSP 를 거친다. 채널 노드 뒤에 패시브 소자(parts)를 더 둘 수도 있다.
+   */
+  readonly channels?: readonly AmpChannel[]
 }
+
+/** 액티브 앰프 채널: 입력(drive.voltage) → DSP 체인 → 게인·지연·극성 → 앰프 → node */
+export interface AmpChannel {
+  readonly id: string
+  readonly name: string
+  /** 이 채널 앰프 + 출력 노드 (− 는 'gnd'). 채널끼리 겹치면 안 됨 */
+  readonly node: string
+  /** 순서대로 곱하는 필터 블록 */
+  readonly dsp: readonly DspBlock[]
+  /** 채널 게인 [dB] */
+  readonly gainDb: number
+  /** 지연 [s] (시간 정렬용) */
+  readonly delay: number
+  /** 극성 반전 */
+  readonly invert: boolean
+}
+
+/**
+ * DSP 필터 블록 (아날로그 원형을 jω 에서 계산 — 샘플링·워핑은 무시하는 근사).
+ *   highpass/lowpass: alignment·order 로 정렬 (linkwitz-riley 는 짝수 차수)
+ *   peak/lowshelf/highshelf: 이퀄라이저 (RBJ 쿡북 아날로그 원형)
+ *   allpass: 2차 올패스 (위상만)
+ */
+export type DspBlock =
+  | {
+      readonly kind: 'highpass' | 'lowpass'
+      readonly alignment: 'butterworth' | 'linkwitz-riley' | 'bessel'
+      readonly order: number
+      /** 차단 주파수 [Hz] */
+      readonly freq: number
+    }
+  | { readonly kind: 'peak'; readonly freq: number; readonly gainDb: number; readonly q: number }
+  | { readonly kind: 'lowshelf' | 'highshelf'; readonly freq: number; readonly gainDb: number; readonly q: number }
+  | { readonly kind: 'allpass'; readonly freq: number; readonly q: number }
 
 export interface DriveSetup {
   /** 앰프 출력 전압 [V RMS] */

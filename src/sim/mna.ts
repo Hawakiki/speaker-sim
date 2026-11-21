@@ -87,16 +87,25 @@ export class Circuit {
     return this.impedance(a, b, (w) => new Complex(0, -1 / (w * c)), label)
   }
 
-  /** 이상 전압원: V(a) − V(b) = V. 분기 전류는 소스 내부 a → b (전력 공급 시 음수). */
-  voltageSource(a: string, b: string, v: Complex | number, label = `V(${a},${b})`): Branch {
+  /**
+   * 이상 전압원: V(a) − V(b) = V(ω). 분기 전류는 소스 내부 a → b (전력 공급 시 음수).
+   * 함수를 주면 주파수마다 다른 전압 (액티브 DSP 채널: 입력 × 필터 전달함수).
+   */
+  voltageSource(
+    a: string,
+    b: string,
+    v: Complex | number | ((omega: number) => Complex),
+    label = `V(${a},${b})`,
+  ): Branch {
     const br = this.newBranch(label)
     const na = this.node(a)
     const nb = this.node(b)
-    const vv = toComplex(v)
-    this.stamps.push((ctx) => {
+    const vf: (omega: number) => Complex = typeof v === 'function' ? v : constant(toComplex(v))
+    this.stamps.push((ctx, w) => {
       const ia = ctx.node(na)
       const ib = ctx.node(nb)
       const k = ctx.branch(br)
+      const vv = vf(w)
       ctx.add(ia, k, 1)
       ctx.add(ib, k, -1)
       ctx.add(k, ia, 1)
