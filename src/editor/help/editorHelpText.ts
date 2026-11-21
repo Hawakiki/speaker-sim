@@ -3,7 +3,7 @@
  *   term 화면 라벨 / full 풀이 (끝 괄호에 원어) / plain 쉬운 설명 / effect 바꾸면 / typical 흔한 범위
  * 식·규칙은 src/scene/geometry.ts, src/editor/ops.ts 의 계산과 일치해야 한다.
  */
-import type { HelpEntry } from '../../ui/help/helpText'
+import { HELP_TEXT, type HelpEntry } from '../../ui/help/helpText'
 
 export const EDITOR_HELP = {
   // ---- 도구 막대 ----
@@ -366,6 +366,266 @@ export const EDITOR_HELP = {
     effect: '항목을 누르면 선택됩니다. 화살표 키로 옮기고 Delete 로 지웁니다.',
     typical: 'F 키는 선택한 것에 카메라를 맞추고, Esc 는 선택을 풉니다.',
   },
+  // ---- 3D 보기 ----
+  cameraView: {
+    term: '카메라',
+    full: '보기 방향 고르기 (Camera presets)',
+    plain: '3D 화면을 정해진 방향에서 봅니다. "아래" 는 바닥 밑에서 올려다봅니다.',
+    effect: '보기만 바뀝니다. 아랫면에 단 부품을 확인할 때 씁니다.',
+    typical: '바닥 밑에서는 바닥 격자를 숨깁니다. 마우스로 끌면 다시 자유롭게 돌립니다.',
+  },
+
+  // ---- 응답 그래프 ----
+  chartSpl: {
+    term: 'SPL',
+    full: '음압 레벨, 합계와 부품별 몫 (Sound Pressure Level)',
+    plain: '청취 위치에서 잰 소리 크기를 dB 로 그립니다. 굵은 선이 합계, 나머지는 부품별 몫입니다.',
+    effect: '부품끼리 위상이 맞으면 합계가 몫보다 커지고, 어긋나면 작아집니다.',
+    typical: '평평한 구간은 2.83 V 에서 보통 82~92 dB 입니다. 방 반사는 계산하지 않습니다.',
+  },
+  chartImpedance: {
+    term: '임피던스',
+    full: '앰프가 보는 임피던스 크기 |Z| (Impedance magnitude)',
+    plain: '앰프 단자에서 본 스피커 전체의 교류 저항입니다. 크로스오버까지 포함합니다.',
+    effect: '가장 낮은 값이 앰프에 가장 큰 부담입니다. 위상은 읽기값과 표에 있습니다.',
+    typical: '공칭 8 Ω 이면 가장 낮은 곳이 6.4 Ω 이상이어야 한다는 규격이 있습니다.',
+  },
+  chartExcursion: {
+    term: '편심',
+    full: '진동판 편심, 자기 Xmax 대비 백분율 (Excursion relative to Xmax)',
+    plain: '진동판이 한쪽으로 간 최대 거리를 그 부품의 Xmax 로 나눈 값입니다. 100 % 가 한계입니다.',
+    effect: '크기가 다른 우퍼, 트위터, PR 을 한 축에서 비교합니다. 100 % 를 넘으면 일그러집니다.',
+    typical: '우퍼는 낮은 주파수에서, 트위터는 차단 주파수 근처에서 가장 큽니다.',
+  },
+  chartPort: {
+    term: '포트 공기 속도',
+    full: '포트 속 공기 속도, 최댓값 (Port air velocity, peak)',
+    plain: '포트 안을 드나드는 바람의 가장 빠른 속도(m/s)입니다. 지금 입력 전압 기준입니다.',
+    effect: '가로선 17 m/s 를 넘으면 바람 소리가 날 수 있습니다.',
+    typical: '17 m/s 는 음속의 약 5 % 로, 대략적인 경험칙입니다.',
+  },
+  readFreq: HELP_TEXT.readoutFreq,
+  readSpl: {
+    term: 'SPL 값',
+    full: '고른 주파수의 음압 레벨 (Sound Pressure Level)',
+    plain: '고른 주파수에서 청취 위치의 소리 크기입니다. 합계와 부품별 몫을 모두 보여 줍니다.',
+    effect: '6 dB 차이는 소리 압력 2배입니다. 합계가 몫보다 작으면 서로 지우는 중입니다.',
+    typical: '교차 주파수에서 두 웨이가 각각 합계보다 6 dB 낮으면 고르게 이어집니다.',
+  },
+  readImpedance: HELP_TEXT.readoutImpedance,
+  readExcursion: {
+    term: '편심 값',
+    full: '고른 주파수의 편심, Xmax 대비 (Excursion vs. Xmax)',
+    plain: '고른 주파수에서 부품마다 Xmax 의 몇 % 만큼 움직였는지입니다.',
+    effect: '100 % 를 넘으면 입력을 줄이거나 차단 주파수를 올립니다.',
+    typical: '실제 거리(mm)는 이 값에 그 부품의 Xmax 를 곱하면 됩니다.',
+  },
+  readPort: HELP_TEXT.readoutPortVelocity,
+  respTable: {
+    term: '표 보기',
+    full: '1/3 옥타브 숫자 표 (Table view)',
+    plain: '그래프 값을 1/3 옥타브 간격 숫자 표로 보여 줍니다. 화면 낭독기로 읽기 좋습니다.',
+    effect: '지금 결과와 같은 값입니다. 사이 주파수는 로그 눈금으로 보간합니다.',
+    typical: '20 Hz 부터 20 kHz 까지 31줄입니다.',
+  },
+  respStatus: {
+    term: '계산 상태',
+    full: '응답 계산 시간 (Computation time)',
+    plain: '장면이 바뀔 때마다 따로 도는 작업 스레드에서 응답을 다시 계산합니다.',
+    effect: '문제가 있으면 계산하지 않고, 마지막 결과를 흐리게 둡니다.',
+    typical: '끌기 중에는 계산이 끝날 때마다 가장 최근 배치로 다시 계산합니다.',
+  },
+
+  // ---- 청취 · 공간 ----
+  listenPosition: {
+    term: '청취 위치',
+    full: '마이크 위치: 거리, 각도, 높이 (Listening position)',
+    plain: '소리를 재는 마이크 자리입니다. 3D 화면에 작은 공과 세로선으로 보입니다.',
+    effect: '가까울수록 소리가 커지고, 웨이 사이 거리 차가 커져 교차 부근이 바뀝니다.',
+    typical: '측정 관례는 트위터 축 1 m 입니다. 각도 0° 는 앞(+z), + 는 오른쪽입니다.',
+  },
+  listenXyz: {
+    term: '좌표',
+    full: '청취 위치 좌표 x, y, z (Coordinates)',
+    plain: '바닥 가운데를 원점으로 한 위치입니다. x 는 오른쪽, y 는 위, z 는 앞입니다.',
+    effect: '거리, 각도, 높이와 같은 위치를 다른 방식으로 적습니다.',
+    typical: '각 축 20 m 안에서 고를 수 있습니다.',
+  },
+  spaceMode: {
+    term: '공간',
+    full: '소리가 퍼지는 공간 가정 (Radiation space)',
+    plain: '반공간은 스피커가 끝없이 큰 벽에 박힌 경우입니다. 자유 공간은 사방이 트인 경우입니다.',
+    effect: '자유 공간은 앞면 가장자리 회절을 넣어 저음이 최대 6 dB 낮아집니다.',
+    typical: '얇은 판 모서리 모델이라 실제보다 낮은 주파수에서 바뀝니다. 바닥 반사는 없습니다.',
+  },
+
+  // ---- 앰프 · 케이블 (계산기 화면과 같은 설명) ----
+  driveVoltage: HELP_TEXT.Vg,
+  driveDf: HELP_TEXT.dampingFactor,
+  driveCable: {
+    term: '케이블',
+    full: '스피커 케이블 계산 (Speaker cable model)',
+    plain: '끄면 앰프와 스피커가 저항 없이 바로 이어졌다고 봅니다. 켜면 아래 케이블을 계산합니다.',
+    effect: '케이블 저항과 인덕턴스가 앰프 출력 저항에 더해집니다.',
+    typical: '굵고 짧은 구리선이면 차이는 대개 0.1 dB 보다 작습니다.',
+  },
+  cableMaterial: HELP_TEXT.cableMaterial,
+  cablePurity: HELP_TEXT.cablePurity,
+  cableCryo: HELP_TEXT.cableCryo,
+  cableArea: HELP_TEXT.cableArea,
+  cableLength: HELP_TEXT.cableLength,
+  cableStranding: HELP_TEXT.cableStranding,
+  cableStrands: HELP_TEXT.cableStrands,
+  cableSpacing: HELP_TEXT.cableSpacing,
+
+  // ---- 크로스오버 ----
+  xoParts: {
+    term: '크로스오버 소자',
+    full: '크로스오버 소자 목록 (Crossover parts)',
+    plain: '앰프와 드라이버 사이의 저항(R), 코일(L), 콘덴서(C)입니다. 양 끝 노드 이름으로 이어집니다.',
+    effect: '이름이 같은 노드끼리 전선으로 이어진 것으로 봅니다. gnd 는 앰프 − 입니다.',
+    typical: '2웨이는 보통 소자 4~10개입니다.',
+  },
+  xoAdd: {
+    term: '소자 추가',
+    full: '새 소자 넣기 (Add part)',
+    plain: 'R, L, C 중 하나를 기본값으로 넣습니다. 한쪽 끝이 새 노드라 소리는 아직 그대로입니다.',
+    effect: '노드를 골라 이으면 그때부터 응답이 바뀝니다.',
+    typical: '기본값은 R 4 Ω, L 1 mH, C 10 µF 입니다.',
+  },
+  partNodes: {
+    term: '노드',
+    full: '소자 양 끝 노드 a, b (Nodes)',
+    plain: '소자의 두 끝이 닿는 점의 이름입니다. 목록에서 고르거나 새 이름을 적습니다.',
+    effect: '드라이버 단자가 달린 노드를 망에서 끊는 변경은 막습니다.',
+    typical: 'amp 는 앰프 + 출력, gnd 는 앰프 − 입니다.',
+  },
+  partR: {
+    term: 'R',
+    full: '저항 값, 옴 (Resistance)',
+    plain: '전류를 줄이는 소자입니다. L-pad 나 Zobel 에 씁니다.',
+    effect: '클수록 그 길로 가는 전류가 줄어듭니다.',
+    typical: '크로스오버에서는 보통 1~20 Ω 입니다.',
+  },
+  partL: {
+    term: 'L',
+    full: '코일 인덕턴스, 헨리 (Inductance)',
+    plain: '높은 소리를 막고 낮은 소리를 통과시키는 소자입니다.',
+    effect: '클수록 더 낮은 주파수부터 막습니다.',
+    typical: '2웨이 우퍼 쪽은 보통 0.3~2 mH 입니다.',
+  },
+  partDcr: {
+    term: 'DCR',
+    full: '코일 직류 저항 (DC resistance)',
+    plain: '코일을 감은 전선 자체의 저항입니다.',
+    effect: '우퍼와 직렬이면 소리가 조금 작아지고 저음 공진이 덜 눌립니다.',
+    typical: '공심 코일은 1 mH 에 약 0.2~0.6 Ω 입니다. 자동 설계는 0.4 Ω/mH 로 봅니다.',
+  },
+  partC: {
+    term: 'C',
+    full: '콘덴서 정전 용량, 패럿 (Capacitance)',
+    plain: '낮은 소리를 막고 높은 소리를 통과시키는 소자입니다.',
+    effect: '클수록 더 낮은 주파수까지 통과시킵니다.',
+    typical: '트위터 쪽은 보통 2~15 µF 입니다.',
+  },
+  partEsr: {
+    term: 'ESR',
+    full: '콘덴서 등가 직렬 저항 (Equivalent series resistance)',
+    plain: '콘덴서 안에 숨은 작은 저항입니다.',
+    effect: '아주 작아서 소리는 보통 0.1 dB 보다 작게 바뀝니다.',
+    typical: '필름 콘덴서는 0.01~0.05 Ω 쯤입니다. 자동 설계는 0.02 Ω 로 봅니다.',
+  },
+  terminalsEdit: {
+    term: '드라이버 단자',
+    full: '드라이버 + − 단자 노드 (Driver terminals)',
+    plain: '드라이버의 + 와 − 가 망의 어느 노드에 닿는지입니다.',
+    effect: '+ 와 − 를 바꾸면 그 드라이버 소리의 부호가 뒤집힙니다.',
+    typical: '보통 − 는 gnd 입니다.',
+  },
+  polarity: {
+    term: '극성 반전',
+    full: '+ 와 − 맞바꾸기 (Polarity inversion)',
+    plain: '드라이버 선을 반대로 잇습니다. 진동판이 반대 방향으로 움직입니다.',
+    effect: '교차 주파수에서 두 웨이가 더해지던 곳이 서로 지워지거나, 그 반대가 됩니다.',
+    typical: '드라이버 위치와 필터에 따라 맞는 쪽이 다릅니다. 그래프로 확인합니다.',
+  },
+  autoDesign: {
+    term: '자동 설계',
+    full: '필터망 자동 만들기 (Auto design)',
+    plain: '고른 드라이버 하나의 필터를 교과서 식으로 만듭니다. 그 드라이버 전용 소자는 바뀝니다.',
+    effect: '다른 드라이버의 소자는 그대로 둡니다. 되돌리기로 이전 망을 찾을 수 있습니다.',
+    typical: '전기 차단과 실제 소리의 교차는 다릅니다. 응답 그래프를 보며 맞춥니다.',
+  },
+  autoWay: {
+    term: '드라이버',
+    full: '설계할 웨이 (Way)',
+    plain: '필터를 만들 드라이버입니다.',
+    effect: '고르면 역할에 맞는 시작값이 채워집니다.',
+    typical: '트위터는 하이패스, 우퍼는 로우패스로 시작합니다.',
+  },
+  autoFilter: {
+    term: '필터 종류',
+    full: '로우패스, 하이패스, 밴드패스 (Filter type)',
+    plain: '로우패스는 낮은 소리만, 하이패스는 높은 소리만, 밴드패스는 그 사이만 보냅니다.',
+    effect: '밴드패스는 하이패스 다음에 로우패스를 잇습니다. 두 차단이 가까우면 서로 영향을 줍니다.',
+    typical: '우퍼는 로우패스, 3웨이 미드는 밴드패스, 트위터는 하이패스입니다.',
+  },
+  autoFcHigh: {
+    term: '위쪽 차단',
+    full: '밴드패스 위쪽 차단 주파수 (Upper cutoff frequency)',
+    plain: '밴드패스에서 높은 쪽을 막기 시작하는 주파수입니다.',
+    effect: '아래쪽 차단보다 높아야 합니다. 4배 이상 떨어지면 계산한 곡선에 가깝습니다.',
+    typical: '3웨이 미드는 보통 300~800 Hz 에서 2~4 kHz 까지 맡습니다.',
+  },
+  autoAlignment: {
+    term: '정렬',
+    full: '필터 정렬: 버터워스, 링크위츠-라일리(LR), 베셀 (Alignment)',
+    plain: '차단 주파수 근처 곡선 모양입니다. 버터워스는 가장 평탄하고, LR 은 두 웨이 합이 평탄합니다.',
+    effect: '차단 주파수에서 버터워스는 −3 dB, LR 은 −6 dB 입니다. 베셀은 위상이 가장 고릅니다.',
+    typical: 'LR 은 2차와 4차, 베셀은 2차만 됩니다.',
+  },
+  autoOrder: {
+    term: '차수',
+    full: '필터 차수 (Order)',
+    plain: '필터가 얼마나 가파르게 막는지입니다. 1차는 옥타브마다 6 dB 씩 줄어듭니다.',
+    effect: '차수가 1 오를 때마다 기울기가 옥타브당 6 dB 더 가파라집니다.',
+    typical: '2웨이는 보통 2차입니다.',
+  },
+  autoFc: {
+    term: '차단 주파수',
+    full: '전기 차단 주파수 (Cutoff frequency)',
+    plain: '필터가 막기 시작하는 주파수입니다.',
+    effect: '드라이버 자체 롤오프 때문에 실제 소리의 교차점과 다를 수 있습니다.',
+    typical: '2웨이는 보통 1.5~3.5 kHz 입니다. 트위터 Fs 의 2배 이상이 안전합니다.',
+  },
+  autoR: {
+    term: '공칭 임피던스',
+    full: '설계 기준 저항 (Nominal impedance)',
+    plain: '필터 값을 계산할 때 드라이버를 이 저항으로 봅니다.',
+    effect: '기본값은 드라이버 Re 입니다. 크게 하면 코일이 커지고 콘덴서가 작아집니다.',
+    typical: '보통 Re 나 공칭 4 Ω, 8 Ω 을 씁니다.',
+  },
+  autoLpad: {
+    term: 'L-pad',
+    full: '감쇠 저항 쌍 (L-pad attenuator)',
+    plain: '직렬, 병렬 저항 두 개로 소리를 줄입니다. 필터가 보는 임피던스는 그대로입니다.',
+    effect: '6 dB 면 전압이 절반입니다. 0 이면 넣지 않습니다.',
+    typical: '트위터가 우퍼보다 감도가 높을 때 3~8 dB 를 흔히 씁니다.',
+  },
+  autoZobel: {
+    term: 'Zobel',
+    full: '임피던스 보정망 (Zobel network)',
+    plain: '저항과 콘덴서를 드라이버에 나란히 달아 코일 성분을 상쇄합니다.',
+    effect: '필터가 보는 부하가 Re 로 평평해져 계산한 곡선에 가까워집니다.',
+    typical: 'Rz = Re, Cz = Le ÷ Re² 입니다. 우퍼에 흔히 답니다.',
+  },
+  autoInvert: {
+    term: '반전해서 잇기',
+    full: '설계한 망에 반대 극성으로 잇기 (Inverted polarity)',
+    plain: '설계한 망에 드라이버를 반대 극성으로 잇습니다.',
+    effect: '교차점에서 두 웨이가 더해지는지 지워지는지가 바뀝니다.',
+    typical: '그래프에서 교차점이 움푹 패면 반대로 해 봅니다.',
+  },
 } as const satisfies Record<string, HelpEntry>
 
 export type EditorHelpKey = keyof typeof EDITOR_HELP
@@ -385,4 +645,24 @@ export const ACTION_KEYS = [
   'addToFace',
   'issues',
   'objectList',
+  'cameraView',
+  'respTable',
+  'xoParts',
+  'xoAdd',
+  'polarity',
+  'autoDesign',
+] as const satisfies readonly EditorHelpKey[]
+
+/** 그래프·읽기값 항목: effect/typical 을 "읽는 법"/"참고" 로 보여 준다 */
+export const GRAPH_KEYS = [
+  'chartSpl',
+  'chartImpedance',
+  'chartExcursion',
+  'chartPort',
+  'readFreq',
+  'readSpl',
+  'readImpedance',
+  'readExcursion',
+  'readPort',
+  'respStatus',
 ] as const satisfies readonly EditorHelpKey[]

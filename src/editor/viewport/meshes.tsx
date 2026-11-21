@@ -236,6 +236,8 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
       position={pose.position as [number, number, number]}
       quaternion={pose.quaternion}
       onPointerDown={(e) => p.onDown(e, c.id)}
+      // 뒤의 상자 판이 click 을 받아 상자를 고르지 않게 (선택은 pointerdown 에서 이미 함)
+      onClick={(e) => e.stopPropagation()}
       onPointerOver={(e) => {
         e.stopPropagation()
         document.body.style.cursor = 'move'

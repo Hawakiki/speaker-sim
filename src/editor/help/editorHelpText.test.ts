@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { splitFull } from '../../ui/help/helpText'
 import { LIBRARY } from '../library'
-import { ACTION_KEYS, EDITOR_HELP, type EditorHelpKey } from './editorHelpText'
+import { ACTION_KEYS, EDITOR_HELP, GRAPH_KEYS, type EditorHelpKey } from './editorHelpText'
 
 // 설명 버튼을 붙이는 에디터 화면 소스: topic="…" / help="…" 를 긁는다
 const SOURCES = import.meta.glob<string>(['../**/*.tsx'], { query: '?raw', import: 'default', eager: true })
@@ -24,6 +24,15 @@ const REQUIRED: readonly EditorHelpKey[] = [
   'prSd', 'prMmd', 'prAddedMass', 'prCms', 'prQms', 'prXmax', 'prFrame',
   'chamberVolume', 'fillMaterial', 'fillDensity', 'fillFraction', 'QL', 'extraVolume',
   'issues', 'objectList',
+  // 응답 패널 · 청취 · 앰프 · 크로스오버 · 카메라
+  'cameraView',
+  'chartSpl', 'chartImpedance', 'chartExcursion', 'chartPort',
+  'readFreq', 'readSpl', 'readImpedance', 'readExcursion', 'readPort', 'respTable', 'respStatus',
+  'listenPosition', 'listenXyz', 'spaceMode',
+  'driveVoltage', 'driveDf', 'driveCable',
+  'cableMaterial', 'cablePurity', 'cableCryo', 'cableArea', 'cableLength', 'cableStranding', 'cableStrands', 'cableSpacing',
+  'xoParts', 'xoAdd', 'partNodes', 'partR', 'partL', 'partDcr', 'partC', 'partEsr', 'terminalsEdit', 'polarity',
+  'autoDesign', 'autoWay', 'autoFilter', 'autoFcHigh', 'autoAlignment', 'autoOrder', 'autoFc', 'autoR', 'autoLpad', 'autoZobel', 'autoInvert',
 ]
 
 const FIELDS = ['term', 'full', 'plain', 'effect', 'typical'] as const
@@ -45,8 +54,9 @@ describe('에디터 설명 범위', () => {
     for (const k of Object.keys(EDITOR_HELP)) expect(used.has(k), `안 쓰는 항목: ${k}`).toBe(true)
   })
 
-  it('ACTION_KEYS 는 EDITOR_HELP 의 키', () => {
-    for (const k of ACTION_KEYS) expect(EDITOR_HELP).toHaveProperty(k)
+  it('ACTION_KEYS · GRAPH_KEYS 는 EDITOR_HELP 의 키, 서로 겹치지 않음', () => {
+    for (const k of [...ACTION_KEYS, ...GRAPH_KEYS]) expect(EDITOR_HELP).toHaveProperty(k)
+    for (const k of GRAPH_KEYS) expect(ACTION_KEYS as readonly string[]).not.toContain(k)
   })
 })
 
@@ -104,5 +114,37 @@ describe('설명의 숫자가 코드와 일치', () => {
     const { STANDARD_AIR } = await import('../../sim/air')
     expect(STANDARD_AIR.gamma).toBeCloseTo(1.4, 2)
     expect(EDITOR_HELP.fillFraction.effect).toContain('1 + 0.4 × 비율')
+  })
+
+  it('크로스오버·청취·포트 설명의 숫자 (기본값·근사·한계)', async () => {
+    const ops = await import('../ops')
+    const ex = await import('../../scene/examples')
+    const design = await import('../../ui/design')
+    expect(ops.DEFAULT_PART).toEqual({ R: { ohms: 4 }, L: { henries: 1e-3, dcr: 0.4 }, C: { farads: 10e-6, esr: 0.02 } })
+    expect(EDITOR_HELP.xoAdd.typical).toContain('R 4 Ω, L 1 mH, C 10 µF')
+    expect(ex.XO_DCR_PER_HENRY).toBe(400)
+    expect(EDITOR_HELP.partDcr.typical).toContain('0.4 Ω/mH')
+    expect(ex.XO_CAP_ESR).toBe(0.02)
+    expect(EDITOR_HELP.partEsr.typical).toContain('0.02 Ω')
+    expect(ops.LISTENER_LIMIT).toBe(20)
+    expect(EDITOR_HELP.listenXyz.typical).toContain('20 m')
+    expect(design.PORT_NOISE_VELOCITY).toBe(17)
+    expect(EDITOR_HELP.chartPort.effect).toContain('17 m/s')
+    // L-pad 6 dB = 전압 절반 (20·log10(0.5) = −6.02)
+    expect(20 * Math.log10(0.5)).toBeCloseTo(-6.02, 2)
+    expect(EDITOR_HELP.autoLpad.effect).toContain('6 dB 면 전압이 절반')
+    // Zobel 식 = sim/crossover zobel(Re, Le, 1)
+    const { zobel } = await import('../../sim/crossover')
+    expect(zobel(6, 0.5e-3, 1)).toEqual({ R: 6, C: 0.5e-3 / 36 })
+    expect(EDITOR_HELP.autoZobel.typical).toContain('Cz = Le ÷ Re²')
+    // 차수 n → 6n dB/옥타브 (1차 HP/LP 의 점근 기울기 20·log10(2) = 6.02)
+    expect(20 * Math.log10(2)).toBeCloseTo(6.02, 2)
+    expect(EDITOR_HELP.autoOrder.plain).toContain('6 dB')
+  })
+
+  it('앰프·케이블 설명은 계산기 화면 설명과 같은 글', async () => {
+    const { HELP_TEXT } = await import('../../ui/help/helpText')
+    expect(EDITOR_HELP.driveVoltage).toBe(HELP_TEXT.Vg)
+    expect(EDITOR_HELP.cableSpacing).toBe(HELP_TEXT.cableSpacing)
   })
 })

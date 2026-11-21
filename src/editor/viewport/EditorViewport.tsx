@@ -5,7 +5,7 @@
  *   - 라이브러리 끌어 놓기: DOM drop 좌표 → 카메라 광선 → pick.ts
  */
 import { Bounds, Grid, Html, OrbitControls, TransformControls, useBounds } from '@react-three/drei'
-import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useLatest } from '../useLatest'
 import { Box3, Raycaster, Vector2, Vector3, type Group } from 'three'
@@ -32,7 +32,13 @@ export interface EditorViewportProps {
   readonly onDropItem: (itemId: string, hit: PickHit | null, floor: Vec3 | null) => void
   /** 끌어 놓기 dataTransfer 형식 */
   readonly dragMime: string
+  /** 끌기 중 장면 (놓으면 null) — 응답 패널이 끌기 중에도 다시 계산하게 */
+  readonly onDraft?: (draft: SpeakerScene | null) => void
+  /** 카메라 프리셋: token 이 바뀔 때마다 그 방향으로 */
+  readonly cameraView?: { readonly name: CameraViewName; readonly token: number }
 }
+
+export type CameraViewName = 'front' | 'below' | 'iso'
 
 interface ViewportApi {
   ray(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null
@@ -102,16 +108,9 @@ export function EditorViewport(p: EditorViewportProps) {
           onApi={onApi}
           latest={latest}
         />
-        <Grid
-          position={[0, -0.0005, 0]}
-          args={[4, 4]}
-          cellSize={0.05}
-          sectionSize={0.25}
-          cellColor={colors.gridCell}
-          sectionColor={colors.gridSection}
-          infiniteGrid
-          fadeDistance={6}
-        />
+        <ListenerMarker position={p.scene.listening.position} colors={colors} />
+        <CameraPreset scene={p.scene} view={p.cameraView} />
+        <FloorGrid colors={colors} />
         <OrbitControls makeDefault />
       </Canvas>
     </div>
@@ -163,6 +162,7 @@ const SceneRoot = memo(function SceneRoot(p: SceneRootProps) {
   const setDraft = (d: SpeakerScene | null) => {
     draftRef.current = d
     setDraftState(d)
+    p.latest.current?.onDraft?.(d)
   }
   const [label, setLabel] = useState<{ pos: Vec3; text: string } | null>(null)
   const [tcObj, setTcObj] = useState<Group | null>(null)
@@ -370,8 +370,10 @@ const SceneRoot = memo(function SceneRoot(p: SceneRootProps) {
     try {
       let next = moveEnclosure(scene, id, [o.position.x, o.position.y, o.position.z], 1e-6)
       next = setEnclosureYaw(next, id, Number(yaw.toFixed(6)))
+      props.current.latest.current?.onDraft?.(null)
       if (next !== scene) props.current.latest.current?.onCommit(next, p.mode === 'rotate' ? '상자를 돌렸습니다' : '상자를 옮겼습니다')
     } catch {
+      props.current.latest.current?.onDraft?.(null)
       // 되돌림: 장면 값으로 그룹 위치 복원
       const e = scene.enclosures.find((x) => x.id === id)
       if (e) {
@@ -380,6 +382,21 @@ const SceneRoot = memo(function SceneRoot(p: SceneRootProps) {
       }
     }
   }, [selEnclosureId, tcObj, p.mode, props])
+
+  /** 상자 손잡이 끌기 중: 그룹 변환 → 장면 draft (응답 패널 전용, 3D 는 손잡이가 직접 움직임) */
+  const draftTransform = useCallback(() => {
+    const id = selEnclosureId
+    const o = tcObj
+    if (!id || !o) return
+    const scene = props.current.scene
+    const yaw = (2 * Math.atan2(o.quaternion.y, o.quaternion.w) * 180) / Math.PI
+    try {
+      const next = setEnclosureYaw(moveEnclosure(scene, id, [o.position.x, o.position.y, o.position.z], 1e-6), id, Number(yaw.toFixed(6)))
+      props.current.latest.current?.onDraft?.(next === scene ? null : next)
+    } catch {
+      // 중간 상태 무시
+    }
+  }, [selEnclosureId, tcObj, props])
 
   const byEnclosure = useMemo(() => {
     const m = new Map<string, Connector[]>()
@@ -428,6 +445,7 @@ const SceneRoot = memo(function SceneRoot(p: SceneRootProps) {
           rotationSnap={((fine ? 1 : 15) * Math.PI) / 180}
           size={0.7}
           onMouseUp={commitTransform}
+          onObjectChange={draftTransform}
         />
       )}
       {label && (
@@ -504,4 +522,99 @@ function FitController(p: { scene: SpeakerScene; selection: Selection; fitToken:
     api.refresh().clip().fit()
   }, [p.fitAllToken, api])
   return null
+}
+
+// ---------------------------------------------------------------------------
+// 청취 위치 표시 · 카메라 프리셋 · 바닥 밑 격자 숨김
+// ---------------------------------------------------------------------------
+
+/** 청취 위치: 작은 공 + 바닥까지 세로선 (선택·끌기 없음, 숫자 편집은 청취 패널) */
+function ListenerMarker(p: { position: Vec3; colors: EditorColors }) {
+  const [x, y, z] = p.position
+  return (
+    <group position={[x, 0, z]}>
+      <mesh position={[0, y, 0]} raycast={() => null}>
+        <sphereGeometry args={[0.018, 20, 12]} />
+        <meshBasicMaterial color={p.colors.listener} />
+      </mesh>
+      {Math.abs(y) > 0.02 && (
+        <mesh position={[0, y / 2, 0]} raycast={() => null}>
+          <cylinderGeometry args={[0.0025, 0.0025, Math.abs(y), 8]} />
+          <meshBasicMaterial color={p.colors.listener} transparent opacity={0.6} />
+        </mesh>
+      )}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.001, 0]} raycast={() => null}>
+        <ringGeometry args={[0.025, 0.032, 32]} />
+        <meshBasicMaterial color={p.colors.listener} />
+      </mesh>
+    </group>
+  )
+}
+
+/** 장면 상자들과 청취 위치의 중심·크기 (카메라 프리셋용) */
+function sceneBounds(scene: SpeakerScene): { center: Vector3; radius: number } {
+  const b = new Box3()
+  for (const e of scene.enclosures)
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1])
+        for (const sz of [-1, 1])
+          b.expandByPoint(new Vector3(...localToWorld(e, [(sx * e.size[0]) / 2, (sy * e.size[1]) / 2, (sz * e.size[2]) / 2])))
+  // 청취 위치도 화면에 들어오게
+  b.expandByPoint(new Vector3(...scene.listening.position))
+  if (b.isEmpty()) return { center: new Vector3(0, 0.2, 0), radius: 0.4 }
+  const center = b.getCenter(new Vector3())
+  return { center, radius: Math.max(0.15, b.getSize(new Vector3()).length() / 2) }
+}
+
+const VIEW_DIR: Readonly<Record<CameraViewName, readonly [number, number, number]>> = {
+  front: [0, 0.15, 1],
+  // 바닥 밑에서 비스듬히 올려다봄 → 아랫면(다운파이어링) 이 보임
+  below: [0.45, -0.75, 0.85],
+  iso: [0.6, 0.45, 0.8],
+}
+
+function CameraPreset(p: { scene: SpeakerScene; view?: { name: CameraViewName; token: number } }) {
+  const camera = useThree((s) => s.camera)
+  const controls = useThree((s) => s.controls) as { target: Vector3; update: () => void } | null
+  const latest = useLatest(p.scene)
+  const token = p.view?.token ?? 0
+  const name = p.view?.name ?? 'iso'
+  useEffect(() => {
+    if (token === 0) return
+    const { center, radius } = sceneBounds(latest.current)
+    const d = new Vector3(...VIEW_DIR[name]).normalize()
+    camera.position.copy(center).addScaledVector(d, radius * 2.6)
+    camera.lookAt(center)
+    if (controls) {
+      controls.target.copy(center)
+      controls.update()
+    }
+  }, [token, name, camera, controls, latest])
+  return null
+}
+
+/** 바닥 격자. 카메라가 바닥(y = 0) 밑이면 숨김 (격자가 아랫면 부품을 가리지 않게) */
+function FloorGrid(p: { colors: EditorColors }) {
+  const [below, setBelow] = useState(false)
+  const belowRef = useRef(false)
+  useFrame(({ camera }) => {
+    const b = camera.position.y < 0
+    if (b !== belowRef.current) {
+      belowRef.current = b
+      setBelow(b)
+    }
+  })
+  if (below) return null
+  return (
+    <Grid
+      position={[0, -0.0005, 0]}
+      args={[4, 4]}
+      cellSize={0.05}
+      sectionSize={0.25}
+      cellColor={p.colors.gridCell}
+      sectionColor={p.colors.gridSection}
+      infiniteGrid
+      fadeDistance={6}
+    />
+  )
 }
