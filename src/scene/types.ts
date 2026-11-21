@@ -346,6 +346,19 @@ export type RoomSurfaceMaterialId =
   | 'bassTrap'
 
 /**
+ * 방 안 가구·사람 (흡음만 본다 — 위치·반사 가림은 모델 밖). 옥타브별 등가 흡음 면적 표는 src/room 모듈.
+ *   sofa: 천 소파 (3인), armchair: 천 1인 의자, bed: 침대 (매트리스 + 이불),
+ *   bookshelf: 책이 찬 책장 (약한 흡음·확산), rug: 바닥 러그 (≈ 2 × 3 m), person: 앉은 사람
+ */
+export type RoomFurnitureId = 'sofa' | 'armchair' | 'bed' | 'bookshelf' | 'rug' | 'person'
+
+export interface RoomFurniture {
+  readonly item: RoomFurnitureId
+  /** 개수 (0 이상 정수) */
+  readonly count: number
+}
+
+/**
  * 직육면체 방. 스피커(상자·청취점)는 월드 좌표 그대로 두고 방을 옮겨 배치한다.
  * 면 이름은 FaceId 와 같은 축 규약: −y = 바닥, +y = 천장. 스피커가 +z 쪽 청취자를 보면 −z 면이 스피커 뒷벽.
  */
@@ -356,6 +369,8 @@ export interface RoomSpec {
   readonly origin: Vec3
   /** 면별 재질 */
   readonly surfaces: Readonly<Record<FaceId, RoomSurfaceMaterialId>>
+  /** 가구·사람 (없으면 빈 방). 같은 item 은 한 번만 */
+  readonly furniture?: readonly RoomFurniture[]
 }
 
 export interface SpeakerScene {
