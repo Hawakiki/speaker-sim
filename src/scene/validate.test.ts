@@ -72,3 +72,19 @@ describe('동축·액티브 참조 검사', () => {
     expect(issues.some((m) => m.includes('단자 노드'))).toBe(false)
   })
 })
+
+describe('DSP 베셀 차수', () => {
+  it('베셀 3차는 문제 (dsp.ts 가 2차까지만 계산)', () => {
+    const s = {
+      ...TWO_WAY_SEALED,
+      network: {
+        ampNode: 'amp',
+        parts: [],
+        channels: [
+          { id: 'c', name: 'C', node: 'w+', dsp: [{ kind: 'lowpass' as const, alignment: 'bessel' as const, order: 3, freq: 1000 }], gainDb: 0, delay: 0, invert: false },
+        ],
+      },
+    }
+    expect(validateSceneRefs(s).some((m) => m.includes('베셀은 2차'))).toBe(true)
+  })
+})
