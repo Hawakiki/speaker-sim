@@ -49,6 +49,37 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       diaphragm: 'cone',
     },
   },
+  {
+    // 3" 소프트 돔 미드레인지: 큰 자석(Bl ≈ 12 T·m), 가벼운 돔(Mms ≈ 6 g), Fs 380 Hz.
+    // 값은 Mms = 6 g, Bl ≈ 12 에서 역산해 서로 일관되게 맞춤 (Vas = ρc²Sd²Cms, Qes = ωs·Mms·Re/Bl²)
+    id: 'md75',
+    name: 'MD-75 소프트 돔 미드 3"',
+    role: 'midrange',
+    ts: { Re: 6.2, Le: 0.15e-3, Fs: 380, Qms: 2.0, Qes: 0.62, Vas: 0.084e-3, Sd: 0.0045, Xmax: 0.0015 },
+    geometry: {
+      frameDiameter: 0.15,
+      cutoutDiameter: 0.11,
+      depth: 0.09,
+      displacement: 0.7e-3,
+      acousticCenterDepth: 0.008,
+      diaphragm: 'dome',
+    },
+  },
+  {
+    // 15" 우퍼: Mms ≈ 120 g, Bl ≈ 18 T·m, Fs 28 Hz → Vas ≈ 279 L, η₀ ≈ 1.7 % (2.83 V 감도 ≈ 96 dB)
+    id: 'wf380',
+    name: 'WF-380 우퍼 15"',
+    role: 'woofer',
+    ts: { Re: 5.5, Le: 1.8e-3, Fs: 28, Qms: 4.0, Qes: 0.35, Vas: 0.279, Sd: 0.0855, Xmax: 0.008 },
+    geometry: {
+      frameDiameter: 0.39,
+      cutoutDiameter: 0.35,
+      depth: 0.17,
+      displacement: 5.0e-3,
+      acousticCenterDepth: 0.06,
+      diaphragm: 'cone',
+    },
+  },
 ]
 
 function model(id: string): DriverModel {
