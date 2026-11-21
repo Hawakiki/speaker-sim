@@ -3,7 +3,10 @@
  *
  * 회로 구성 (부호·관례는 src/sim/systems/* 와 같음)
  *   전기: Vg ─ Zsource ─ ampNode ─ 크로스오버(R, L+DCR, C+ESR) ─ 드라이버 단자들
+ *     액티브 (network.channels): 채널마다 Vg·T(jω) ─ Zsource ─ 채널 노드 (dsp.ts). 이때 ampNode 소스는 없음
  *   드라이버: addDriver. 진동판 앞 노드 = A면 (reversed 면 B면), 뒤 노드 = 반대 면
+ *     sealedRear: 뒤 노드 ─ (뒤 공기 질량 + 뒤 캐비티 손실) ─ GND (챔버와 분리, sealedRearImpedance)
+ *     동축: HF 는 별도 드라이버 회로 (hfTerminals), 뒤는 항상 밀폐, 앞은 LF 앞과 같은 면 (웨이 id = hfWayId)
  *   면이 챔버에 닿으면: 면 노드 ─ Mab(8ρ/(3π²a)) ─ 챔버 노드   (closedBox/vented 관례 → 저주파 총 질량 = Mms)
  *   면이 바깥이면:     면 노드 ─ Zrad(피스톤, 무한 배플) ─ GND   (이 분기 전류 = 바깥으로 나가는 체적속도)
  *   챔버: 노드 ─ 공기(흡음재 복소 컴플라이언스) ─ GND, 노드 ─ 누설 RaL ─ GND
@@ -18,6 +21,7 @@ import { Complex } from '../sim/complex'
 import { coneRadius, driverFromTS, type Driver } from '../sim/driver'
 import { Circuit, GND, type Branch, type ImpedanceFn } from '../sim/mna'
 import { pistonAirMassAcoustic, pistonAirMassMechanical, pistonRadiationImpedance } from '../sim/radiation'
+import { pistonR1X1 } from '../sim/radiation'
 import { addDriver } from '../sim/systems/driverCircuit'
 import { prSuspensionResistance, type PassiveRadiatorParams } from '../sim/systems/passiveRadiator'
 import {
@@ -29,6 +33,7 @@ import {
   portRadiationImpedance,
 } from '../sim/systems/vented'
 import { baffleEdgePaths, type EdgeDiffractionOptions, type EdgePaths } from './diffraction'
+import { channelTransfer } from './dsp'
 import { add, chamberVolume, length, mountFrame, mountPose, scale, type Frame } from './geometry'
 import type {
   Connector,
@@ -70,6 +75,8 @@ export interface SceneOptions extends SceneCircuitOptions {
 /** 바깥으로 방사하는 분기 하나 (연결체의 한 면) */
 export interface SceneRadiator {
   readonly connectorId: string
+  /** 웨이 id. 없으면 connectorId. 동축 유닛의 HF 는 hfWayId(connectorId) */
+  readonly wayId?: string
   readonly kind: Connector['kind']
   /** 바깥에 닿은 면 */
   readonly side: 'A' | 'B'
@@ -82,6 +89,7 @@ export interface SceneRadiator {
 }
 
 export interface SceneDriverProbe {
+  /** 웨이 id (보통 연결체 id, 동축 HF 는 hfWayId(연결체 id)) */
   readonly id: string
   /** 진동판 속도 분기 [m/s] */
   readonly cone: Branch
@@ -104,11 +112,22 @@ export interface ScenePrProbe {
   readonly Sd: number
 }
 
-export interface SceneProbes {
-  /** 앰프 전압원 분기 */
+/** 액티브 채널 하나의 앰프 */
+export interface SceneChannelProbe {
+  readonly id: string
+  /** 채널 전압원 분기 */
   readonly source: Branch
-  /** 앰프 + 노드 (소스 임피던스 뒤) — 입력 임피던스 기준점 */
+  /** 채널 출력 노드 (소스 임피던스 뒤) */
+  readonly node: string
+}
+
+export interface SceneProbes {
+  /** 앰프 전압원 분기 (액티브면 첫 채널) */
+  readonly source: Branch
+  /** 앰프 + 노드 (소스 임피던스 뒤) — 입력 임피던스 기준점 (액티브면 첫 채널 노드) */
   readonly ampNode: string
+  /** 액티브 채널 (network.channels 순서). 패시브면 [] */
+  readonly channels: readonly SceneChannelProbe[]
   readonly radiators: readonly SceneRadiator[]
   readonly drivers: readonly SceneDriverProbe[]
   readonly ports: readonly ScenePortProbe[]
@@ -120,6 +139,8 @@ export interface SceneProbes {
 /** 방사체 1개의 청취 위치 음압 기여 */
 export interface RadiatorContribution {
   readonly connectorId: string
+  /** 웨이 id: 보통 connectorId, 동축 HF 는 `${connectorId}#hf` (hfWayId). 장면 안 (wayId, side) 는 유일 */
+  readonly wayId: string
   readonly kind: Connector['kind']
   readonly side: 'A' | 'B'
   /** 복소 음압 [Pa RMS] (실수/허수). 위상 기준은 SceneResponse.referenceDistance */
@@ -138,6 +159,19 @@ export interface DriverResponse {
   readonly excursionPeak: Float64Array
 }
 
+/** 액티브 채널 하나의 응답 */
+export interface ChannelResponse {
+  /**
+   * 채널 출력에서 본 부하 임피던스 [Ω] = V(node)/I (모든 채널 동시 구동 상태).
+   * 채널끼리 결합이 없으면 (전기 소자 공유 없음, 같은 챔버에 열린 뒷면 공유 없음) 순수 입력 임피던스와 같다.
+   */
+  readonly impedanceMag: Float64Array
+  readonly impedancePhase: Float64Array
+  /** 채널 출력 전압 (소스 임피던스 뒤) 크기 [V RMS]·위상 [rad] */
+  readonly outputVoltage: Float64Array
+  readonly outputPhase: Float64Array
+}
+
 export interface SceneResponse {
   readonly freqs: Float64Array
   /** 합산 SPL [dB re 20 µPa] */
@@ -148,11 +182,13 @@ export interface SceneResponse {
   readonly referenceDistance: number
   /** 방사체별 복소 기여. 합 = 합산 음압 */
   readonly radiators: readonly RadiatorContribution[]
-  /** 앰프 노드에서 본 입력 임피던스 [Ω] */
+  /** 앰프 노드에서 본 입력 임피던스 [Ω] (액티브면 첫 채널 — 채널별 값은 channels) */
   readonly impedanceMag: Float64Array
   readonly impedancePhase: Float64Array
-  /** 연결체 id → 드라이버 응답 */
+  /** 웨이 id → 드라이버 응답 (보통 연결체 id, 동축 HF 는 hfWayId(연결체 id)) */
   readonly drivers: Readonly<Record<string, DriverResponse>>
+  /** 액티브 채널 id → 채널 응답. 패시브면 빈 객체 */
+  readonly channels: Readonly<Record<string, ChannelResponse>>
   /** 연결체 id → 포트 공기 속도 peak [m/s] = √2·|U|/Sp */
   readonly ports: Readonly<Record<string, { readonly velocityPeak: Float64Array }>>
   /** 연결체 id → PR 편심 peak [m] = √2·|U|/(Sd·ω) */
@@ -165,6 +201,11 @@ export interface SceneResponse {
 
 /** 기본 누설 Q (types.ts Chamber.QL 주석과 같음) */
 export const DEFAULT_QL = 7
+
+/** 동축 유닛 HF 웨이 id 접미사 */
+export const HF_WAY_SUFFIX = '#hf'
+/** 동축 유닛 HF 웨이 id = 연결체 id + '#hf' (응답 radiators[].wayId, drivers 키) */
+export const hfWayId = (connectorId: string): string => `${connectorId}${HF_WAY_SUFFIX}`
 
 const netNode = (n: string): string => (n === 'gnd' ? GND : `net:${n}`)
 const chamberNode = (id: string): string => `ch:${id}`
@@ -179,6 +220,26 @@ function modelOf(scene: SpeakerScene, c: DriverConnector): DriverModel {
 export function sceneDriver(scene: SpeakerScene, c: DriverConnector, air: Air): Driver {
   const m = modelOf(scene, c)
   return driverFromTS({ name: `${c.id}(${m.id})`, ...m.ts }, air)
+}
+
+/** 동축 유닛 HF → sim Driver (동축이 아니면 null) */
+export function sceneHfDriver(scene: SpeakerScene, c: DriverConnector, air: Air): Driver | null {
+  const m = modelOf(scene, c)
+  return m.coaxial ? driverFromTS({ name: `${c.id}(${m.id} HF)`, ...m.coaxial.ts }, air) : null
+}
+
+/**
+ * 자체 밀폐 뒷면의 음향 임피던스 [Pa·s/m³]: Z = jω·Mab + Rab
+ *   Mab = 8ρ/(3π²a) — 뒤쪽 공기 질량 (T/S Mms 의 한쪽 공기 부하) → 저주파 총 질량 = Mms 유지
+ *   Rab = (ρc/Sd)·R₁(k_s·a) — suspensionResistance 가 뺀 뒷면 방사 저항 (Fs 에서) 을 뒤 캐비티 손실로 되돌림
+ *   → 반공간에서 Fs·Qms 가 T/S 그대로. 뒤 캐비티 컴플라이언스는 T/S 의 Cms (Vas) 에 이미 들어 있다.
+ */
+export function sealedRearImpedance(d: Driver, air: Air): ImpedanceFn {
+  const a = coneRadius(d)
+  const M = pistonAirMassAcoustic(a, air)
+  const ks = 1 / Math.sqrt(d.Mms * d.Cms) / air.c
+  const R = ((air.rho * air.c) / d.Sd) * pistonR1X1(ks * a).R1
+  return (w) => new Complex(R, w * M)
 }
 
 function prParams(c: PassiveRadiatorConnector): PassiveRadiatorParams {
@@ -219,6 +280,15 @@ function acousticLoad(scene: SpeakerScene, c: Connector, air: Air): { Ma: number
 const touches = (s: Side, chamberId: string) => s.kind === 'chamber' && s.chamberId === chamberId
 
 /**
+ * 연결체가 챔버와 공기로 이어지는지. sealedRear 드라이버는 진동판 앞면 쪽만 (뒤는 자체 밀폐).
+ * 동축 HF 앞면은 LF 앞면과 같은 쪽이라 따로 보지 않는다 (누설 기준 공진에는 LF 만 — HF 부하는 작음).
+ */
+function opensTo(scene: SpeakerScene, c: Connector, chamberId: string): boolean {
+  if (c.kind === 'driver' && modelOf(scene, c).sealedRear) return touches(c.reversed ? c.sideB : c.sideA, chamberId)
+  return touches(c.sideA, chamberId) || touches(c.sideB, chamberId)
+}
+
+/**
  * 챔버 누설 기준 각주파수 ωref [rad/s].
  * Small 의 QL 정의 (RaL = QL/(ωref·Cab)) 는 벤트 튜닝 ωb 를 기준으로 한다. 그래서
  *   - 챔버에 포트/PR 이 있으면: 그것들만 붙인 챔버의 Helmholtz 공진 (단일 포트 → 정확히 vented 의 fb,
@@ -231,7 +301,7 @@ const touches = (s: Side, chamberId: string) => s.kind === 'chamber' && s.chambe
  */
 export function leakReferenceOmega(scene: SpeakerScene, chamberId: string, air: Air = STANDARD_AIR): number {
   const Cab = boxCompliance(chamberVolume(scene, chamberId), air)
-  const attached = scene.connectors.filter((c) => touches(c.sideA, chamberId) || touches(c.sideB, chamberId))
+  const attached = scene.connectors.filter((c) => opensTo(scene, c, chamberId))
   const vents = attached.filter((c) => c.kind !== 'driver')
   const loads = (vents.length > 0 ? vents : attached).map((c) => acousticLoad(scene, c, air))
   if (loads.length === 0) return 2 * Math.PI * 100 // 아무것도 안 붙은 챔버: 응답에 영향 없음
@@ -260,10 +330,16 @@ export function leakReferenceOmega(scene: SpeakerScene, chamberId: string, air: 
   return Math.sqrt(lo * hi)
 }
 
-/** 드라이버 음향 중심 [m] (월드): 장착 위치에서 자석 쪽(비반전 = 법선 반대)으로 acousticCenterDepth */
-function driverAcousticCenter(scene: SpeakerScene, c: DriverConnector): Vec3 {
+/**
+ * 드라이버 음향 중심 [m] (월드): 장착 위치에서 자석 쪽(비반전 = 법선 반대)으로 depth.
+ * depth 기본 = geometry.acousticCenterDepth (동축 HF 는 coaxial.acousticCenterDepth)
+ */
+function driverAcousticCenter(
+  scene: SpeakerScene,
+  c: DriverConnector,
+  depth = modelOf(scene, c).geometry.acousticCenterDepth,
+): Vec3 {
   const pose = mountPose(scene, c)
-  const depth = modelOf(scene, c).geometry.acousticCenterDepth
   return add(pose.position, scale(pose.normal, c.reversed ? depth : -depth))
 }
 
@@ -286,15 +362,33 @@ export function buildSceneCircuit(
   options: SceneCircuitOptions = {},
 ): { circuit: Circuit; probes: SceneProbes } {
   const c = new Circuit()
-  const ampNode = netNode(scene.network.ampNode)
-  if (ampNode === GND) throw new Error('ampNode 가 gnd')
-
-  // 앰프 + 소스 임피던스
-  const source = c.voltageSource('amp:src', GND, scene.drive.voltage, 'Vg')
   const zs: ImpedanceFn | number = scene.drive.cable
     ? cableSourceImpedance(scene.drive.cable, scene.drive.amplifier, air)
     : amplifierOutputResistance(scene.drive.amplifier.dampingFactor)
-  c.impedance('amp:src', ampNode, zs, 'Zsource')
+
+  // 앰프 + 소스 임피던스. 액티브면 채널마다 독립 앰프 — 모든 채널이 같은 DF·같은 케이블 사양을 쓴다고 본다
+  // (채널별 앰프·케이블 설정은 아직 장면 형식에 없음 → 근사). 이때 ampNode 소스는 만들지 않는다.
+  const channelProbes: SceneChannelProbe[] = []
+  for (const ch of scene.network.channels ?? []) {
+    const node = netNode(ch.node)
+    if (node === GND) throw new Error(`${ch.id}: 채널 노드가 gnd`)
+    const src = `amp:${ch.id}:src`
+    const V = scene.drive.voltage
+    const branch = c.voltageSource(src, GND, (w) => channelTransfer(ch, w).scale(V), `Vg:${ch.id}`)
+    c.impedance(src, node, zs, `Zsource:${ch.id}`)
+    channelProbes.push({ id: ch.id, source: branch, node })
+  }
+  let source: Branch
+  let ampNode: string
+  if (channelProbes.length > 0) {
+    source = channelProbes[0].source
+    ampNode = channelProbes[0].node
+  } else {
+    ampNode = netNode(scene.network.ampNode)
+    if (ampNode === GND) throw new Error('ampNode 가 gnd')
+    source = c.voltageSource('amp:src', GND, scene.drive.voltage, 'Vg')
+    c.impedance('amp:src', ampNode, zs, 'Zsource')
+  }
 
   // 크로스오버
   for (const p of scene.network.parts) {
@@ -338,13 +432,20 @@ export function buildSceneCircuit(
    * 피스톤 면 노드를 그 면이 닿는 곳에 잇는다.
    *   챔버: 면 ─ Mab ─ 챔버  /  바깥: 면 ─ Zrad ─ GND (방사체로 등록)
    */
-  const attachPistonFace = (con: Connector, side: 'A' | 'B', node: string, radius: number, position: Vec3) => {
+  const attachPistonFace = (
+    con: Connector,
+    side: 'A' | 'B',
+    node: string,
+    radius: number,
+    position: Vec3,
+    wayId = con.id,
+  ) => {
     const s = side === 'A' ? con.sideA : con.sideB
     if (s.kind === 'chamber') {
-      c.inductor(node, chamberNode(s.chamberId), pistonAirMassAcoustic(radius, air), `${con.id}:${side}.Mab`)
+      c.inductor(node, chamberNode(s.chamberId), pistonAirMassAcoustic(radius, air), `${wayId}:${side}.Mab`)
     } else {
-      const branch = c.impedance(node, GND, pistonRadiationImpedance(radius, air), `${con.id}:${side}.Zrad`)
-      radiators.push({ connectorId: con.id, kind: con.kind, side, branch, position, baffle: baffleOf(scene, con, side) })
+      const branch = c.impedance(node, GND, pistonRadiationImpedance(radius, air), `${wayId}:${side}.Zrad`)
+      radiators.push({ connectorId: con.id, wayId, kind: con.kind, side, branch, position, baffle: baffleOf(scene, con, side) })
     }
   }
 
@@ -354,18 +455,42 @@ export function buildSceneCircuit(
     const nB = `${con.id}:B`
     switch (con.kind) {
       case 'driver': {
+        const m = modelOf(scene, con)
         const d = sceneDriver(scene, con, air)
         const plus = netNode(con.terminals.plus)
         const minus = netNode(con.terminals.minus)
         // reversed: 진동판 앞이 B면 쪽
+        const frontSide: 'A' | 'B' = con.reversed ? 'B' : 'A'
         const front = con.reversed ? nB : nA
         const rear = con.reversed ? nA : nB
         const { coneVelocity } = addDriver(c, d, air, { elecPlus: plus, elecMinus: minus, front, rear }, `drv:${con.id}`)
         const a = coneRadius(d)
         const center = driverAcousticCenter(scene, con)
-        attachPistonFace(con, 'A', nA, a, center)
-        attachPistonFace(con, 'B', nB, a, center)
+        for (const side of ['A', 'B'] as const) {
+          const node = side === 'A' ? nA : nB
+          // 자체 밀폐 뒷면: 챔버·바깥 어디에도 잇지 않음 (상자 압력에 안 밀리고, 뒤로 방사하지 않음)
+          if (m.sealedRear && side !== frontSide)
+            c.impedance(node, GND, sealedRearImpedance(d, air), `${con.id}:${side}.sealed`)
+          else attachPistonFace(con, side, node, a, center)
+        }
         drivers.push({ id: con.id, cone: coneVelocity, plus, minus })
+
+        // 동축 HF: 같은 장착점·같은 축, 별도 보이스코일 (hfTerminals). 뒤는 항상 밀폐, 앞은 LF 앞면과 같은 쪽으로
+        // 자기 반경의 피스톤 방사. 범위 밖 (이후 M5·M7): LF 콘이 HF 의 웨이브가이드가 되는 지향성·회절,
+        // LF 콘 운동에 의한 HF 도플러 IMD, 두 진동판 사이 상호 방사 임피던스.
+        const dh = sceneHfDriver(scene, con, air)
+        if (dh && m.coaxial) {
+          if (!con.hfTerminals) throw new Error(`${con.id}: 동축 유닛인데 hfTerminals 없음`)
+          const way = hfWayId(con.id)
+          const hPlus = netNode(con.hfTerminals.plus)
+          const hMinus = netNode(con.hfTerminals.minus)
+          const hfPorts = { elecPlus: hPlus, elecMinus: hMinus, front: `${way}:F`, rear: `${way}:R` }
+          const hf = addDriver(c, dh, air, hfPorts, `drv:${way}`)
+          c.impedance(`${way}:R`, GND, sealedRearImpedance(dh, air), `${way}:sealed`)
+          const hCenter = driverAcousticCenter(scene, con, m.coaxial.acousticCenterDepth)
+          attachPistonFace(con, frontSide, `${way}:F`, coneRadius(dh), hCenter, way)
+          drivers.push({ id: way, cone: hf.coneVelocity, plus: hPlus, minus: hMinus })
+        }
         break
       }
       case 'pr': {
@@ -423,7 +548,7 @@ export function buildSceneCircuit(
     }
   }
 
-  return { circuit: c, probes: { source, ampNode, radiators, drivers, ports, prs, leakReference } }
+  return { circuit: c, probes: { source, ampNode, channels: channelProbes, radiators, drivers, ports, prs, leakReference } }
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +589,7 @@ export function simulateScene(
 
   const contrib = probes.radiators.map((r) => ({
     connectorId: r.connectorId,
+    wayId: r.wayId ?? r.connectorId,
     kind: r.kind,
     side: r.side,
     re: new Float64Array(nf),
@@ -485,6 +611,14 @@ export function simulateScene(
   for (const p of probes.ports) ports[p.id] = { velocityPeak: new Float64Array(nf) }
   const prs: Record<string, { excursionPeak: Float64Array }> = {}
   for (const p of probes.prs) prs[p.id] = { excursionPeak: new Float64Array(nf) }
+  const channels: Record<string, ChannelResponse> = {}
+  for (const ch of probes.channels)
+    channels[ch.id] = {
+      impedanceMag: new Float64Array(nf),
+      impedancePhase: new Float64Array(nf),
+      outputVoltage: new Float64Array(nf),
+      outputPhase: new Float64Array(nf),
+    }
 
   for (let i = 0; i < nf; i++) {
     const w = 2 * Math.PI * freqs[i]
@@ -495,6 +629,15 @@ export function simulateScene(
     const z = sol.voltage(probes.ampNode).div(iIn)
     impedanceMag[i] = z.abs()
     impedancePhase[i] = z.arg()
+    for (const ch of probes.channels) {
+      const v = sol.voltage(ch.node)
+      const zc = v.div(sol.current(ch.source).neg())
+      const out = channels[ch.id]
+      out.impedanceMag[i] = zc.abs()
+      out.impedancePhase[i] = zc.arg()
+      out.outputVoltage[i] = v.abs()
+      out.outputPhase[i] = v.arg()
+    }
 
     for (const d of probes.drivers) {
       const v = sol.voltage(d.plus).sub(sol.voltage(d.minus))
@@ -550,6 +693,7 @@ export function simulateScene(
     impedanceMag,
     impedancePhase,
     drivers,
+    channels,
     ports,
     prs,
   }

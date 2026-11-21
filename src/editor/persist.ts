@@ -5,12 +5,15 @@
  */
 import { geometryIssues } from '../scene/geometry'
 import type {
+  AmpChannel,
   Chamber,
+  CoaxialSection,
   Connector,
   CrossoverPart,
   Divider,
   DriverModel,
   DriverRole,
+  DspBlock,
   Enclosure,
   FaceId,
   Mount,
@@ -194,12 +197,17 @@ function connector(v: unknown, p: string): Connector {
   const kind = oneOf(o.kind, `${p}.kind`, ['driver', 'port', 'pr'] as const)
   if (kind === 'driver') {
     const t = obj(o.terminals, `${p}.terminals`)
+    const pair = (v: unknown, q: string) => {
+      const x = obj(v, q)
+      return { plus: id(x.plus, `${q}.plus`), minus: id(x.minus, `${q}.minus`) }
+    }
     return {
       ...base,
       kind,
       modelId: id(o.modelId, `${p}.modelId`),
       reversed: bool(o.reversed, `${p}.reversed`),
       terminals: { plus: id(t.plus, `${p}.terminals.plus`), minus: id(t.minus, `${p}.terminals.minus`) },
+      ...(o.hfTerminals !== undefined ? { hfTerminals: pair(o.hfTerminals, `${p}.hfTerminals`) } : {}),
     }
   }
   if (kind === 'port')
@@ -226,32 +234,78 @@ function part(v: unknown, p: string): CrossoverPart {
   return { ...base, kind, farads: pos(o.farads, `${p}.farads`), esr: num(o.esr, `${p}.esr`, 0) }
 }
 
+const DIAPHRAGMS = ['cone', 'dome', 'ribbon'] as const
+
+function tsParams(v: unknown, p: string): DriverModel['ts'] {
+  const ts = obj(v, p)
+  return {
+    Re: pos(ts.Re, `${p}.Re`),
+    Le: num(ts.Le, `${p}.Le`, 0),
+    Fs: pos(ts.Fs, `${p}.Fs`),
+    Qms: pos(ts.Qms, `${p}.Qms`),
+    Qes: pos(ts.Qes, `${p}.Qes`),
+    Vas: pos(ts.Vas, `${p}.Vas`),
+    Sd: pos(ts.Sd, `${p}.Sd`),
+    Xmax: pos(ts.Xmax, `${p}.Xmax`),
+  }
+}
+
+function coaxial(v: unknown, p: string): CoaxialSection {
+  const o = obj(v, p)
+  return {
+    name: str(o.name, `${p}.name`),
+    role: oneOf(o.role, `${p}.role`, ROLES),
+    ts: tsParams(o.ts, `${p}.ts`),
+    diaphragm: oneOf(o.diaphragm, `${p}.diaphragm`, DIAPHRAGMS),
+    acousticCenterDepth: num(o.acousticCenterDepth, `${p}.acousticCenterDepth`, 0, 1),
+  }
+}
+
 function driverModel(v: unknown, p: string): DriverModel {
   const o = obj(v, p)
-  const ts = obj(o.ts, `${p}.ts`)
   const g = obj(o.geometry, `${p}.geometry`)
   return {
     id: id(o.id, `${p}.id`),
     name: str(o.name, `${p}.name`),
     role: oneOf(o.role, `${p}.role`, ROLES),
-    ts: {
-      Re: pos(ts.Re, `${p}.ts.Re`),
-      Le: num(ts.Le, `${p}.ts.Le`, 0),
-      Fs: pos(ts.Fs, `${p}.ts.Fs`),
-      Qms: pos(ts.Qms, `${p}.ts.Qms`),
-      Qes: pos(ts.Qes, `${p}.ts.Qes`),
-      Vas: pos(ts.Vas, `${p}.ts.Vas`),
-      Sd: pos(ts.Sd, `${p}.ts.Sd`),
-      Xmax: pos(ts.Xmax, `${p}.ts.Xmax`),
-    },
+    ts: tsParams(o.ts, `${p}.ts`),
+    ...(o.sealedRear !== undefined ? { sealedRear: bool(o.sealedRear, `${p}.sealedRear`) } : {}),
+    ...(o.coaxial !== undefined ? { coaxial: coaxial(o.coaxial, `${p}.coaxial`) } : {}),
     geometry: {
       frameDiameter: pos(g.frameDiameter, `${p}.geometry.frameDiameter`, 3),
       cutoutDiameter: pos(g.cutoutDiameter, `${p}.geometry.cutoutDiameter`, 3),
       depth: pos(g.depth, `${p}.geometry.depth`, 3),
       displacement: num(g.displacement, `${p}.geometry.displacement`, 0, 1),
       acousticCenterDepth: num(g.acousticCenterDepth, `${p}.geometry.acousticCenterDepth`, 0, 1),
-      diaphragm: oneOf(g.diaphragm, `${p}.geometry.diaphragm`, ['cone', 'dome', 'ribbon'] as const),
+      diaphragm: oneOf(g.diaphragm, `${p}.geometry.diaphragm`, DIAPHRAGMS),
     },
+  }
+}
+
+function dspBlock(v: unknown, p: string): DspBlock {
+  const o = obj(v, p)
+  const kind = oneOf(o.kind, `${p}.kind`, ['highpass', 'lowpass', 'peak', 'lowshelf', 'highshelf', 'allpass'] as const)
+  const freq = pos(o.freq, `${p}.freq`, 1e5)
+  if (kind === 'highpass' || kind === 'lowpass') {
+    const order = num(o.order, `${p}.order`, 1, 8)
+    if (!Number.isInteger(order)) throw new Bad(`${p}.order: 정수여야 합니다`)
+    return { kind, alignment: oneOf(o.alignment, `${p}.alignment`, ['butterworth', 'linkwitz-riley', 'bessel'] as const), order, freq }
+  }
+  const q = pos(o.q, `${p}.q`, 100)
+  if (kind === 'allpass') return { kind, freq, q }
+  return { kind, freq, gainDb: num(o.gainDb, `${p}.gainDb`, -60, 60), q }
+}
+
+function channel(v: unknown, p: string): AmpChannel {
+  const o = obj(v, p)
+  return {
+    id: id(o.id, `${p}.id`),
+    name: str(o.name, `${p}.name`),
+    node: id(o.node, `${p}.node`),
+    dsp: arr(o.dsp, `${p}.dsp`).map((x, i) => dspBlock(x, `${p}.dsp[${i}]`)),
+    gainDb: num(o.gainDb, `${p}.gainDb`, -100, 60),
+    delay: num(o.delay, `${p}.delay`, 0, 1),
+    invert: bool(o.invert, `${p}.invert`),
   }
 }
 
@@ -293,6 +347,9 @@ function sceneShape(v: unknown): SpeakerScene {
     network: {
       ampNode: id(net.ampNode, 'network.ampNode'),
       parts: arr(net.parts, 'network.parts').map((x, i) => part(x, `network.parts[${i}]`)),
+      ...(net.channels !== undefined
+        ? { channels: arr(net.channels, 'network.channels').map((x, i) => channel(x, `network.channels[${i}]`)) }
+        : {}),
     },
     drive: {
       voltage: num(drive.voltage, 'drive.voltage', 0, 1000),

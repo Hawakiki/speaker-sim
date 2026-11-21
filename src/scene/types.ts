@@ -188,7 +188,10 @@ export interface DriverConnector extends ConnectorBase {
 
 export interface PortConnector extends ConnectorBase {
   readonly kind: 'port'
-  /** 단면 (count 는 쓰지 않음 — 포트 여러 개는 연결체 여러 개로) */
+  /**
+   * 단면 (count 는 쓰지 않음 — 포트 여러 개는 연결체 여러 개로).
+   * 사각이면 장착면 위에서 width = u 방향, height = v 방향 (geometry.footprint)
+   */
   readonly crossSection: PortCrossSection
   /** 관 물리 길이 [m] */
   readonly length: number

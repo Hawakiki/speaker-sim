@@ -3,6 +3,8 @@
  *   - 상자 로컬 좌표: 상자 중심 원점, 축은 상자 축. 월드 = Y 축 yaw 회전 + position.
  *   - 칸(cell): 칸막이 축을 따라 − 쪽부터 0, 1, 2…
  *   - 면 좌표계: u × v = 바깥 법선 (types.ts Mount 주석과 동일).
+ *   - 장착면 위 차지 영역: 사각 포트는 축 정렬 사각형 (u 방향 = crossSection.width, v 방향 = height),
+ *     나머지 (원형 포트·드라이버·PR) 는 원. 면 범위·칸막이 걸침·겹침 검사가 이 모양을 그대로 쓴다.
  */
 import type { Connector, Divider, Enclosure, FaceId, SpeakerScene, Vec3 } from './types'
 
@@ -230,7 +232,40 @@ export function mountPose(scene: SpeakerScene, c: Connector): Pose {
   return { position: add(f.center, add(scale(f.u, pu), scale(f.v, pv))), normal: f.normal, u: f.u, v: f.v }
 }
 
-/** 장착면 위 차지 반경 [m] (원으로 근사) */
+/** 장착면 위 차지 영역: 원 (반경 r) 또는 면 u·v 축에 정렬된 사각형 (반폭 hu, hv) [m] */
+export type Footprint =
+  | { readonly kind: 'circle'; readonly r: number }
+  | { readonly kind: 'rect'; readonly hu: number; readonly hv: number }
+
+/** 차지 영역: 사각 포트만 사각형 (u = width, v = height), 나머지는 footprintRadius 의 원 */
+export function footprint(scene: SpeakerScene, c: Connector): Footprint {
+  if (c.kind === 'port' && c.crossSection.shape === 'rect')
+    return { kind: 'rect', hu: c.crossSection.width / 2, hv: c.crossSection.height / 2 }
+  return { kind: 'circle', r: footprintRadius(scene, c) }
+}
+
+/** 차지 영역의 u, v 방향 반폭 [m] (원이면 둘 다 r) */
+export function footprintHalfSpan(fp: Footprint): readonly [number, number] {
+  return fp.kind === 'circle' ? [fp.r, fp.r] : [fp.hu, fp.hv]
+}
+
+/**
+ * 같은 면 위 두 차지 영역이 겹치는지 (중심 uv 차 du, dv). 맞닿기만 하면 겹침 아님 (1e-9 여유).
+ *   원-원: 중심 거리 < r1 + r2,  사각-사각: |du| < hu1 + hu2 그리고 |dv| < hv1 + hv2,
+ *   사각-원: 사각형에서 원 중심까지 최단 거리 < r
+ */
+export function footprintsOverlap(a: Footprint, b: Footprint, du: number, dv: number): boolean {
+  const eps = 1e-9
+  if (a.kind === 'circle' && b.kind === 'circle') return Math.hypot(du, dv) < a.r + b.r - eps
+  if (a.kind === 'rect' && b.kind === 'rect') return Math.abs(du) < a.hu + b.hu - eps && Math.abs(dv) < a.hv + b.hv - eps
+  const rect = a.kind === 'rect' ? a : (b as Extract<Footprint, { kind: 'rect' }>)
+  const circ = a.kind === 'circle' ? a : (b as Extract<Footprint, { kind: 'circle' }>)
+  const dx = Math.max(0, Math.abs(du) - rect.hu)
+  const dy = Math.max(0, Math.abs(dv) - rect.hv)
+  return Math.hypot(dx, dy) < circ.r - eps
+}
+
+/** 장착면 위 차지 반경 [m] (원으로 근사 — 사각 포트는 외접원. 검사는 footprint 를 쓴다) */
 export function footprintRadius(scene: SpeakerScene, c: Connector): number {
   switch (c.kind) {
     case 'driver': {
@@ -338,18 +373,19 @@ export function geometryIssues(scene: SpeakerScene): string[] {
     if (!(V > 0)) issues.push(`${ch.id}: 순부피가 0 이하 (${V.toExponential(2)} m³)`)
   }
 
-  const placed: { c: Connector; key: string; uv: readonly [number, number]; r: number }[] = []
+  const placed: { c: Connector; key: string; uv: readonly [number, number]; fp: Footprint }[] = []
   for (const c of scene.connectors) {
     const e = enclosureOf(scene, c.mount.enclosureId)
     const f = mountFrame(scene, c)
-    const r = footprintRadius(scene, c)
+    const fp = footprint(scene, c)
+    const [hu, hv] = footprintHalfSpan(fp)
     const [pu, pv] = c.mount.uv
-    if (Math.abs(pu) + r > f.halfExtents[0] + 1e-9 || Math.abs(pv) + r > f.halfExtents[1] + 1e-9)
+    if (Math.abs(pu) + hu > f.halfExtents[0] + 1e-9 || Math.abs(pv) + hv > f.halfExtents[1] + 1e-9)
       issues.push(`${c.id}: 장착면 밖으로 나감`)
     const key = c.mount.kind === 'face' ? `${e.id}:${c.mount.face}` : `${e.id}:${c.mount.dividerId}`
     for (const o of placed)
-      if (o.key === key && Math.hypot(o.uv[0] - pu, o.uv[1] - pv) < o.r + r - 1e-9) issues.push(`${c.id}: ${o.c.id} 와 겹침`)
-    placed.push({ c, key, uv: c.mount.uv, r })
+      if (o.key === key && footprintsOverlap(o.fp, fp, o.uv[0] - pu, o.uv[1] - pv)) issues.push(`${c.id}: ${o.c.id} 와 겹침`)
+    placed.push({ c, key, uv: c.mount.uv, fp })
 
     // 맞닿은 칸 확인
     let expectA: string | 'outside' | undefined
@@ -420,11 +456,15 @@ function clearanceIssues(scene: SpeakerScene, c: Connector): string[] {
     const local = worldToLocal(e, mountPose(scene, c).position)
 
     if (divAxis !== null && divAxis !== a) {
-      const rh = holeRadius(scene, c)
+      // 칸막이 축 방향 구멍 반폭: 원이면 반경, 사각 포트면 칸막이 축과 나란한 면 축(u 또는 v)의 반폭
+      const fp = footprint(scene, c)
+      const rh =
+        fp.kind === 'rect' ? (absAxis(FACE_AXES[c.mount.face][1]) === divAxis ? fp.hu : fp.hv) : holeRadius(scene, c)
+      const what = fp.kind === 'rect' ? `반폭 ${mm(rh)} mm` : `반경 ${mm(rh)} mm`
       for (const d of e.dividers) {
         const gap = Math.abs(local[divAxis] - dividerCoord(e, d)) - d.thickness / 2
         if (gap < rh - 1e-9)
-          issues.push(`${c.id}: 구멍(반경 ${mm(rh)} mm)이 칸막이 ${d.id} 에 걸침 — 두 공기 방이 구멍으로 이어짐`)
+          issues.push(`${c.id}: 구멍(${what})이 칸막이 ${d.id} 에 걸침 — 두 공기 방이 구멍으로 이어짐`)
       }
     }
 
