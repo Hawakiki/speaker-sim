@@ -3,7 +3,12 @@ import { filledBoxImpedance, type BoxFill } from '../boxFill'
 import { Complex } from '../complex'
 import { coneRadius, type Driver } from '../driver'
 import { Circuit, GND, type Branch, type ImpedanceFn } from '../mna'
-import { pistonAirMassAcoustic, pistonRadiationImpedance } from '../radiation'
+import {
+  pistonAirMassAcoustic,
+  pistonRadiationImpedance,
+  rectPistonEndCorrection,
+  rectPistonRadiationImpedance,
+} from '../radiation'
 import { addDriver } from './driverCircuit'
 import { addAmplifier, computeResponse, DEFAULT_DRIVE, type DriveConditions, type FrequencyResponse, type Probes } from './response'
 
@@ -12,6 +17,7 @@ import { addAmplifier, computeResponse, DEFAULT_DRIVE, type DriveConditions, typ
  *   free    : 비플랜지 관 끝 0.6133a (Levine & Schwinger 1948) — 박스 안으로 튀어나온 관
  *   flanged : 플랜지 0.8488a (= 8/(3π), 배플 피스톤 저주파 공기 질량) — 벽에 붙은 구멍
  * 바깥 끝은 배플면이므로 항상 플랜지 (방사 임피던스가 자동으로 넣음).
+ * 사각 단면은 portInnerEndCorrection / portOuterEndCorrection 참고 (a 대신 사각 피스톤 해석).
  */
 export const PORT_END_CORRECTION = { free: 0.6133, flanged: 8 / (3 * Math.PI) } as const
 
@@ -43,6 +49,11 @@ export interface VentedBoxDesign {
   readonly Qa?: number
   /** 포트 손실 Q. 기본 Infinity (없음) */
   readonly Qp?: number
+  /**
+   * 포트 벽 점성 경계층 손실 (portWallImpedance) 을 관에 직렬로 넣는다. 기본 false (기존 결과 유지).
+   * 켜면 경계층 질량만큼 실제 튜닝이 fb 보다 아주 조금 내려간다 (fb·Q 기준은 무손실 값 그대로).
+   */
+  readonly wallLoss?: boolean
   /** 흡음재 (없으면 빈 박스). 튜닝 fb 와 Q 기준은 빈 박스 값 그대로 — 충전하면 실제 튜닝이 조금 내려간다 */
   readonly fill?: BoxFill
 }
@@ -53,7 +64,10 @@ export interface VentedResponse extends FrequencyResponse {
   readonly portVelocityPeak: Float64Array
 }
 
-/** 포트 등가 반경 [m]. 사각은 면적 등가 √(w·h/π) (슬롯처럼 납작하면 끝단 보정이 과대 → 근사) */
+/**
+ * 포트 면적 등가 반경 [m]. 사각은 √(w·h/π).
+ * 끝단 보정·방사에는 쓰지 않는다 (사각은 portEndCorrection / portRadiationImpedance 가 사각 피스톤 해석을 씀).
+ */
 export function portEquivalentRadius(port: PortCrossSection): number {
   return port.shape === 'round' ? port.diameter / 2 : Math.sqrt((port.width * port.height) / Math.PI)
 }
@@ -69,10 +83,74 @@ function portCount(port: PortCrossSection): number {
   return n
 }
 
-/** 끝단 보정 길이 합 [m] (저주파 극한): 안쪽 k·a + 바깥 플랜지 8a/(3π) */
+/**
+ * 바깥(배플면, 플랜지) 끝단 보정 [m] (저주파 극한).
+ *   원형: 8a/(3π).  사각: 무한 배플 사각 피스톤 Δ = I(w,h)/(2πwh) (rectPistonEndCorrection, 정확한 저주파 극한)
+ */
+export function portOuterEndCorrection(port: PortCrossSection): number {
+  if (port.shape === 'round') return PORT_END_CORRECTION.flanged * (port.diameter / 2)
+  return rectPistonEndCorrection(port.width, port.height)
+}
+
+/**
+ * 안쪽(챔버 쪽) 끝단 보정 [m] (저주파 극한).
+ *   원형: k·a (k = PORT_END_CORRECTION[innerEnd]).
+ *   사각 flanged: 사각 피스톤 Δ_rect (바깥과 같은 해석).
+ *   사각 free: Δ_rect·(0.6133/0.8488) — 비플랜지 사각관의 닫힌 해가 없어 원형의 비플랜지/플랜지 비를 빌린 근사.
+ *     (정사각 근처는 원형과 거의 같고, 납작한 슬롯은 근거가 약하다 — 한계)
+ */
+export function portInnerEndCorrection(port: PortCrossSection): number {
+  const k = PORT_END_CORRECTION[port.innerEnd ?? 'free']
+  if (port.shape === 'round') return k * (port.diameter / 2)
+  return (k / PORT_END_CORRECTION.flanged) * rectPistonEndCorrection(port.width, port.height)
+}
+
+/**
+ * 끝단 보정 길이 합 [m] (저주파 극한): 안쪽 + 바깥 플랜지.
+ * 원형 (k + 8/(3π))·a — 기존과 비트 단위 동일. 사각은 사각 피스톤 해석 (portInnerEndCorrection 참고).
+ */
 export function portEndCorrection(port: PortCrossSection): number {
-  const a = portEquivalentRadius(port)
-  return (PORT_END_CORRECTION[port.innerEnd ?? 'free'] + PORT_END_CORRECTION.flanged) * a
+  if (port.shape === 'round') {
+    return (PORT_END_CORRECTION[port.innerEnd ?? 'free'] + PORT_END_CORRECTION.flanged) * (port.diameter / 2)
+  }
+  return portInnerEndCorrection(port) + portOuterEndCorrection(port)
+}
+
+/**
+ * 포트 1개 바깥 끝 방사 임피던스 [Pa·s/m³] (무한 배플).
+ *   원형: pistonRadiationImpedance(a) (기존과 동일).  사각: rectPistonRadiationImpedance (저주파 질량·저항 정확, 중간 대역 근사)
+ */
+export function portRadiationImpedance(port: PortCrossSection, air: Air): ImpedanceFn {
+  if (port.shape === 'round') return pistonRadiationImpedance(port.diameter / 2, air)
+  return rectPistonRadiationImpedance(port.width, port.height, air)
+}
+
+/** 포트 단면 둘레 [m] */
+export function portPerimeter(port: PortCrossSection): number {
+  return port.shape === 'round' ? Math.PI * port.diameter : 2 * (port.width + port.height)
+}
+
+/** 공기 점성 [Pa·s], Sutherland 식 μ = 1.458e-6·T^1.5/(T + 110.4) (20 °C ≈ 1.81e-5) */
+export function airViscosity(air: Air): number {
+  const T = air.tempC + 273.15
+  return (1.458e-6 * T ** 1.5) / (T + 110.4)
+}
+
+/**
+ * 포트 1개 벽 점성 경계층 직렬 임피던스 [Pa·s/m³] (넓은 관 근사, Kirchhoff/Crandall).
+ *   Z = (1 + j)·L·(P/S²)·√(ωρμ/2)   (P 둘레, S 단면적)
+ * 경계층 두께 δ = √(2μ/(ρω)) ≪ 가장 짧은 단면 치수일 때 성립 (20 Hz 에서 δ ≈ 0.5 mm).
+ * 같은 면적이면 납작할수록 P 가 커져 손실 ∝ P. 열 경계층 손실 (관 안 압축성 쪽) 과 모서리 효과, 끝단 와류
+ * (비선형, 속도 의존) 는 뺐다.
+ */
+export function portWallImpedance(port: PortGeometry, air: Air): ImpedanceFn {
+  const S = portArea(port)
+  const coef = (port.length * portPerimeter(port)) / (S * S)
+  const mu = airViscosity(air)
+  return (omega) => {
+    const r = coef * Math.sqrt((omega * air.rho * mu) / 2)
+    return new Complex(r, r)
+  }
 }
 
 /** 포트 전체 음향 질량 [kg/m⁴] (n개 병렬, 저주파): Map = ρ·(L + Δ) / (n·Sp) */
@@ -151,8 +229,9 @@ export function branchSeries(
  * 벤트형(베이스 리플렉스) 회로. 박스 노드 하나에 세 갈래:
  *   드라이버 뒷면 ─ Mab(뒷면 공기 질량) ─ box
  *   box ─ (RaB + Cab) ─ GND,  box ─ RaL ─ GND   (박스 공기 + 손실)
- *   box ─ Rap + ρ(L + Δin)/(nSp) ─ mouth ─ Zrad(a)/n ─ GND   (포트)
- * 포트 바깥 끝은 배플 피스톤 방사 임피던스 → 저주파에서 0.85a 끝단 질량 + 방사 저항이 자동으로 들어감.
+ *   box ─ Rap + ρ(L + Δin)/(nSp) [+ 벽 손실/n] ─ mouth ─ Zrad/n ─ GND   (포트)
+ * 포트 바깥 끝은 배플 피스톤 방사 임피던스 → 저주파에서 바깥 끝단 질량 (원형 0.85a, 사각은 사각 피스톤) +
+ * 방사 저항이 자동으로 들어감.
  * Mab 는 밀폐형과 같이 배플 피스톤 저주파 공기 질량 → 저주파 총 질량 = T/S 의 Mms.
  * 포트 손실 (Small): QP = 1/(ωb·Cab·Rap) → Rap = 1/(ωb·Cab·QP).
  * 방사체: 진동판 앞면 + 포트 바깥 (같은 위치 가정).
@@ -184,11 +263,16 @@ export function buildVented(
 
   const n = portCount(port)
   const Sp = portArea(port)
-  const ap = portEquivalentRadius(port)
-  const Mtube = (air.rho * (port.length + PORT_END_CORRECTION[port.innerEnd ?? 'free'] * ap)) / (n * Sp)
+  const Mtube = (air.rho * (port.length + portInnerEndCorrection(port))) / (n * Sp)
   const Rap = Number.isFinite(Qp) ? 1 / (wb * Cab * Qp) : 0
-  c.impedance('box', 'port.mouth', (w) => new Complex(Rap, w * Mtube), 'port.tube')
-  const zrad = pistonRadiationImpedance(ap, air)
+  const zWall = design.wallLoss ? portWallImpedance(port, air) : undefined
+  c.impedance(
+    'box',
+    'port.mouth',
+    zWall ? (w) => zWall(w).scale(1 / n).add(new Complex(Rap, w * Mtube)) : (w) => new Complex(Rap, w * Mtube),
+    'port.tube',
+  )
+  const zrad = portRadiationImpedance(port, air)
   const portBranch = c.impedance('port.mouth', GND, (w) => zrad(w).scale(1 / n), 'Zrad.port')
 
   return {
