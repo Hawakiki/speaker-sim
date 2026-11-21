@@ -575,6 +575,13 @@ export const EDITOR_HELP = {
 
   // ---- 앰프 · 케이블 (계산기 화면과 같은 설명) ----
   driveVoltage: HELP_TEXT.Vg,
+  drivePower: {
+    term: '앰프 출력',
+    full: '앰프 출력 전력, 8 Ω 기준 (Amplifier power into 8 ohms)',
+    plain: '위 전압(볼트)을 8 Ω 저항에 걸었을 때의 전력입니다. 앰프 와트를 여기에 적으면 전압으로 바꿔 넣습니다.',
+    effect: '전력이 4배면 전압은 2배, 소리는 6 dB 커집니다. 실제 스피커는 임피던스가 주파수마다 달라 받는 전력도 다릅니다.',
+    typical: '1 W (2.83 V) 가 감도 측정 관례입니다. 보통 음량으로 들을 때 평균 전력은 1 W 안팎인 경우가 많습니다.',
+  },
   driveDf: HELP_TEXT.dampingFactor,
   driveCable: {
     term: '케이블',
