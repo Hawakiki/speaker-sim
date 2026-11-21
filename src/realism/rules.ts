@@ -1,3 +1,4 @@
+import type { DiaphragmMaterialId } from '../sim/materials'
 import type { Severity } from './types'
 
 /*
@@ -225,4 +226,48 @@ export const RULES = {
    * DF > 10000 은 앰프 단자 기준일 뿐 (케이블·코일 저항이 지배) → info, 감점 없음.
    */
   ampDamping: { minorBelow: 0.5, infoAbove: 1e4 },
+
+  /**
+   * 진동판 질량 m_d = ρ·h·(면적 계수)·Sd (sim/materials.diaphragmMass) 와 공기 제외 진동 질량 Mmd.
+   * m_d ≥ Mmd 면 코일·보빈·서스펜션 몫이 0 이하 → impossible (materials.twoMassFor 도 오류).
+   * m_d/Mmd > 0.8 이면 코일·보빈·접착제가 20 % 미만 — 실제 돔 트위터는 진동판 ≈ 30~60 %, 콘 ≈ 15~40 % → minor.
+   */
+  diaphragmMass: { minorShare: 0.8 },
+
+  /**
+   * 첫 브레이크업 판정 (info 만 — 감점 없음, 판단은 다른 레이어 몫).
+   * 사람 귀 상한 20 kHz (가청대역 정의) 보다 위면 "가청대역 밖", 그 2배 (40 kHz) 넘으면 "한참 위".
+   */
+  breakup: { audibleLimit: 20000, farAbove: 2 },
 } as const
+
+/**
+ * 재질·형태별 진동판 두께 [m]. common 밖 minor, plausible 밖 major (만들 수는 있어도 흔치 않음).
+ * 출처 성격: 공개 데이터시트·제조사 자료에 흔히 적힌 대표 두께의 자릿수 (특정 제품 아님).
+ *   금속 돔 트위터 20~60 µm (베릴륨 ≈ 25 µm, 티타늄 ≈ 20~30 µm, 알루미늄 30~50 µm), 금속 콘 0.1~0.3 mm
+ *   CVD 다이아몬드 돔 30~80 µm 막, 세라믹(알루미나) 돔 0.05~0.2 mm·콘 0.1~0.5 mm
+ *   종이 콘 0.2~1 mm (큰 우퍼는 더 두꺼움), PP 콘 0.3~0.8 mm, 케블라·카본 직물 0.1~0.6 mm, 실크 돔 0.1~0.4 mm
+ *   잘 안 쓰는 형태 (종이 돔, 금속 리본 등) 도 같은 표로 보되, 리본은 강체로 계산하므로 두께를 판정하지 않는다.
+ */
+export const DIAPHRAGM_THICKNESS: Readonly<Record<DiaphragmMaterialId, Readonly<Record<'cone' | 'dome', Range>>>> = {
+  paper: { cone: { common: [0.2e-3, 1.2e-3], plausible: [0.08e-3, 3e-3] }, dome: { common: [0.1e-3, 0.5e-3], plausible: [0.05e-3, 1.5e-3] } },
+  polypropylene: {
+    cone: { common: [0.3e-3, 0.9e-3], plausible: [0.15e-3, 2e-3] },
+    dome: { common: [0.1e-3, 0.4e-3], plausible: [0.05e-3, 1e-3] },
+  },
+  kevlar: { cone: { common: [0.15e-3, 0.6e-3], plausible: [0.07e-3, 1.5e-3] }, dome: { common: [0.08e-3, 0.3e-3], plausible: [0.04e-3, 0.8e-3] } },
+  carbon: { cone: { common: [0.1e-3, 0.5e-3], plausible: [0.05e-3, 1.2e-3] }, dome: { common: [0.05e-3, 0.25e-3], plausible: [0.025e-3, 0.6e-3] } },
+  aluminum: { cone: { common: [0.1e-3, 0.3e-3], plausible: [0.05e-3, 0.8e-3] }, dome: { common: [25e-6, 60e-6], plausible: [12e-6, 150e-6] } },
+  magnesium: { cone: { common: [0.1e-3, 0.3e-3], plausible: [0.05e-3, 0.8e-3] }, dome: { common: [30e-6, 80e-6], plausible: [15e-6, 200e-6] } },
+  titanium: { cone: { common: [0.05e-3, 0.2e-3], plausible: [0.025e-3, 0.5e-3] }, dome: { common: [15e-6, 50e-6], plausible: [8e-6, 120e-6] } },
+  beryllium: { cone: { common: [0.03e-3, 0.15e-3], plausible: [0.015e-3, 0.4e-3] }, dome: { common: [15e-6, 50e-6], plausible: [8e-6, 120e-6] } },
+  ceramic: { cone: { common: [0.1e-3, 0.5e-3], plausible: [0.05e-3, 1.2e-3] }, dome: { common: [50e-6, 200e-6], plausible: [25e-6, 500e-6] } },
+  diamond: { cone: { common: [0.05e-3, 0.15e-3], plausible: [0.02e-3, 0.4e-3] }, dome: { common: [25e-6, 80e-6], plausible: [10e-6, 200e-6] } },
+  silk: { cone: { common: [0.2e-3, 0.6e-3], plausible: [0.08e-3, 1.5e-3] }, dome: { common: [0.1e-3, 0.4e-3], plausible: [0.04e-3, 1e-3] } },
+}
+
+/** 재질을 처음 고를 때 쓰는 대표 두께 [m] = 흔한 범위의 기하 평균 */
+export function typicalThickness(material: DiaphragmMaterialId, shape: 'cone' | 'dome'): number {
+  const [lo, hi] = DIAPHRAGM_THICKNESS[material][shape].common
+  return Math.sqrt(lo * hi)
+}

@@ -1,5 +1,6 @@
 import type { BoxFill } from '../sim/boxFill'
 import type { CableSpec } from '../sim/cable'
+import type { DiaphragmMaterialId, DiaphragmShape } from '../sim/materials'
 import type { PortGeometry } from '../sim/systems/vented'
 
 /*
@@ -37,6 +38,14 @@ export interface RealismDriver {
   readonly frameDiameter?: number
   /** 진동축 방향 (선택) */
   readonly axis?: MountAxis
+}
+
+/** 진동판 재질·두께 (driver 와 같이 줘야 함 — Sd·Mms 는 driver 의 T/S 에서) */
+export interface RealismDiaphragm {
+  readonly material: DiaphragmMaterialId
+  /** [m] */
+  readonly thickness: number
+  readonly shape: DiaphragmShape
 }
 
 export interface RealismPassiveRadiator {
@@ -154,14 +163,15 @@ export type RuleKind =
   | 'cableExotic'
   | 'ampDamping'
 
-export interface Finding {
+/** 발견 하나. R·T 는 규칙·입력칸 집합 (기본 = 폼과 에디터 공통 규칙) */
+export interface Finding<R extends string = RuleKind, T extends string = RealismTarget> {
   /** 고유 id ('pr.cms.high' 등) */
   readonly id: string
-  readonly rule: RuleKind
+  readonly rule: R
   /** 대표 입력칸 */
-  readonly target: RealismTarget
+  readonly target: T
   /** 관련 입력칸 전부 (대표 포함, 계산값이면 그 재료들) */
-  readonly inputs: readonly RealismTarget[]
+  readonly inputs: readonly T[]
   readonly severity: Severity
   /** 판정한 값 (unit 단위) */
   readonly value: number
@@ -176,10 +186,26 @@ export interface Finding {
 
 export type Grade = '현실적' | '조금 의심' | '비현실적' | '불가능'
 
-export interface RealismReport {
+export interface RealismReport<F = Finding> {
   /** 0~100 */
   readonly score: number
   readonly grade: Grade
   /** 심각도 순 (impossible → info) */
-  readonly findings: readonly Finding[]
+  readonly findings: readonly F[]
+}
+
+/*
+ * 진동판 재질 규칙 — 에디터 전용 (폼 화면에는 재질 입력이 없음).
+ * 폼이 쓰는 RuleKind·RealismTarget·evaluateRealism 은 그대로 두고 따로 평가해 합친다
+ * (evaluateRealismWithDiaphragm) — 폼 쪽 Record<RuleKind, …> 표와 규칙 목록을 건드리지 않기 위함.
+ */
+export type DiaphragmRuleKind = 'diaphragmMass' | 'diaphragmThickness' | 'breakup'
+export type DiaphragmTarget = RealismTarget | 'driver.material' | 'driver.thickness'
+export type DiaphragmFinding = Finding<DiaphragmRuleKind, DiaphragmTarget>
+/** 공통 규칙 + 진동판 규칙 */
+export type AnyFinding = Finding | DiaphragmFinding
+
+/** 진동판 판정 입력: 공통 입력 + 재질 (driver 와 같이 줘야 함 — Sd·Mms 는 driver 의 T/S) */
+export interface RealismInputWithDiaphragm extends RealismInput {
+  readonly diaphragm?: RealismDiaphragm
 }

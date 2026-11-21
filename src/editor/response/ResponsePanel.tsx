@@ -12,7 +12,7 @@ import { formatHz, interpLog, niceAxisMax, THIRD_OCTAVE } from '../../ui/format'
 import type { DraftStore } from '../draft'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
-import { SPACE_LABEL, type SpaceMode } from './compute'
+import { BAND_LABEL, SPACE_LABEL, type FreqBand, type SpaceMode } from './compute'
 import { CrossoverCharts } from './CrossoverCharts'
 import { EditorChart, type EdSeries, type Tone } from './EditorChart'
 import { useSharedResponse, type ResponseStore } from './responseStore'
@@ -23,6 +23,9 @@ interface Props {
   readonly scene: SpeakerScene
   readonly draft: DraftStore
   readonly space: SpaceMode
+  /** 그래프 주파수 범위 (응답 계산 범위도 같이) */
+  readonly band: FreqBand
+  readonly onBand: (b: FreqBand) => void
   readonly store: ResponseStore
   /** '자세히' 창 열기 (연 버튼 = 포커스 돌아올 곳) */
   readonly onOpenDetail: (opener: HTMLElement) => void
@@ -36,7 +39,7 @@ const maxFinite = (arrs: readonly Float64Array[]) => {
 
 export function ResponsePanel(p: Props) {
   const draft = useSyncExternalStore(p.draft.subscribe, p.draft.get)
-  const st = useSceneResponse(draft ?? p.scene, p.space)
+  const st = useSceneResponse(draft ?? p.scene, p.space, p.band)
 
   // 색 칸: 엔티티 id 목록이 바뀔 때만 다시 배정 (렌더 중 이전 값 비교 패턴)
   const idsKey = colorIds(p.scene).join('\n')
@@ -76,6 +79,7 @@ export function ResponsePanel(p: Props) {
           )}
         </EditorHelpTip>
       </div>
+      <BandToggle band={p.band} onBand={p.onBand} />
       <EditorHelpTip topic="respStatus">
         {(h) => (
           <>
@@ -107,15 +111,41 @@ export function ResponsePanel(p: Props) {
   )
 }
 
+/** 가청대역 / 초음파까지 전환 (응답 패널·'자세히' 창 공통) */
+export function BandToggle(p: { band: FreqBand; onBand: (b: FreqBand) => void }) {
+  return (
+    <EditorHelpTip topic="freqRange">
+      {(h) => (
+        <>
+          <div className="ed-tool ed-band-toggle" role="group" aria-label="그래프 주파수 범위">
+            {(['audible', 'ultrasonic'] as const).map((b) => (
+              <button key={b} type="button" aria-pressed={p.band === b} onClick={() => p.onBand(b)}>
+                {BAND_LABEL[b]}
+              </button>
+            ))}
+            {h.button}
+          </div>
+          {h.panel}
+        </>
+      )}
+    </EditorHelpTip>
+  )
+}
+
 /** '자세히' 창 내용: 같은 결과로 차트 그리드 (창이 넓으면 2열) */
-export function ResponseDetail(p: { store: ResponseStore }) {
+export function ResponseDetail(p: { store: ResponseStore; band: FreqBand; onBand: (b: FreqBand) => void }) {
   const shared = useSharedResponse(p.store)
   const view = useMemo(
     () => (shared?.reply ? buildView(shared.scene, shared.reply.response, shared.slots) : null),
     [shared],
   )
   if (!view || !shared) return <p className="ed-muted">응답이 아직 없습니다.</p>
-  return <ResponseCharts view={view} stale={shared.stale} voltage={shared.scene.drive.voltage} layout="grid" store={p.store} />
+  return (
+    <>
+      <BandToggle band={p.band} onBand={p.onBand} />
+      <ResponseCharts view={view} stale={shared.stale} voltage={shared.scene.drive.voltage} layout="grid" store={p.store} />
+    </>
+  )
 }
 
 type SplMode = 'total' | 'ways'

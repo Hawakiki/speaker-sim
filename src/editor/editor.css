@@ -769,6 +769,34 @@
   fill-opacity: 0.08;
 }
 
+.ed-chart .ed-ultra-band {
+  fill: var(--text-secondary);
+  fill-opacity: 0.1;
+}
+
+.ed-chart .ed-ultra-line {
+  stroke: var(--text-secondary);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.ed-chart .ed-ultra-label {
+  fill: var(--text-primary);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--surface-1);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.ed-band-toggle {
+  margin: 0 0 6px;
+}
+
+.ed-diaphragm-note {
+  margin: 2px 0 8px;
+}
+
 .ed-chart .ed-marker line {
   stroke: var(--text-secondary);
   stroke-width: 1;

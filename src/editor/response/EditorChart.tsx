@@ -4,6 +4,7 @@
  *   - 시리즈 톤: strong (합계·강조, 굵게) / normal / muted (얇고 흐리게 — "하나 강조, 나머지 배경")
  *   - 끝 직접 라벨은 endLabel 인 시리즈만 (합계·강조된 웨이)
  *   - 세로 표시선 (교차점·설계 차단), 배경 띠 (웨이가 맡는 대역), 짧은 주석 (기울기)
+ *   - x축이 20 kHz 를 넘으면 그 위를 옅은 띠 + "가청대역 밖" 라벨 + 20 kHz 세로선으로 (초음파 범위)
  * 색은 엔티티 색 (series.ts), 글자는 글자색. 범례는 legend='static' 이면 차트가 그리고, 'none' 이면 바깥에서.
  */
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
@@ -67,6 +68,10 @@ interface Props {
 }
 
 const M = { l: 44, r: 14, t: 10, b: 24 }
+/** 사람 귀 상한 [Hz] — 이 위는 초음파 띠 */
+export const AUDIBLE_LIMIT = 20000
+/** 20 kHz 위 눈금 (ui/format FREQ_TICKS 는 20 kHz 까지) */
+const ULTRA_TICKS = [40000]
 const END_LABEL_W = 92
 const LABEL_GAP = 13
 
@@ -145,7 +150,8 @@ export function EditorChart(p: Props) {
 
   const yTicks = niceTicks(d0, d1, 5)
   const yStep = yTicks.length > 1 ? yTicks[1] - yTicks[0] : 1
-  const xTicks = FREQ_TICKS.filter((f) => f >= fMin && f <= fMax && (pw > 260 || ![20, 200, 2000].includes(f)))
+  const ultra = fMax > AUDIBLE_LIMIT * 1.001
+  const xTicks = [...FREQ_TICKS, ...ULTRA_TICKS].filter((f) => f >= fMin && f <= fMax && (pw > 260 || ![20, 200, 2000].includes(f)))
   const inX = (f: number) => f >= fMin && f <= fMax
 
   const indexAt = (clientX: number, rect: DOMRect) => {
@@ -202,7 +208,7 @@ export function EditorChart(p: Props) {
           width={width}
           height={height}
           role="img"
-          aria-label={`${p.title} (${p.unit})${names}, ${formatHz(fMin)}–${formatHz(fMax)} Hz.${markerText ? ` 표시: ${markerText}.` : ''} 방향키로 주파수 이동`}
+          aria-label={`${p.title} (${p.unit})${names}, ${formatHz(fMin)}–${formatHz(fMax)} Hz.${ultra ? ' 20 kHz 위는 가청대역 밖.' : ''}${markerText ? ` 표시: ${markerText}.` : ''} 방향키로 주파수 이동`}
           tabIndex={0}
           onPointerMove={onPointerMove}
           onPointerLeave={() => p.onHover(null)}
@@ -220,6 +226,23 @@ export function EditorChart(p: Props) {
             const x1 = x(Math.min(fMax, b.to))
             return x1 > x0 ? <rect key={b.key} x={x0} y={M.t} width={x1 - x0} height={ph} style={{ fill: b.color }} className="ed-chart-band" /> : null
           })}
+
+          {ultra && (
+            <g className="ed-ultra">
+              <rect className="ed-ultra-band" x={x(AUDIBLE_LIMIT)} y={M.t} width={M.l + pw - x(AUDIBLE_LIMIT)} height={ph} />
+              <line className="ed-ultra-line" x1={x(AUDIBLE_LIMIT)} x2={x(AUDIBLE_LIMIT)} y1={M.t} y2={M.t + ph} />
+              {/* 띠가 좁아(작은 패널 ≈ 30 px) 세로 글씨로 띠 안에 */}
+              <text
+                className="ed-ultra-label"
+                x={x(AUDIBLE_LIMIT) + 5}
+                y={M.t + ph - 4}
+                transform={`rotate(-90 ${x(AUDIBLE_LIMIT) + 5} ${M.t + ph - 4})`}
+                dy="0.8em"
+              >
+                가청대역 밖
+              </text>
+            </g>
+          )}
 
           {yTicks.map((v) => (
             <g key={`y${v}`}>
