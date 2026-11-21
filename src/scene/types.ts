@@ -107,6 +107,30 @@ export type Mount =
 
 export type DriverRole = 'woofer' | 'midrange' | 'tweeter' | 'fullrange' | 'subwoofer'
 
+/** 진동판 재질 (물성은 sim/materials.ts 표) */
+export type DiaphragmMaterialId =
+  | 'paper'
+  | 'polypropylene'
+  | 'kevlar'
+  | 'carbon'
+  | 'aluminum'
+  | 'magnesium'
+  | 'titanium'
+  | 'beryllium'
+  | 'ceramic'
+  | 'diamond'
+  | 'silk'
+
+/**
+ * 진동판 재질·두께. 있으면 분할 진동(브레이크업)을 계산하고, 없으면 강체 피스톤 (브레이크업 없음).
+ * T/S 값은 이 재질로 만든 상태의 측정값이라고 본다.
+ */
+export interface DiaphragmSpec {
+  readonly material: DiaphragmMaterialId
+  /** 진동판 두께 [m] (돔·콘 벽 두께) */
+  readonly thickness: number
+}
+
 /** 드라이버 라이브러리 항목 (가상 제품). T/S 는 데이터시트 단위 그대로 SI */
 export interface DriverModel {
   readonly id: string
@@ -144,6 +168,8 @@ export interface DriverModel {
    * 몸통 부피(displacement)는 여전히 B면 챔버에서 뺀다.
    */
   readonly sealedRear?: boolean
+  /** 진동판 재질·두께 (없으면 강체 피스톤) */
+  readonly material?: DiaphragmSpec
   /** 동축 유닛: 같은 장착점·같은 축에 고역 유닛(HF)이 하나 더 있음. 위 ts/geometry 는 저역 유닛(LF) */
   readonly coaxial?: CoaxialSection
 }
@@ -160,6 +186,8 @@ export interface CoaxialSection {
   readonly diaphragm: 'cone' | 'dome' | 'ribbon'
   /** HF 음향 중심이 장착면보다 뒤로 들어간 거리 [m] (LF 콘 안쪽이라 0 이 아닐 수 있음) */
   readonly acousticCenterDepth: number
+  /** HF 진동판 재질·두께 (없으면 강체 피스톤) */
+  readonly material?: DiaphragmSpec
 }
 
 interface ConnectorBase {
