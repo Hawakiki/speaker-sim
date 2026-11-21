@@ -44,12 +44,14 @@ import { FloatingWindow } from './panels/FloatingWindow'
 import { DirectivityWindow } from './directivity/DirectivityWindow'
 import { presetRect, type Rect } from './panels/windowRect'
 import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
+import { RoomDetail } from './room/RoomDetail'
+import { RoomPanel } from './room/RoomPanel'
 
 type Status = { readonly text: string; readonly error: boolean } | null
 
 interface DetailWindow {
   readonly id: number
-  readonly kind: 'response' | 'crossover' | 'directivity'
+  readonly kind: 'response' | 'crossover' | 'directivity' | 'room'
   readonly opener: HTMLElement | null
   readonly z: number
   readonly rect: Rect
@@ -59,6 +61,7 @@ const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
   response: '응답 자세히',
   crossover: '크로스오버 자세히',
   directivity: '지향성 (스피노라마)',
+  room: '방 자세히',
 }
 
 /** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
@@ -66,7 +69,8 @@ const SPACE_KEY = 'speaker-sim:editor:space:v1'
 
 function initialSpace(): SpaceMode {
   try {
-    return window.localStorage.getItem(SPACE_KEY) === 'freeSpaceDiffraction' ? 'freeSpaceDiffraction' : 'halfSpace'
+    const v = window.localStorage.getItem(SPACE_KEY)
+    return v === 'freeSpaceDiffraction' || v === 'room' ? v : 'halfSpace'
   } catch {
     return 'halfSpace'
   }
@@ -83,12 +87,13 @@ function initialBand(): FreqBand {
   }
 }
 
-type Tab = 'selection' | 'listening' | 'drive' | 'crossover'
+type Tab = 'selection' | 'listening' | 'drive' | 'crossover' | 'room'
 const TABS: readonly { readonly id: Tab; readonly label: string }[] = [
   { id: 'selection', label: '선택' },
   { id: 'listening', label: '청취·공간' },
   { id: 'drive', label: '앰프' },
   { id: 'crossover', label: '크로스오버' },
+  { id: 'room', label: '방' },
 ]
 
 const CAMERA_VIEWS: readonly { readonly name: CameraViewName; readonly label: string }[] = [
@@ -127,7 +132,7 @@ export default function Editor() {
   const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement) => {
     const id = ++winSeq.current
     const { vw, vh } = { vw: window.innerWidth, vh: window.innerHeight }
-    const base = presetRect(kind === 'response' ? 'right' : 'center', vw, vh)
+    const base = presetRect(kind === 'response' || kind === 'room' ? 'right' : 'center', vw, vh)
     const off = (windows.length % 4) * 28
     setWindows((ws) => [...ws.slice(-3), { id, kind, opener, z: id, rect: { ...base, x: base.x - off, y: base.y + off } }])
   }
@@ -152,6 +157,8 @@ export default function Editor() {
     }
   }
   const [tab, setTab] = useState<Tab>('selection')
+  // 3D 방 보기 (보기 설정, 장면 데이터 아님)
+  const [showRoom, setShowRoom] = useState(true)
   // 청취점 맞춤 기준·따라가기 (장면 데이터가 아닌 편집 설정)
   const [listenTarget, setListenTarget] = useState<ListenTarget>({ kind: 'auto' })
   const [follow, setFollow] = useState(false)
@@ -575,6 +582,7 @@ export default function Editor() {
           dragMime={DRAG_MIME}
           onDraft={(s) => draftStore.set(s ? withFollow(scene, s) : s)}
           cameraView={cameraView}
+          showRoom={showRoom}
         />
         <p className="ed-keys" id="ed-keys">
           <kbd>←→↑↓</kbd> 선택 이동 (5 mm, <kbd>Shift</kbd> 50 mm) · <kbd>PageUp/Down</kbd> 상자 높이 · <kbd>F</kbd> 맞춤 ·{' '}
@@ -636,6 +644,21 @@ export default function Editor() {
               <CrossoverPanel scene={scene} apply={apply} store={respStore} onOpenDetail={(el) => openWindow('crossover', el)} />
             </section>
           )}
+          {tab === 'room' && (
+            <section className="ed-panel">
+              <h2>방</h2>
+              <RoomPanel
+                scene={scene}
+                apply={apply}
+                space={space}
+                onSpace={setSpace}
+                showRoom={showRoom}
+                onShowRoom={setShowRoom}
+                onOpenDetail={(el) => openWindow('room', el)}
+                onViewRoom={() => setCameraView((c) => ({ name: 'room', token: c.token + 1 }))}
+              />
+            </section>
+          )}
         </div>
         {importErrors && (
           <section className="ed-panel ed-import-errors" aria-labelledby="ed-import-title">
@@ -688,6 +711,8 @@ export default function Editor() {
         >
           {w.kind === 'response' ? (
             <ResponseDetail store={respStore} band={band} onBand={setBand} />
+          ) : w.kind === 'room' ? (
+            <RoomDetail store={respStore} hasRoom={scene.room !== undefined} space={space} onSpace={setSpace} />
           ) : w.kind === 'directivity' ? (
             <DirectivityWindow scene={scene} draft={draftStore} />
           ) : (

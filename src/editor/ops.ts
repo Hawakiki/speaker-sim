@@ -35,6 +35,8 @@ import type {
   Enclosure,
   FaceId,
   Mount,
+  RoomSpec,
+  RoomSurfaceMaterialId,
   Side,
   SpeakerScene,
   Vec3,
@@ -1244,4 +1246,116 @@ export function setListening(scene: SpeakerScene, position: Vec3, step = 0): Spe
   const old = scene.listening.position
   if (p.every((x, i) => x === old[i])) return scene
   return { ...scene, listening: { ...scene.listening, position: p } }
+}
+
+// ---------------------------------------------------------------------------
+// 방 (직육면체 청취실). 스피커·청취점은 그대로 두고 방 (origin) 을 옮긴다 — types.ts RoomSpec
+// ---------------------------------------------------------------------------
+
+/** 방 안쪽 치수 범위 [m] (각 축) */
+export const ROOM_SIZE_RANGE = [1.5, 30] as const
+/** 방 원점 좌표 범위 [m] (각 축, 저장 형식과 같음) */
+export const ROOM_ORIGIN_LIMIT = 100
+
+function checkRoom(room: RoomSpec): void {
+  const [lo, hi] = ROOM_SIZE_RANGE
+  if (!room.size.every((x) => Number.isFinite(x) && x >= lo && x <= hi)) throw new Error(`방 크기는 각 축 ${lo}~${hi} m 여야 합니다`)
+  if (!room.origin.every((x) => Number.isFinite(x) && Math.abs(x) <= ROOM_ORIGIN_LIMIT))
+    throw new Error(`방 위치는 각 축 ±${ROOM_ORIGIN_LIMIT} m 안이어야 합니다`)
+}
+
+/** 방 넣기·바꾸기 (null = 지우기) */
+export function setRoom(scene: SpeakerScene, room: RoomSpec | null): SpeakerScene {
+  if (room === null) {
+    if (!scene.room) return scene
+    const next: { -readonly [K in keyof SpeakerScene]: SpeakerScene[K] } = { ...scene }
+    delete next.room
+    return next
+  }
+  checkRoom(room)
+  return { ...scene, room }
+}
+
+function requireRoom(scene: SpeakerScene): RoomSpec {
+  if (!scene.room) throw new Error('방이 없습니다. 먼저 방을 넣어 주세요')
+  return scene.room
+}
+
+/** 방 치수 바꾸기 (origin = 최소 모서리는 그대로 → 뒷벽·옆벽·바닥 거리 유지) */
+export function resizeRoom(scene: SpeakerScene, size: Vec3): SpeakerScene {
+  const room = requireRoom(scene)
+  const s: Vec3 = [Number(size[0].toFixed(4)), Number(size[1].toFixed(4)), Number(size[2].toFixed(4))]
+  if (s.every((x, i) => x === room.size[i])) return scene
+  return setRoom(scene, { ...room, size: s })
+}
+
+/** 면 재질 바꾸기 */
+export function setRoomSurface(scene: SpeakerScene, face: FaceId, material: RoomSurfaceMaterialId): SpeakerScene {
+  const room = requireRoom(scene)
+  const s = room.surfaces
+  if (s[face] === material) return scene
+  const pick = (f: FaceId) => (f === face ? material : s[f])
+  const surfaces = { '-x': pick('-x'), '+x': pick('+x'), '-y': pick('-y'), '+y': pick('+y'), '-z': pick('-z'), '+z': pick('+z') }
+  return setRoom(scene, { ...room, surfaces })
+}
+
+/** 모든 상자의 월드 축 정렬 경계 (yaw 포함 모서리 8개). 상자가 없으면 청취점 한 점 */
+export function speakerBounds(scene: SpeakerScene): Box3 {
+  const min = [Infinity, Infinity, Infinity]
+  const max = [-Infinity, -Infinity, -Infinity]
+  for (const e of scene.enclosures)
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1])
+        for (const sz of [-1, 1]) {
+          const p = localToWorld(e, [(sx * e.size[0]) / 2, (sy * e.size[1]) / 2, (sz * e.size[2]) / 2])
+          for (let a = 0; a < 3; a++) {
+            min[a] = Math.min(min[a], p[a])
+            max[a] = Math.max(max[a], p[a])
+          }
+        }
+  if (!Number.isFinite(min[0])) {
+    const p = scene.listening.position
+    return { min: p, max: p }
+  }
+  return { min: min as unknown as Vec3, max: max as unknown as Vec3 }
+}
+
+/**
+ * 스피커 배치 (방 기준 거리) [m]
+ *   back: 스피커 뒷면 → 뒷벽 (−z), side: 스피커 −x 면 → −x 옆벽, stand: 바닥 → 상자 밑면 (스탠드 높이)
+ */
+export interface RoomPlacement {
+  readonly back: number
+  readonly side: number
+  readonly stand: number
+}
+
+/** 지금 방에서의 스피커 배치 거리 (방이 없으면 null) */
+export function roomPlacement(scene: SpeakerScene): RoomPlacement | null {
+  const room = scene.room
+  if (!room) return null
+  const b = speakerBounds(scene)
+  return { back: b.min[2] - room.origin[2], side: b.min[0] - room.origin[0], stand: b.min[1] - room.origin[1] }
+}
+
+/** 스피커 배치 거리를 주면 방 origin 을 옮긴다 (스피커·청취점은 그대로). 빠진 값은 지금 값 유지 */
+export function placeRoom(scene: SpeakerScene, patch: Partial<RoomPlacement>, step = 0): SpeakerScene {
+  const room = requireRoom(scene)
+  const cur = roomPlacement(scene)!
+  const next = { ...cur, ...patch }
+  const b = speakerBounds(scene)
+  const span = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]
+  const want = [next.side, next.stand, next.back]
+  const names = ['옆벽까지 거리', '스탠드 높이', '뒷벽까지 거리']
+  want.forEach((d, a) => {
+    if (!Number.isFinite(d) || d < 0) throw new Error(`${names[a]}는 0 이상이어야 합니다`)
+    if (d + span[a] > room.size[a] + 1e-9) throw new Error(`${names[a]} ${d.toFixed(2)} m 이면 스피커가 방을 넘습니다`)
+  })
+  const origin: Vec3 = [
+    snap(b.min[0] - next.side, step),
+    snap(b.min[1] - next.stand, step),
+    snap(b.min[2] - next.back, step),
+  ]
+  if (origin.every((x, i) => x === room.origin[i])) return scene
+  return setRoom(scene, { ...room, origin })
 }

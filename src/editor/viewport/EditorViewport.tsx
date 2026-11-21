@@ -17,6 +17,7 @@ import { closestOnAxis, pickEnclosure, pickFloor, pickScene, type PickHit } from
 import { useEditorColors, type EditorColors } from './colors'
 import { SECTION_HIDDEN } from './local'
 import { EnclosureView, type MeshHandlers } from './meshes'
+import { RoomView } from './RoomView'
 
 export interface EditorViewportProps {
   readonly scene: SpeakerScene
@@ -36,9 +37,12 @@ export interface EditorViewportProps {
   readonly onDraft?: (draft: SpeakerScene | null) => void
   /** 카메라 프리셋: token 이 바뀔 때마다 그 방향으로 */
   readonly cameraView?: { readonly name: CameraViewName; readonly token: number }
+  /** 장면에 방이 있으면 그리기 (기본 true) */
+  readonly showRoom?: boolean
 }
 
-export type CameraViewName = 'front' | 'below' | 'iso'
+/** room = 방 전체 (방이 없으면 장면 전체) */
+export type CameraViewName = 'front' | 'below' | 'iso' | 'room'
 
 interface ViewportApi {
   ray(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | null
@@ -109,6 +113,7 @@ export function EditorViewport(p: EditorViewportProps) {
           latest={latest}
         />
         <ListenerMarker position={p.scene.listening.position} colors={colors} />
+        {p.scene.room && (p.showRoom ?? true) && <RoomView room={p.scene.room} colors={colors} />}
         <CameraPreset scene={p.scene} view={p.cameraView} />
         <FloorGrid colors={colors} />
         <OrbitControls makeDefault />
@@ -573,6 +578,16 @@ const VIEW_DIR: Readonly<Record<CameraViewName, readonly [number, number, number
   // 바닥 밑에서 비스듬히 올려다봄 → 아랫면(다운파이어링) 이 보임
   below: [0.45, -0.75, 0.85],
   iso: [0.6, 0.45, 0.8],
+  // 방 전체: 청취자 뒤 위쪽 모서리에서 스피커 쪽을 내려다봄
+  room: [0.55, 0.7, 1],
+}
+
+/** 방 전체 (없으면 장면) 의 중심·크기 */
+function roomBounds(scene: SpeakerScene): { center: Vector3; radius: number } {
+  const r = scene.room
+  if (!r) return sceneBounds(scene)
+  const center = new Vector3(r.origin[0] + r.size[0] / 2, r.origin[1] + r.size[1] / 2, r.origin[2] + r.size[2] / 2)
+  return { center, radius: Math.hypot(r.size[0], r.size[1], r.size[2]) / 2 }
 }
 
 function CameraPreset(p: { scene: SpeakerScene; view?: { name: CameraViewName; token: number } }) {
@@ -583,9 +598,9 @@ function CameraPreset(p: { scene: SpeakerScene; view?: { name: CameraViewName; t
   const name = p.view?.name ?? 'iso'
   useEffect(() => {
     if (token === 0) return
-    const { center, radius } = sceneBounds(latest.current)
+    const { center, radius } = name === 'room' ? roomBounds(latest.current) : sceneBounds(latest.current)
     const d = new Vector3(...VIEW_DIR[name]).normalize()
-    camera.position.copy(center).addScaledVector(d, radius * 2.6)
+    camera.position.copy(center).addScaledVector(d, radius * (name === 'room' ? 3.2 : 2.6))
     camera.lookAt(center)
     if (controls) {
       controls.target.copy(center)

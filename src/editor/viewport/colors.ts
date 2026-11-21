@@ -20,6 +20,10 @@ export interface EditorColors {
   readonly gridSection: string
   /** 청취 위치 표시 */
   readonly listener: string
+  /** 방 벽 (반투명), 모서리 선, 바닥 */
+  readonly roomWall: string
+  readonly roomEdge: string
+  readonly roomFloor: string
 }
 
 const VARS: Readonly<Record<keyof EditorColors, string>> = {
@@ -39,6 +43,9 @@ const VARS: Readonly<Record<keyof EditorColors, string>> = {
   gridCell: '--ed-grid-cell',
   gridSection: '--ed-grid-section',
   listener: '--ed-listener',
+  roomWall: '--ed-room-wall',
+  roomEdge: '--ed-room-edge',
+  roomFloor: '--ed-room-floor',
 }
 
 /** CSS 변수가 아직 없을 때 쓰는 값 (editor.css 다크 값과 같음) */
@@ -59,6 +66,9 @@ const FALLBACK: EditorColors = {
   gridCell: '#2c2c2a',
   gridSection: '#45443f',
   listener: '#e8e6df',
+  roomWall: '#9fb4c8',
+  roomEdge: '#7f93a8',
+  roomFloor: '#5b4a39',
 }
 
 function read(el: Element | null): EditorColors {
