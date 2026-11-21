@@ -1492,6 +1492,71 @@ export const EDITOR_HELP = {
     effect: '옆 칸 "최근 1초" 는 지난 1초 동안의 최댓값입니다.',
     typical: '설계를 바꾼 뒤 지우고 다시 들어 봅니다.',
   },
+
+  // ---- 움직임 표시 · 사인 톤 (src/editor/motion) ----
+  motionShow: {
+    term: '움직임 보기',
+    full: '3D 화면에서 진동판과 포트 공기 움직이기 (Motion view)',
+    plain: '듣는 동안 3D 화면의 진동판과 포트 속 공기가 실제 계산대로 앞뒤로 움직입니다.',
+    effect: '끄면 부품이 멈춘 채로 보입니다. 소리와 계기는 그대로입니다.',
+    typical: '움직임 줄이기를 켠 컴퓨터에서는 처음에 꺼져 있습니다.',
+  },
+  motionScale: {
+    term: '움직임 배율',
+    full: '움직임을 몇 배로 크게 그릴지 (Motion scale)',
+    plain: '진짜 움직임은 몇 mm 라 잘 안 보입니다. 그래서 몇 배로 키워 그립니다.',
+    effect: '×1 은 실제 크기입니다. 자동은 가장 크게 움직이는 진동판이 잘 보이게 맞춥니다.',
+    typical: '자세히 비교할 때는 ×10 이나 ×50 처럼 고정 배율이 좋습니다.',
+  },
+  motionTrail: {
+    term: '잔상 띠',
+    full: '한 화면 사이에 움직인 범위 (Motion trail)',
+    plain: '진동판 앞뒤의 옅은 띠는 화면 한 장 사이에 움직인 범위입니다.',
+    effect: '빠른 떨림도 끊겨 보이지 않고 얼마나 움직였는지 보입니다. 빨간 띠는 Xmax 를 넘은 것입니다.',
+    typical: '50 Hz 가 넘는 소리는 띠로 보는 것이 정확합니다.',
+  },
+  motionStatus: {
+    term: '움직임 상태',
+    full: '움직임 계산 상태와 한계 (Motion status)',
+    plain: '지금 듣는 설계의 회로를 그대로 풀어 움직임을 구합니다. 콘과 포트의 앞뒤 관계도 맞습니다.',
+    effect: '평탄 기준은 이상적 스피커라 움직임이 없습니다. 스테레오는 두 채널 평균입니다.',
+    typical: '4 kHz 넘는 움직임은 아주 작아 빼고 그립니다.',
+  },
+  motionWhyFb: {
+    term: '관찰 포인트',
+    full: '튜닝 주파수에서 우퍼가 거의 멈추는 이유 (Vent tuning)',
+    plain: '튜닝 주파수에서는 상자 속 공기와 포트 공기가 함께 출렁입니다. 그래서 우퍼 대신 포트가 소리를 냅니다.',
+    effect: '그보다 낮으면 우퍼와 포트가 반대로 움직여 소리가 서로 지워집니다. 우퍼는 크게 흔들립니다.',
+    typical: '사인 톤을 천천히 바꾸며 우퍼가 가장 덜 움직이는 곳을 직접 찾아 봅니다.',
+  },
+  toneGen: {
+    term: '사인 톤',
+    full: '한 주파수만 내는 시험 소리 (Sine tone generator)',
+    plain: '한 가지 높이의 소리만 냅니다. 음원 파일이 없어도 됩니다.',
+    effect: '켜면 음악은 멈춥니다. 같은 설계 소리와 계기, 움직임을 그대로 거칩니다.',
+    typical: '처음에는 내 볼륨을 낮추고 켭니다. 낮은 톤은 작게 들려도 진동판은 크게 움직입니다.',
+  },
+  toneFreq: {
+    term: '톤 주파수',
+    full: '사인 톤의 높이 (Tone frequency)',
+    plain: '1초에 몇 번 떨리는지입니다. 숫자가 작을수록 낮은 소리입니다.',
+    effect: '10~1000 Hz 사이로 고릅니다. 막대는 낮은 쪽을 자세히 고르게 되어 있습니다.',
+    typical: '포트형 튜닝은 보통 30~60 Hz 근처에 있습니다.',
+  },
+  toneLevel: {
+    term: '톤 크기',
+    full: '앰프가 내는 톤 전압 (Tone level, amplifier voltage)',
+    plain: '가상의 앰프가 스피커에 거는 전압입니다. 계기와 움직임이 이 전압을 기준으로 계산됩니다.',
+    effect: '올리면 진동판이 더 크게 움직입니다. 들리는 크기는 가상 청취 음량에 따라 달라집니다.',
+    typical: '2.83 V 가 감도 측정 기준입니다. 너무 크면 디지털 한계 때문에 줄여서 냅니다.',
+  },
+  toneSweep: {
+    term: '느린 스윕',
+    full: '20 Hz 에서 200 Hz 까지 천천히 올리기 (Slow sweep)',
+    plain: '20초 동안 톤을 20 Hz 에서 200 Hz 까지 올립니다. 움직임이 바뀌는 곳을 찾기 좋습니다.',
+    effect: '끝나면 톤이 멈춥니다. 다시 누르면 처음부터 합니다.',
+    typical: '배율을 고정하고 보면 우퍼와 포트가 번갈아 크게 움직이는 것이 보입니다.',
+  },
 } as const satisfies Record<string, HelpEntry>
 
 export type EditorHelpKey = keyof typeof EDITOR_HELP
@@ -1550,6 +1615,8 @@ export const ACTION_KEYS = [
   'listenAb',
   'listenSnapshot',
   'listenMeterReset',
+  'toneGen',
+  'toneSweep',
 ] as const satisfies readonly EditorHelpKey[]
 
 /** 그래프·읽기값 항목: effect/typical 을 "읽는 법"/"참고" 로 보여 준다 */
@@ -1595,4 +1662,6 @@ export const GRAPH_KEYS = [
   'listenMeterAmp',
   'listenMeterOutput',
   'listenSensitivity',
+  'motionStatus',
+  'motionTrail',
 ] as const satisfies readonly EditorHelpKey[]

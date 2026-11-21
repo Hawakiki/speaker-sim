@@ -27,6 +27,11 @@
   --ed-room-wall: #9fb4c8;
   --ed-room-edge: #7f93a8;
   --ed-room-floor: #5b4a39;
+  /* 움직임: 잔상 띠 · Xmax 넘음 · 포트 공기 */
+  --ed-motion: #5fb8ff;
+  --ed-motion-warn: #ff5a3c;
+  --ed-motion-warn-ink: #160603;
+  --ed-motion-air: #a8dcff;
   /* 응답 차트: 연결체별 고정 순서 범주 팔레트 (validate_palette.js --mode dark 통과), 합계·기타는 중립 */
   --ed-cat-1: #3987e5;
   --ed-cat-2: #d95926;
@@ -75,6 +80,10 @@
     --ed-room-wall: #5d7891;
     --ed-room-edge: #4a6177;
     --ed-room-floor: #b89c7c;
+    --ed-motion: #1f7fd1;
+    --ed-motion-warn: #d23a1c;
+    --ed-motion-warn-ink: #ffffff;
+    --ed-motion-air: #4aa3e8;
     /* 라이트: 3·4·5 칸은 표면 대비 3:1 미만 (검사기 WARN) → 범례·끝 라벨·표 보기로 보완 */
     --ed-cat-1: #2a78d6;
     --ed-cat-2: #eb6834;
@@ -1609,4 +1618,33 @@
   position: relative;
   padding-left: 4px;
   line-height: 16px;
+}
+
+/* ---- 움직임 · 사인 톤 (src/editor/motion) ---- */
+.ed-motion-xmax {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--ed-motion-warn);
+  /* 글자 대비 4.5:1 이상 (다크 6.4, 라이트 4.8) */
+  color: var(--ed-motion-warn-ink);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ed-motion-stats {
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-tone-freq {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ed-tone-slider {
+  flex: 1;
+  min-width: 140px;
 }
