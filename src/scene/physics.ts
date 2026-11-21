@@ -5,6 +5,7 @@
  *   전기: Vg ─ Zsource ─ ampNode ─ 크로스오버(R, L+DCR, C+ESR) ─ 드라이버 단자들
  *     액티브 (network.channels): 채널마다 Vg·T(jω) ─ Zsource ─ 채널 노드 (dsp.ts). 이때 ampNode 소스는 없음
  *   드라이버: addDriver. 진동판 앞 노드 = A면 (reversed 면 B면), 뒤 노드 = 반대 면
+ *     material (모델·동축 HF 각각): sim/materials.withBreakup → 2질량 분할 진동 (없으면 강체 피스톤, 이전과 비트 단위 동일)
  *     sealedRear: 뒤 노드 ─ (뒤 공기 질량 + 뒤 캐비티 손실) ─ GND (챔버와 분리, sealedRearImpedance)
  *     동축: HF 는 별도 드라이버 회로 (hfTerminals), 뒤는 항상 밀폐, 앞은 LF 앞과 같은 면 (웨이 id = hfWayId)
  *   면이 챔버에 닿으면: 면 노드 ─ Mab(8ρ/(3π²a)) ─ 챔버 노드   (closedBox/vented 관례 → 저주파 총 질량 = Mms)
@@ -19,6 +20,7 @@ import { filledBoxImpedance } from '../sim/boxFill'
 import { amplifierOutputResistance, sourceImpedance as cableSourceImpedance } from '../sim/cable'
 import { Complex } from '../sim/complex'
 import { coneRadius, driverFromTS, type Driver } from '../sim/driver'
+import { withBreakup, type DiaphragmMaterialId as SimMaterialId } from '../sim/materials'
 import { Circuit, GND, type Branch, type ImpedanceFn } from '../sim/mna'
 import { pistonAirMassAcoustic, pistonAirMassMechanical, pistonRadiationImpedance } from '../sim/radiation'
 import { pistonR1X1 } from '../sim/radiation'
@@ -37,6 +39,8 @@ import { channelTransfer } from './dsp'
 import { add, chamberVolume, length, mountFrame, mountPose, scale, type Frame } from './geometry'
 import type {
   Connector,
+  DiaphragmMaterialId,
+  DiaphragmSpec,
   DriverConnector,
   DriverModel,
   PassiveRadiatorConnector,
@@ -216,16 +220,34 @@ function modelOf(scene: SpeakerScene, c: DriverConnector): DriverModel {
   return m
 }
 
-/** 장면 드라이버 → sim Driver (T/S 그대로) */
-export function sceneDriver(scene: SpeakerScene, c: DriverConnector, air: Air): Driver {
-  const m = modelOf(scene, c)
-  return driverFromTS({ name: `${c.id}(${m.id})`, ...m.ts }, air)
+// 장면 재질 id 와 sim 재질 표 id 가 같은 집합인지 컴파일 때 확인
+type SameIds = [DiaphragmMaterialId] extends [SimMaterialId] ? ([SimMaterialId] extends [DiaphragmMaterialId] ? true : never) : never
+const MATERIAL_IDS_MATCH: SameIds = true
+void MATERIAL_IDS_MATCH
+
+/** T/S + 진동판 재질 (있으면 브레이크업 2질량, 없으면 강체 피스톤 = 기존 결과 그대로) */
+function driverWithMaterial(
+  name: string,
+  ts: DriverModel['ts'],
+  shape: DriverModel['geometry']['diaphragm'],
+  spec: DiaphragmSpec | undefined,
+  air: Air,
+): Driver {
+  const d = driverFromTS({ name, ...ts }, air)
+  return spec ? withBreakup(d, { material: spec.material, thickness: spec.thickness, shape }, air) : d
 }
 
-/** 동축 유닛 HF → sim Driver (동축이 아니면 null) */
+/** 장면 드라이버 → sim Driver (T/S 그대로, material 이 있으면 브레이크업 포함) */
+export function sceneDriver(scene: SpeakerScene, c: DriverConnector, air: Air): Driver {
+  const m = modelOf(scene, c)
+  return driverWithMaterial(`${c.id}(${m.id})`, m.ts, m.geometry.diaphragm, m.material, air)
+}
+
+/** 동축 유닛 HF → sim Driver (동축이 아니면 null, coaxial.material 이 있으면 브레이크업 포함) */
 export function sceneHfDriver(scene: SpeakerScene, c: DriverConnector, air: Air): Driver | null {
   const m = modelOf(scene, c)
-  return m.coaxial ? driverFromTS({ name: `${c.id}(${m.id} HF)`, ...m.coaxial.ts }, air) : null
+  const x = m.coaxial
+  return x ? driverWithMaterial(`${c.id}(${m.id} HF)`, x.ts, x.diaphragm, x.material, air) : null
 }
 
 /**

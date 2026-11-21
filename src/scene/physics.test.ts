@@ -60,6 +60,21 @@ function swapTerminals(s: SpeakerScene, id: string): SpeakerScene {
   )
 }
 
+/**
+ * 강체 피스톤 장면 (진동판 재질 제거 → 브레이크업 없음). 강체 피스톤 해석해 (등가 드라이버·밴드패스 근·슬롯 로우패스) 와
+ * 비교하는 검증은 이것으로 한다 — 재질이 있으면 1 kHz 대 분할 진동이 수백 Hz 에서도 0.01 dB 이상 섞인다.
+ */
+function rigid(s: SpeakerScene): SpeakerScene {
+  return {
+    ...s,
+    driverModels: s.driverModels.map(({ material: _m, coaxial, ...m }) => {
+      if (!coaxial) return m
+      const { material: _h, ...hf } = coaxial
+      return { ...m, coaxial: hf }
+    }),
+  }
+}
+
 function expectValid(s: SpeakerScene) {
   expect(validateSceneRefs(s)).toEqual([])
   expect(geometryIssues(s)).toEqual([])
@@ -344,7 +359,8 @@ describe('터널형 아이소배릭 (ISOBARIC_TUNNEL_SUB)', () => {
   const eq = driverFromTS({ ...ts, Re: ts.Re / 2, Le: ts.Le / 2, Vas: ts.Vas / 2 }, air)
   const Vm = chamberVolume(ISOBARIC_TUNNEL_SUB, 'main')
   const Vc = chamberVolume(ISOBARIC_TUNNEL_SUB, 'coupling')
-  const base = withListener(ISOBARIC_TUNNEL_SUB, add(acousticCenter(ISOBARIC_TUNNEL_SUB, 'front'), [0, 0, 1]))
+  // 강체 피스톤 (등가 단일 드라이버 해석이 강체 결합을 가정)
+  const base = withListener(rigid(ISOBARIC_TUNNEL_SUB), add(acousticCenter(ISOBARIC_TUNNEL_SUB, 'front'), [0, 0, 1]))
   const drive = { Vg: 2.83, Rg: IDEAL_RG, distance: 1 }
 
   it('결합 챔버 → 0: 등가 단일 드라이버 밀폐형과 일치 (10–200 Hz ±0.01 dB)', () => {
@@ -420,8 +436,9 @@ describe('4차 밴드패스 (BANDPASS_4TH)', () => {
    * 두 근 ω1 < ω2 가 임피던스 두 봉우리 = 통과대역 양 끝. ω1·ω2 = ωc·ωb (통과대역 기하 중심 = √(fc·fb)).
    * 음압 ∝ s²/(4차) → 통과대역 아래·위 모두 12 dB/oct.
    */
-  const scene = BANDPASS_4TH
-  const m = model('sb1000')
+  // 강체 피스톤 (4차 해석해). 재질 있는 원래 예제는 마지막 검사에서만
+  const scene = rigid(BANDPASS_4TH)
+  const m = scene.driverModels[0]
   const noLe: SpeakerScene = { ...scene, driverModels: [{ ...m, ts: { ...m.ts, Le: 0 } }] }
   const d = sceneDriver(scene, driverOf(scene, 'sub'), air)
   const rhoc2 = air.rho * air.c * air.c
@@ -468,7 +485,7 @@ describe('4차 밴드패스 (BANDPASS_4TH)', () => {
     expect(Math.abs(sLo.splDb[1] - sLo.splDb[0] - 12)).toBeLessThan(0.5)
     expect(Math.abs(sHi.splDb[0] - sHi.splDb[1] - 12)).toBeLessThan(0.5)
     // 예제 그대로 (Le = 1.6 mH, QL = 7): 고역은 Re/(2πLe) ≈ 340 Hz 위로 전기 1차 저역통과가 겹쳐 더 가팔라진다
-    const ex = simulateScene(scene, hi, air)
+    const ex = simulateScene(BANDPASS_4TH, hi, air)
     expect(ex.splDb[0] - ex.splDb[1]).toBeGreaterThan(14)
   })
 
@@ -566,26 +583,27 @@ describe('2웨이 합산', () => {
    * 교과서 음향 LR2 의 성질을 장면 계산으로 확인한다:
    *   - 교차점에서 각 웨이 = 합 − 6.02 dB, 위상차 0 → 합 평탄 (상쇄 지수 0 dB)
    *   - 한쪽 극성을 뒤집으면 교차점에서 합 = 0 (깊은 노치)
-   * 허용오차: 실제 슬로프는 정확한 LR2 가 아니라서 (우퍼 ≈ 3차, 트위터 ≈ 4차 음향) 교차점 ±1 dB, 위상 ±20°,
-   * 평탄도는 측정값 ≈ 1.0 dB 에 여유를 둔 1.5 dB (지시서 목표 ±3 dB 보다 엄격), 노치 > 20 dB (측정 ≈ 29 dB).
+   * 허용오차: 실제 슬로프는 정확한 LR2 가 아니라서 (우퍼 ≈ 3차 + 종이 콘 브레이크업, 트위터 ≈ 4차 음향) 교차점 ±1 dB,
+   * 위상 ±20°, 평탄도는 측정값 ≈ 1.34 dB 에 여유를 둔 1.6 dB (목표 ±1.5 dB 보다 엄격), 노치 > 20 dB (측정 ≈ 28 dB).
+   * 재질 도입 (PB-165 종이 콘 브레이크업 ≈ 2.1 kHz) 으로 교차를 ≈ 2.5 → ≈ 2 kHz 로 재설계 (examples.ts TWO_WAY_DESIGN).
    */
   const spread = (y: Float64Array) => Math.max(...y) - Math.min(...y)
 
-  it('TWO_WAY_SEALED 예제: 축상 200 Hz–15 kHz 평탄 (halfSpace, 최대−최소 < 1.5 dB)', () => {
+  it('TWO_WAY_SEALED 예제: 축상 200 Hz–15 kHz 평탄 (halfSpace, 최대−최소 < 1.6 dB)', () => {
     expectValid(TWO_WAY_SEALED)
     const f = logFrequencies(200, 15000, 24)
     const s = simulateScene(TWO_WAY_SEALED, f, air)
-    expect(spread(s.splDb)).toBeLessThan(1.5)
+    expect(spread(s.splDb)).toBeLessThan(1.6)
   })
 
-  it('TWO_WAY_SEALED 예제: 음향 교차 ≈ 2.5 kHz 에서 각 웨이 −6 dB·같은 위상, 트위터 반전은 깊은 노치', () => {
+  it('TWO_WAY_SEALED 예제: 음향 교차 ≈ 2 kHz 에서 각 웨이 −6 dB·같은 위상, 트위터 반전은 깊은 노치', () => {
     const f = logFrequencies(1000, 6000, 96)
     const s = simulateScene(TWO_WAY_SEALED, f, air)
     const [w, t] = s.radiators
     let k = 0
     for (let i = 0; i < f.length; i++) if (Math.abs(w.splDb[i] - t.splDb[i]) < Math.abs(w.splDb[k] - t.splDb[k])) k = i
-    expect(f[k]).toBeGreaterThan(2200)
-    expect(f[k]).toBeLessThan(2800)
+    expect(f[k]).toBeGreaterThan(1800)
+    expect(f[k]).toBeLessThan(2200)
     expect(Math.abs(s.splDb[k] - w.splDb[k] - 6.02)).toBeLessThan(1)
     const dphi = Math.atan2(t.im[k], t.re[k]) - Math.atan2(w.im[k], w.re[k])
     expect(Math.abs((Math.atan2(Math.sin(dphi), Math.cos(dphi)) * 180) / Math.PI)).toBeLessThan(20)
@@ -956,12 +974,14 @@ describe('동축 유닛 (coaxial)', () => {
     const base = s.connectors[0] as DriverConnector
     const { coaxial: hfSection, ...lfModel } = cx
     // HF 만: coaxial T/S 를 같은 자리에 둔 밀폐 모델 (음향 중심 깊이 = HF 값)
+    // 진동판 형태·재질도 HF 값 (HF 브레이크업이 같게)
     const hfOnly: DriverModel = {
       ...lfModel,
       id: 'hfOnly',
       ts: hfSection!.ts,
-      geometry: { ...cx.geometry, acousticCenterDepth: hfSection!.acousticCenterDepth },
+      geometry: { ...cx.geometry, acousticCenterDepth: hfSection!.acousticCenterDepth, diaphragm: hfSection!.diaphragm },
       sealedRear: true,
+      material: hfSection!.material,
     }
     const { hfTerminals: _h, ...plain } = base
     const sh: SpeakerScene = {
@@ -1106,7 +1126,8 @@ describe('숨은 우퍼 동축 모니터 (HIDDEN_WOOFER_COAX)', () => {
     const fh = portTuningFrequency(chamberVolume(S, 'slot'), { shape: 'rect', ...HIDDEN_WOOFER_DESIGN.slot, length: MDF }, air)
     expect(fh).toBeGreaterThan(200)
     expect(fh).toBeLessThan(330)
-    const { circuit, probes } = buildSceneCircuit(S, air)
+    // 강체 피스톤: 체적속도 = Sd·코일 속도 (브레이크업이 있으면 S1·u1 + S2·u2 라 1.9 kHz PP 분할 진동이 4·fh 에서 섞임)
+    const { circuit, probes } = buildSceneCircuit(rigid(S), air)
     const Sd = model('lw130').ts.Sd
     for (const [x, tol] of [[0.1, 0.01], [0.2, 0.01], [0.5, 0.01], [2, 0.03], [3, 0.03], [4, 0.03]] as const) {
       const sol = circuit.solve(2 * Math.PI * x * fh)
@@ -1117,14 +1138,14 @@ describe('숨은 우퍼 동축 모니터 (HIDDEN_WOOFER_COAX)', () => {
     }
   })
 
-  it('반공간 축상 1 m: 50 Hz–15 kHz 최대−최소 < 1.5 dB (설계 목표 ±2 dB, 측정 ≈ 0.8 dB)', () => {
+  it('반공간 축상 1 m: 50 Hz–15 kHz 최대−최소 < 1.5 dB (설계 목표 ±2 dB, 측정 ≈ 1.0 dB — 재질 전 0.8 dB)', () => {
     const f = logFrequencies(50, 15000, 24)
     const r = simulateScene(S, f, air)
     expect(spread(r.splDb)).toBeLessThan(1.5)
   })
 
   it('두 교차점 (≈ 170 Hz, ≈ 3.3 kHz) 에서 두 웨이 크기가 같고 합이 각 웨이보다 +5 dB 이상 (같은 쪽 위상)', () => {
-    // 위상차가 0 이면 +6.02 dB, ±45° 면 +5.3 dB. 측정 ≈ −44° (우퍼↔LF), −31° (LF↔HF) → +5.4·+5.5 dB
+    // 위상차가 0 이면 +6.02 dB, ±45° 면 +5.3 dB. 측정 ≈ −44° (우퍼↔LF), −30° (LF↔HF) → +5.4·+5.5 dB
     const f = logFrequencies(60, 10000, 96)
     const r = simulateScene(S, f, air)
     const [lf, hf, slot] = r.radiators

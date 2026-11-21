@@ -7,8 +7,16 @@ import type { DriverModel, SpeakerScene } from './types'
 
 const MDF = 0.018
 
+/*
+ * 진동판 재질 (material) 지정 근거 — 물성·브레이크업 모델은 sim/materials.ts.
+ * T/S 는 그 재질로 만든 상태의 측정값. 진동판 질량 m_d = ρ·h·(면적 계수)·Sd 는 공기 제외 진동 질량 Mmd 의 일부
+ * (나머지 = 코일·보빈·서스펜션·접착제). 같은 모터·서스펜션에 진동판만 바꾼 변형은
+ *   Mmd' = Mmd − m_d + m_d',  Cms·Bl·Rms·Le 그대로 →  Fs' = Fs/√r,  Qes' = Qes·√r,  Qms' = Qms·√r,  Vas 그대로
+ *   (r = Mms'/Mms, Qes = √(Mms/Cms)·Re/Bl², Qms = √(Mms/Cms)/Rms) 로 일관되게 만든다.
+ */
 export const DRIVER_LIBRARY: readonly DriverModel[] = [
   {
+    // 종이 콘 0.45 mm: m_d ≈ 4.0 g / Mmd ≈ 18.0 g. 브레이크업 ≈ 2.1 kHz, 감쇠가 커서 완만 (+1.7 dB 정도)
     id: 'pb165',
     name: 'PB-165 우퍼 6.5"',
     role: 'woofer',
@@ -21,10 +29,12 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       acousticCenterDepth: 0.025,
       diaphragm: 'cone',
     },
+    material: { material: 'paper', thickness: 0.45e-3 },
   },
   {
+    // 알루미늄 돔 40 µm: m_d ≈ 0.092 g / Mmd ≈ 0.176 g. 돔 기준점 그 자체 (브레이크업 25 kHz, +10 dB)
     id: 'tw25',
-    name: 'TW-25 돔 트위터 1"',
+    name: 'TW-25 알루미늄 돔 트위터 1"',
     role: 'tweeter',
     ts: { Re: 4.8, Le: 0.05e-3, Fs: 650, Qms: 1.4, Qes: 0.9, Vas: 0.03e-3, Sd: 8.5e-4, Xmax: 0.0003 },
     geometry: {
@@ -37,8 +47,10 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     },
     // 돔 트위터: 뒤 캐비티가 자석 안에 밀폐 (Vas 0.03 L 에 포함) → 상자 압력에 안 밀림
     sealedRear: true,
+    material: { material: 'aluminum', thickness: 40e-6 },
   },
   {
+    // 광물 충전 PP 콘 0.6 mm (서브우퍼에 흔함): m_d ≈ 20 g / Mmd ≈ 106 g. 브레이크업 ≈ 0.9 kHz — 서브 대역 밖
     id: 'sb1000',
     name: 'SB-1000 서브 10"',
     role: 'subwoofer',
@@ -51,6 +63,7 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       acousticCenterDepth: 0.045,
       diaphragm: 'cone',
     },
+    material: { material: 'polypropylene', thickness: 0.6e-3 },
   },
   {
     // 3" 소프트 돔 미드레인지: 큰 자석(Bl ≈ 12 T·m), 가벼운 돔(Mms ≈ 6 g), Fs 380 Hz.
@@ -69,6 +82,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     },
     // 돔 미드: 뒤 챔버가 바스켓 뒤 캔에 밀폐
     sealedRear: true,
+    // 도프 처리 실크 0.3 mm: m_d ≈ 1.5 g / Mmd ≈ 5.7 g. 브레이크업 ≈ 6 kHz 이지만 감쇠가 커서 봉우리 ≈ +3 dB
+    material: { material: 'silk', thickness: 0.3e-3 },
   },
   {
     // 15" 우퍼: Mms ≈ 120 g, Bl ≈ 18 T·m, Fs 28 Hz → Vas ≈ 279 L, η₀ ≈ 1.7 % (2.83 V 감도 ≈ 96 dB)
@@ -84,6 +99,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       acousticCenterDepth: 0.06,
       diaphragm: 'cone',
     },
+    // PA 15" 종이 콘 0.8 mm: m_d ≈ 46 g / Mmd ≈ 91 g (큰 콘은 강성 때문에 두껍다). 브레이크업 ≈ 0.9 kHz, 완만
+    material: { material: 'paper', thickness: 0.8e-3 },
   },
   {
     // 동축 4" 콘 미드 + 0.75" 돔 (콘 목에 돔). LF 는 뒤 캔 밀폐 (Vas 1.5 L 에 캔 공기 포함).
@@ -102,6 +119,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       diaphragm: 'cone',
     },
     sealedRear: true,
+    // 금속 콘 동축 (LF 알루미늄 0.15 mm: m_d ≈ 2.5 g / Mmd ≈ 5.5 g, 브레이크업 ≈ 8.8 kHz — 3.3 kHz LR4 로 눌림)
+    material: { material: 'aluminum', thickness: 0.15e-3 },
     coaxial: {
       name: 'CX-110 HF 돔 0.75"',
       role: 'tweeter',
@@ -109,6 +128,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       diaphragm: 'dome',
       // 돔이 콘 목 (콘 안쪽) 에 있어 LF 음향 중심보다 1 cm 깊다
       acousticCenterDepth: 0.028,
+      // 알루미늄 돔 30 µm: m_d ≈ 0.023 g / Mmd ≈ 0.145 g. 작은 돔이라 브레이크업 ≈ 51 kHz (가청대역 밖)
+      material: { material: 'aluminum', thickness: 30e-6 },
     },
   },
   {
@@ -125,6 +146,81 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       acousticCenterDepth: 0.02,
       diaphragm: 'cone',
     },
+    // 롱스트로크 PP 콘 0.45 mm: m_d ≈ 3.9 g / Mmd ≈ 11.1 g. 브레이크업 ≈ 1.9 kHz, 완만 (숨은 우퍼는 165 Hz 아래만)
+    material: { material: 'polypropylene', thickness: 0.45e-3 },
+  },
+  {
+    // PB-165 와 같은 모터·서스펜션에 알루미늄 콘 0.2 mm (m_d 4.03 g → 8.05 g, Mmd 17.96 → 22.0 g, r = 1.2044)
+    //   Fs 38/√r = 34.6, Qes 0.42·√r = 0.461, Qms 3.8·√r = 4.17, 2.83 V 감도 −1.6 dB.
+    // 콘 기준점 (5.5 kHz, +10 dB) 과 같은 진동판 → 가청대역 안 날카로운 브레이크업. 크로스오버로 눌러야 함
+    id: 'al165',
+    name: 'AL-165 알루미늄 콘 우퍼 6.5"',
+    role: 'woofer',
+    ts: { Re: 5.6, Le: 0.45e-3, Fs: 34.6, Qms: 4.17, Qes: 0.461, Vas: 0.022, Sd: 0.0132, Xmax: 0.005 },
+    geometry: {
+      frameDiameter: 0.168,
+      cutoutDiameter: 0.144,
+      depth: 0.075,
+      displacement: 0.6e-3,
+      acousticCenterDepth: 0.025,
+      diaphragm: 'cone',
+    },
+    material: { material: 'aluminum', thickness: 0.2e-3 },
+  },
+  {
+    // TW-25 와 같은 모터·서스펜션에 베릴륨 돔 25 µm (m_d 0.092 g → 0.039 g, Mmd 0.176 → 0.124 g, r = 0.7437)
+    //   Fs 650/√r = 753.7, Qes 0.9·√r = 0.776, Qms 1.4·√r = 1.207, 2.83 V 감도 +2.6 dB (가벼워서).
+    // 브레이크업 ≈ 34 kHz, +12 dB (재질 효과는 10 kHz 아래 0.1 dB, 20 kHz 에서 1.7 dB)
+    id: 'be25',
+    name: 'BE-25 베릴륨 돔 트위터 1"',
+    role: 'tweeter',
+    ts: { Re: 4.8, Le: 0.05e-3, Fs: 753.7, Qms: 1.207, Qes: 0.776, Vas: 0.03e-3, Sd: 8.5e-4, Xmax: 0.0003 },
+    geometry: {
+      frameDiameter: 0.104,
+      cutoutDiameter: 0.075,
+      depth: 0.03,
+      displacement: 0.08e-3,
+      acousticCenterDepth: 0.002,
+      diaphragm: 'dome',
+    },
+    sealedRear: true,
+    material: { material: 'beryllium', thickness: 25e-6 },
+  },
+  {
+    // TW-25 와 같은 모터에 CVD 다이아몬드 돔 32 µm (m_d 0.092 g → 0.095 g, 거의 같은 무게, r = 1.0179)
+    //   Fs 644.3, Qes 0.908, Qms 1.413. 브레이크업 ≈ 65 kHz, 손실이 아주 작아 봉우리 ≈ +20 dB (날카로움)
+    id: 'dm25',
+    name: 'DM-25 다이아몬드 돔 트위터 1"',
+    role: 'tweeter',
+    ts: { Re: 4.8, Le: 0.05e-3, Fs: 644.3, Qms: 1.413, Qes: 0.908, Vas: 0.03e-3, Sd: 8.5e-4, Xmax: 0.0003 },
+    geometry: {
+      frameDiameter: 0.104,
+      cutoutDiameter: 0.075,
+      depth: 0.03,
+      displacement: 0.08e-3,
+      acousticCenterDepth: 0.002,
+      diaphragm: 'dome',
+    },
+    sealedRear: true,
+    material: { material: 'diamond', thickness: 32e-6 },
+  },
+  {
+    // 비교용: TW-25 모터에 티타늄 돔 30 µm (m_d 0.092 g → 0.115 g, r = 1.1121) → Fs 616.4, Qes 0.949, Qms 1.476.
+    // 무겁고 c_p 는 알루미늄 수준 → 브레이크업 ≈ 19 kHz, 가청대역 끝에 걸림
+    id: 'ti25',
+    name: 'TI-25 티타늄 돔 트위터 1"',
+    role: 'tweeter',
+    ts: { Re: 4.8, Le: 0.05e-3, Fs: 616.4, Qms: 1.476, Qes: 0.949, Vas: 0.03e-3, Sd: 8.5e-4, Xmax: 0.0003 },
+    geometry: {
+      frameDiameter: 0.104,
+      cutoutDiameter: 0.075,
+      depth: 0.03,
+      displacement: 0.08e-3,
+      acousticCenterDepth: 0.002,
+      diaphragm: 'dome',
+    },
+    sealedRear: true,
+    material: { material: 'titanium', thickness: 30e-6 },
   },
 ]
 
@@ -144,23 +240,27 @@ export const XO_CAP_ESR = 0.02
 /**
  * 2웨이 예제 크로스오버 설계값. 소자 값은 아래 twoWayNetwork 가 sim/crossover.ts 로 계산한다 (손으로 적은 값 없음).
  *
- * 목표: 기본 청취점 (트위터 축, 1 m) 에서 음향 교차 ≈ 2.5 kHz, 교차점에서 두 웨이가 각각 −6 dB·같은 위상
+ * 목표: 기본 청취점 (트위터 축, 1 m) 에서 음향 교차 ≈ 2 kHz, 교차점에서 두 웨이가 각각 −6 dB·같은 위상
  * (음향 Linkwitz-Riley 2차처럼 합이 평탄). 전기 필터만 LR2 로 맞추면 안 되는 이유:
  *   - 우퍼 음향 = 전기 로우패스 × 보이스코일 Le 극 (Re/(2π·Le) = 5.6/(2π·0.45 mH) ≈ 1.98 kHz, 1차)
- *   - 트위터 음향 = 전기 하이패스 × 자기 2차 고역 (Fs 650 Hz, Qts 0.55 → 2.5 kHz 에서 위상 약 +30° 앞섬)
- *   - 경로차: 우퍼 음향 중심이 3.7 cm 멀다 (108 µs, 2.5 kHz 에서 약 −95°)
+ *     × 종이 콘 브레이크업 (≈ 2.1 kHz, 감쇠가 커서 봉우리 대신 바깥 절반이 서서히 분리 → 위로 ≈ −5 dB, 위상 지연)
+ *   - 트위터 음향 = 전기 하이패스 × 자기 2차 고역 (Fs 650 Hz, Qts 0.55 → 교차 부근 위상 앞섬)
+ *   - 경로차: 우퍼 음향 중심이 3.7 cm 멀다 (108 µs, 2 kHz 에서 약 −78°)
  * 그래서 전기 차단은 음향 목표에 맞춰 비대칭으로 둔다 (드라이버 자체 롤오프 포함, 1/12 oct 격자 탐색으로 고름):
- *   우퍼: Butterworth 2차 로우패스 2.7 kHz (R = 우퍼 Re) + Zobel (Rz = Re, Cz = Le/Re² → 필터가 보는 부하 = Re)
- *   트위터: Butterworth 2차 하이패스 3.3 kHz (R = 트위터 Re) + L-pad 6 dB
+ *   우퍼: Linkwitz-Riley 2차 로우패스 2.7 kHz (R = 우퍼 Re) + Zobel (Rz = Re, Cz = Le/Re² → 필터가 보는 부하 = Re)
+ *   트위터: Butterworth 2차 하이패스 2.5 kHz (R = 트위터 Re) + L-pad 6 dB
  *     (L-pad = 맨몸 감도 차: 2.83 V 에서 트위터 고원 ≈ 95 dB, 우퍼 ≈ 89 dB)
  *   극성: 둘 다 정상 (+). 트위터를 반전하면 교차점에 깊은 노치가 생긴다.
- * 결과 (halfSpace, physics.test 가 고정): 200 Hz–15 kHz 최대−최소 ≈ 1.0 dB (≈ ±0.5 dB),
- *   음향 교차 ≈ 2.47 kHz 에서 두 웨이 위상차 ≈ −4°, 트위터 반전 시 ≈ 29 dB 노치.
- *   freeSpace + 배플 회절: 배플 스텝 (저역 최대 −6 dB) 때문에 같은 범위 폭 ≈ 6 dB — 배플 스텝 보정은 넣지 않았다.
+ * 재질 도입 전 설계 (우퍼 BW2 2.7 kHz, 트위터 BW2 3.3 kHz, 교차 ≈ 2.47 kHz) 는 강체 피스톤에서 ±0.5 dB 였지만
+ *   종이 콘 브레이크업이 교차 바로 아래에 오자 폭 ≈ 3.5 dB (교차 위상차 ≈ +40°, 3.2 kHz 골) 로 무너졌다
+ *   → 교차를 브레이크업 아래쪽으로 내리고 우퍼를 LR2 로 바꿔 다시 맞춤 (트위터 편심 ≈ 0.017 mm ≪ Xmax 0.3 mm).
+ * 결과 (halfSpace, physics.test 가 고정): 200 Hz–15 kHz 최대−최소 ≈ 1.3 dB (≈ ±0.7 dB),
+ *   음향 교차 ≈ 1.99 kHz 에서 두 웨이 위상차 ≈ −6°, 트위터 반전 시 ≈ 28 dB 노치.
+ *   freeSpace + 배플 회절: 배플 스텝 (저역 최대 −6 dB) 때문에 같은 범위 폭 ≈ 7.0 dB — 배플 스텝 보정은 넣지 않았다.
  */
 export const TWO_WAY_DESIGN = {
-  woofer: { alignment: 'butterworth', order: 2, fc: 2700, zobel: true },
-  tweeter: { alignment: 'butterworth', order: 2, fc: 3300, lpadDb: 6 },
+  woofer: { alignment: 'linkwitz-riley', order: 2, fc: 2700, zobel: true },
+  tweeter: { alignment: 'butterworth', order: 2, fc: 2500, lpadDb: 6 },
 } as const
 
 /** TWO_WAY_DESIGN → 크로스오버 소자 (노드: 우퍼 w+, Zobel 중간 wz, 트위터 하이패스 출력 t1, L-pad 뒤 t+) */
@@ -188,7 +288,7 @@ function twoWayNetwork(): SpeakerScene['network'] {
   }
 }
 
-/** 2웨이 밀폐형 북쉘프: 우퍼 + 돔 트위터, 음향 교차 ≈ 2.5 kHz (설계 근거는 TWO_WAY_DESIGN) */
+/** 2웨이 밀폐형 북쉘프: 종이 콘 우퍼 + 알루미늄 돔 트위터, 음향 교차 ≈ 2 kHz (설계 근거는 TWO_WAY_DESIGN) */
 export const TWO_WAY_SEALED: SpeakerScene = {
   version: 1,
   name: '2웨이 밀폐형 북쉘프',
@@ -378,8 +478,10 @@ const HW_INNER_H = HW_BOX.height - 2 * MDF
  *   우퍼: LR4 LP 165 Hz + 슬롯 공진 노치 (270 Hz, −8.5 dB, Q 2.4 — fh 와 같은 자리) + 저역 보강 (50 Hz, +5.5 dB, Q 1.5), −5 dB
  *     (게인 −5 dB = 우퍼 2개 + 슬롯 칸 상승분과 동축 감도 차)
  *   동축 LF: LR4 HP 145 Hz + LR4 LP 3.3 kHz, −1 dB.  동축 HF: LR4 HP 3.3 kHz, −1.5 dB, 지연 30 µs
- * 결과 (halfSpace, 동축 축 1 m, physics.test 가 고정): 50 Hz–15 kHz 최대−최소 ≈ 0.8 dB (목표 ±2 dB),
- *   음향 교차 ≈ 170 Hz (우퍼↔LF, 위상차 ≈ −44°), ≈ 3.3 kHz (LF↔HF, ≈ −31°), −3 dB ≈ 45 Hz, 2.83 V 에서 우퍼 편심 ≈ 1.8 mm.
+ * 결과 (halfSpace, 동축 축 1 m, physics.test 가 고정): 50 Hz–15 kHz 최대−최소 ≈ 1.0 dB (목표 ±2 dB),
+ *   음향 교차 ≈ 170 Hz (우퍼↔LF, 위상차 ≈ −44°), ≈ 3.3 kHz (LF↔HF, ≈ −30°), −3 dB ≈ 45 Hz, 2.83 V 에서 우퍼 편심 ≈ 1.8 mm.
+ *   진동판 재질 (LF 알루미늄 콘 브레이크업 ≈ 8.8 kHz +7 dB, HF 51 kHz, 우퍼 PP 1.9 kHz) 을 넣어도 DSP 는 그대로:
+ *   LF 봉우리가 LR4 3.3 kHz 아래 ≈ −27 dB 로 남아 폭이 0.8 → 1.0 dB 로만 늘었다 (재조정 불필요).
  *   freeSpace + 배플 회절: 배플 스텝 보정이 없어 같은 범위 폭 ≈ 9.2 dB.
  * 근사: 슬롯 칸은 집중 정수 (안 깊이 0.27 m → 600 Hz 부터 정상파, 교차 170 Hz 보다 위라 영향 작음),
  *   동축 HF 의 웨이브가이드 효과·도플러 IMD 는 없음 (physics.ts 주석).
