@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXAMPLE_SCENES, TWO_WAY_SEALED } from '../scene/examples'
+import { EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../scene/examples'
 import { moveConnector, updateChamber } from './ops'
 import {
   AUTOSAVE_KEY,
@@ -42,6 +42,18 @@ describe('내보내기/가져오기', () => {
     const bad = JSON.parse(exportScene(s))
     bad.drive.cable.material = 'unobtainium'
     expect(fail(JSON.stringify(bad))[0]).toMatch(/drive\.cable\.material/)
+  })
+
+  it('진동판 재질: 표에 없는 id·0 이하·1 cm 넘는 두께는 거부 (모델·동축 HF 모두)', () => {
+    const s = HIDDEN_WOOFER_COAX
+    const at = (mutate: (j: { driverModels: { material: { material: string; thickness: number }; coaxial?: { material: { thickness: number } } }[] }) => void) => {
+      const j = JSON.parse(exportScene(s))
+      mutate(j)
+      return fail(JSON.stringify(j))[0]
+    }
+    expect(at((j) => (j.driverModels[0].material.material = 'unobtanium'))).toMatch(/driverModels\[0\]\.material\.material/)
+    expect(at((j) => (j.driverModels[0].material.thickness = 0))).toMatch(/material\.thickness/)
+    expect(at((j) => (j.driverModels[0].coaxial!.material.thickness = 0.02))).toMatch(/coaxial\.material\.thickness/)
   })
 
   it('JSON 아님 / 너무 큼 / 모양 틀림 → 이유와 함께 거부', () => {

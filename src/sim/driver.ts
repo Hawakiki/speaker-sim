@@ -28,6 +28,25 @@ export interface Driver {
   readonly Sd: number
   /** 선형 최대 편심 (한쪽, peak) [m] */
   readonly Xmax: number
+  /** 분할 진동(브레이크업) 2질량 모델. 없으면 강체 피스톤 (materials.ts withBreakup 이 채움) */
+  readonly breakup?: BreakupParams
+}
+
+/**
+ * 분할 진동 2질량 모델 (공기 제외 질량 기준).
+ *   코일 쪽 질량 m1 = Mmd − m2, 면적 S1 = Sd − S2
+ *   바깥 질량 m2 ─ 결합 스프링 Zk = k(1 + jη)/(jω) (구조 감쇠) ─ m1
+ * 저주파 (Zk → ∞) 에서 두 질량이 같이 움직여 강체 피스톤 (Mmd, Sd) 과 같다.
+ */
+export interface BreakupParams {
+  /** 코일에서 먼 쪽 (분리되는) 진동판 질량 [kg] */
+  readonly m2: number
+  /** m2 가 방사하는 면적 [m²] (0 < S2 < Sd) */
+  readonly S2: number
+  /** 결합 스프링 강성 [N/m] */
+  readonly k: number
+  /** 결합 손실계수 (재질 η + 테두리 종단 손실) */
+  readonly eta: number
 }
 
 /** 데이터시트식 T/S 파라미터 (SI 단위, Vas [m³]). */

@@ -10,6 +10,8 @@ import type {
   CoaxialSection,
   Connector,
   CrossoverPart,
+  DiaphragmMaterialId,
+  DiaphragmSpec,
   Divider,
   DriverModel,
   DriverRole,
@@ -23,6 +25,7 @@ import type {
 } from '../scene/types'
 import { validateSceneRefs } from '../scene/validate'
 import type { BoxFill, FillMaterial } from '../sim/boxFill'
+import { DIAPHRAGM_MATERIALS } from '../sim/materials'
 import type { CableSpec, Stranding } from '../sim/cable'
 import type { PortCrossSection } from '../sim/systems/vented'
 
@@ -235,6 +238,17 @@ function part(v: unknown, p: string): CrossoverPart {
 }
 
 const DIAPHRAGMS = ['cone', 'dome', 'ribbon'] as const
+/** 진동판 재질 id (sim/materials.ts 표의 키) */
+const DIAPHRAGM_MATERIAL_IDS = Object.keys(DIAPHRAGM_MATERIALS) as DiaphragmMaterialId[]
+
+/** 진동판 재질·두께. 두께 상한 1 cm (실제 진동판은 수십 µm ~ 1 mm) */
+function diaphragmSpec(v: unknown, p: string): DiaphragmSpec {
+  const o = obj(v, p)
+  return {
+    material: oneOf(o.material, `${p}.material`, DIAPHRAGM_MATERIAL_IDS),
+    thickness: pos(o.thickness, `${p}.thickness`, 0.01),
+  }
+}
 
 function tsParams(v: unknown, p: string): DriverModel['ts'] {
   const ts = obj(v, p)
@@ -258,6 +272,7 @@ function coaxial(v: unknown, p: string): CoaxialSection {
     ts: tsParams(o.ts, `${p}.ts`),
     diaphragm: oneOf(o.diaphragm, `${p}.diaphragm`, DIAPHRAGMS),
     acousticCenterDepth: num(o.acousticCenterDepth, `${p}.acousticCenterDepth`, 0, 1),
+    ...(o.material !== undefined ? { material: diaphragmSpec(o.material, `${p}.material`) } : {}),
   }
 }
 
@@ -271,6 +286,7 @@ function driverModel(v: unknown, p: string): DriverModel {
     ts: tsParams(o.ts, `${p}.ts`),
     ...(o.sealedRear !== undefined ? { sealedRear: bool(o.sealedRear, `${p}.sealedRear`) } : {}),
     ...(o.coaxial !== undefined ? { coaxial: coaxial(o.coaxial, `${p}.coaxial`) } : {}),
+    ...(o.material !== undefined ? { material: diaphragmSpec(o.material, `${p}.material`) } : {}),
     geometry: {
       frameDiameter: pos(g.frameDiameter, `${p}.geometry.frameDiameter`, 3),
       cutoutDiameter: pos(g.cutoutDiameter, `${p}.geometry.cutoutDiameter`, 3),

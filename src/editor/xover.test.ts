@@ -28,6 +28,8 @@ const WOOFER: WayDesign = {
   connectorId: 'woofer',
   filter: 'lowpass',
   ...TWO_WAY_DESIGN.woofer,
+  // 아래 BW2 교과서 식 검사용 (예제 우퍼는 이제 LR2 — examples.ts TWO_WAY_DESIGN)
+  alignment: 'butterworth',
   R: 5.6,
   lpadDb: 0,
   inverted: false,
@@ -39,7 +41,7 @@ describe('자동 설계 (designWay)', () => {
   it('BW2 로우패스 + Zobel: 교과서 식 L = √2·R/ωc, C = 1/(√2·R·ωc), Rz = Re, Cz = Le/Re²', () => {
     const s = designWay(BARE, WOOFER)
     clean(s)
-    const wc = 2 * Math.PI * 2700
+    const wc = 2 * Math.PI * TWO_WAY_DESIGN.woofer.fc
     const L = part(s, 'woofer-L1')
     const C = part(s, 'woofer-C2')
     expect(L.kind === 'L' && L.henries).toBeCloseTo((Math.SQRT2 * 5.6) / wc, 12)
@@ -63,7 +65,7 @@ describe('자동 설계 (designWay)', () => {
     expect(part(s, 'tweeter-Rs')).toMatchObject({ a: 'tweeter.1', b: 'tweeter.2', ohms: 4.8 * (1 - k) })
     const rp = part(s, 'tweeter-Rp')
     expect(rp.kind === 'R' && rp.ohms).toBeCloseTo((4.8 * k) / (1 - k), 12)
-    const wc = 2 * Math.PI * 3300
+    const wc = 2 * Math.PI * TWO_WAY_DESIGN.tweeter.fc
     const c1 = part(s, 'tweeter-C1')
     expect(c1.kind === 'C' && c1.farads).toBeCloseTo(1 / (Math.SQRT2 * 4.8 * wc), 15)
     const l2 = part(s, 'tweeter-L2')
@@ -71,7 +73,8 @@ describe('자동 설계 (designWay)', () => {
   })
 
   it('예제 TWO_WAY_SEALED 와 같은 설계값 → 같은 응답 (토폴로지·값 동일, SPL·임피던스 1e-9 dB/Ω)', () => {
-    const s = designWay(designWay(BARE, WOOFER), TWEETER)
+    // 예제 설계값 그대로 (WOOFER 는 BW2 식 검사용이라 정렬만 예제 값으로 되돌림)
+    const s = designWay(designWay(BARE, { ...WOOFER, alignment: TWO_WAY_DESIGN.woofer.alignment }), TWEETER)
     clean(s)
     const f = logFrequencies(20, 20000, 12)
     const a = simulateScene(s, f, air)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../scene/examples'
+import { HIDDEN_WOOFER_COAX, TWO_WAY_DESIGN, TWO_WAY_SEALED } from '../scene/examples'
 import { geometryIssues } from '../scene/geometry'
 import { simulateScene } from '../scene/physics'
 import type { CrossoverPart, SpeakerScene } from '../scene/types'
@@ -161,7 +161,9 @@ describe('유령 가지', () => {
     expect(ids(gs[0].parts)).toEqual(['C2', 'L2', 'Rs', 'Rp'])
     expect(gs[0].sources).toEqual(['amp'])
     expect(gs[0].resonances.map((x) => [x.c.id, x.l.id])).toEqual([['C2', 'L2']])
-    expect(orphanMessage(ghost, gs[0])).toMatch(/^연결된 드라이버 없는 크로스오버 소자: C2, L2, Rs, Rp — 앰프에 직렬 공진 부하를 만들 수 있음 \(C2·L2 직렬 공진 3\.\d\d kHz/)
+    // 공진 = 트위터 하이패스 차단 (BW2 → f0 = fc, 아래 테스트). 문구 숫자는 seriesLcText 와 같은 소수 둘째 자리 kHz
+    const head = `연결된 드라이버 없는 크로스오버 소자: C2, L2, Rs, Rp — 앰프에 직렬 공진 부하를 만들 수 있음 (C2·L2 직렬 공진 ${(TWO_WAY_DESIGN.tweeter.fc / 1000).toFixed(2)} kHz`
+    expect(orphanMessage(ghost, gs[0]).slice(0, head.length)).toBe(head)
     // 지우기 → 경고 사라짐
     const fixed = deleteParts(ghost, ids(gs[0].parts))
     clean(fixed)
@@ -194,20 +196,22 @@ describe('유령 가지', () => {
 })
 
 describe('직렬 LC 공진 · 앰프 부하 원인 설명', () => {
-  it('f0 = 1/(2π√(LC)), 저항 = DCR + ESR (2웨이 하이패스 C2·L2 = 설계 3.3 kHz Butterworth 2차)', () => {
+  it('f0 = 1/(2π√(LC)), 저항 = DCR + ESR (2웨이 하이패스 C2·L2 = 설계 fc Butterworth 2차)', () => {
+    const fc = TWO_WAY_DESIGN.tweeter.fc
+    expect(TWO_WAY_DESIGN.tweeter.alignment).toBe('butterworth')
     const [x] = seriesLc(TWO_WAY_SEALED).filter((k) => k.c.id === 'C2')
     const L = x.l.henries
     const C = x.c.farads
     expect(x.f0).toBeCloseTo(1 / (2 * Math.PI * Math.sqrt(L * C)), 9)
     // Butterworth 2차 하이패스: C = 1/(√2·ω·R), L = √2·R/ω → LC = 1/ω² → f0 = fc 정확히 (반올림 없음)
-    expect(x.f0).toBeCloseTo(3300, 6)
+    expect(x.f0).toBeCloseTo(fc, 6)
     expect(x.resistance).toBeCloseTo(x.l.dcr + x.c.esr, 12)
-    expect(seriesLcText(TWO_WAY_SEALED, x)).toBe(`C2·L2 직렬 공진 3.30 kHz (DCR+ESR ≈ ${(x.l.dcr + x.c.esr).toFixed(2)} Ω)`)
+    expect(seriesLcText(TWO_WAY_SEALED, x)).toBe(`C2·L2 직렬 공진 ${(fc / 1000).toFixed(2)} kHz (DCR+ESR ≈ ${(x.l.dcr + x.c.esr).toFixed(2)} Ω)`)
     // 우퍼 쪽 L1·C1 도 직렬 LC (앰프 → L1 → w+ → C1 → gnd)
     expect(seriesLc(TWO_WAY_SEALED).map((k) => `${k.l.id}${k.c.id}`).sort()).toEqual(['L1C1', 'L2C2'])
   })
 
-  it('사용자 사례 재현: 트위터 (+ L-pad) 를 지움 → |Z|min 이 3.3 kHz 근처, 1 Ω 미만, "원인 후보: C2·L2 직렬 공진"', () => {
+  it('사용자 사례 재현: 트위터 (+ L-pad) 를 지움 → |Z|min 이 하이패스 fc 근처, 1 Ω 미만, "원인 후보: C2·L2 직렬 공진"', () => {
     // L-pad 가 남아 있으면 Rs + Rp 가 L2 와 병렬로 공진을 눌러 |Z|min ≈ 4.4 Ω (경고 없음) — 유령 가지 경고만 뜸
     const padded = deleteConnector(TWO_WAY_SEALED, 'tweeter')
     expect(loadFindings(padded, simulateScene(padded, logFrequencies(20, 20000, 48), STANDARD_AIR))).toEqual([])
@@ -225,7 +229,8 @@ describe('직렬 LC 공진 · 앰프 부하 원인 설명', () => {
     expect(f.zMin).toBeGreaterThan(x.resistance * 0.8)
     // 1/48 옥타브 격자 + 다른 가지의 리액턴스로 최저점이 공진에서 조금 비켜남 → 5 % 안
     expect(Math.abs(f.fAt / x.f0 - 1)).toBeLessThan(0.05)
-    expect(f.message).toContain(`원인 후보: C2·L2 직렬 공진 3.30 kHz (DCR+ESR ≈ ${x.resistance.toFixed(2)} Ω).`)
+    // 첫 후보 = C2·L2. 예제 우퍼가 LR2 2.7 kHz 라 L1·C1 공진 (f0 = fc) 도 가까워 뒤에 함께 나열될 수 있음 → 마침표까지는 안 봄
+    expect(f.message).toContain(`원인 후보: C2·L2 직렬 공진 ${(x.f0 / 1000).toFixed(2)} kHz (DCR+ESR ≈ ${x.resistance.toFixed(2)} Ω)`)
     // 드라이버 병렬 제안 (직렬-병렬) 대신 유령 가지를 지우라는 안내
     expect(f.message).toContain('지우기')
     // 정상 2웨이는 경고 없음
