@@ -18,8 +18,9 @@ export const HEADROOM = 0.5
 /** IR [Pa/V] → 디지털 배율 */
 export const DIGITAL_SCALE = HEADROOM / REF_PA_PER_V
 
-export type PathId = 'current' | 'snapshot' | 'flat'
-export const PATHS: readonly PathId[] = ['current', 'snapshot', 'flat']
+/** current 지금 설계 (방 모드면 방 안), snapshot 고정한 설계, flat 평탄 기준, dry 같은 설계 방 없이 (방 모드만) */
+export type PathId = 'current' | 'snapshot' | 'flat' | 'dry'
+export const PATHS: readonly PathId[] = ['current', 'snapshot', 'flat', 'dry']
 
 /** 가상 청취 음량 범위·기본 [dB SPL] */
 export const VIRTUAL_SPL_RANGE: readonly [number, number] = [60, 110]
@@ -42,18 +43,24 @@ export function flatPath(current: IrSet): { ir: Float32Array; power: Float64Arra
 
 /**
  * 경로별 재생 이득 (진폭 배수, 디지털 배율 제외). match 면 K 가중 음량을 평탄 기준에 맞춤, 아니면 모두 1.
- * 스냅샷이 없으면 그 자리는 1.
+ * 스냅샷·방 없이 경로가 없으면 그 자리는 1. 실내 IR 도 같은 방식 (잔향 에너지까지 포함한 K 음량) — 방 울림 때문에
+ * 커지거나 작아진 것처럼 들리는 착각을 막는다.
  */
 export function pathGains(
   psd: Float64Array,
   fs: number,
-  powers: { readonly current: Float64Array; readonly snapshot: Float64Array | null; readonly flat: Float64Array },
+  powers: {
+    readonly current: Float64Array
+    readonly snapshot: Float64Array | null
+    readonly flat: Float64Array
+    readonly dry?: Float64Array | null
+  },
   match: boolean,
 ): Record<PathId, number> {
-  if (!match) return { current: 1, snapshot: 1, flat: 1 }
-  const list = [powers.flat, powers.current, powers.snapshot ?? powers.current]
+  if (!match) return { current: 1, snapshot: 1, flat: 1, dry: 1 }
+  const list = [powers.flat, powers.current, powers.snapshot ?? powers.current, powers.dry ?? powers.current]
   const g = loudnessMatchGains(psd, list, fs, 0)
-  return { flat: g[0], current: g[1], snapshot: powers.snapshot ? g[2] : 1 }
+  return { flat: g[0], current: g[1], snapshot: powers.snapshot ? g[2] : 1, dry: powers.dry ? g[3] : 1 }
 }
 
 /** 가상 청취 음량 → 앰프 배율 k_v [V per FS]. 소리가 없는 음원·응답이면 0 */

@@ -6,7 +6,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SpeakerScene } from '../../scene/types'
 import type { SpaceMode } from '../response/compute'
-import { computeListen, type IrReply, type IrRequest, type IrSet, type ListenReply, type PsdRequest } from './compute'
+import {
+  computeListen,
+  type IrReply,
+  type IrRequest,
+  type IrSet,
+  type ListenReply,
+  type ListenStage,
+  type PsdRequest,
+} from './compute'
 
 /** 장면 변경 뒤 계산 시작까지 [ms] */
 export const LISTEN_DELAY_MS = 300
@@ -17,6 +25,8 @@ export interface ListenIrState {
   /** 계산 중이거나 대기 중 */
   readonly busy: boolean
   readonly worker: boolean
+  /** 지금 계산 중인 요청의 진행 (작업 스레드만 — 메인 스레드 대체 경로는 한 번에 끝나서 없음) */
+  readonly progress: { readonly stage: ListenStage; readonly fraction: number } | null
 }
 
 const makeWorker = () => new Worker(new URL('./listen.worker.ts', import.meta.url), { type: 'module' })
@@ -34,13 +44,19 @@ export function useListenIr(scene: SpeakerScene, space: SpaceMode, fs: number | 
   const pending = useRef<{ req: IrRequest; key: unknown } | null>(null)
   const nextId = useRef(0)
   const sendRef = useRef<(r: { req: IrRequest; key: unknown }) => void>(() => {})
+  const [progress, setProgress] = useState<ListenIrState['progress']>(null)
 
   useEffect(() => {
     const onReply = (r: ListenReply) => {
+      if (r.kind === 'progress') {
+        if (inflight.current?.req.id === r.id) setProgress({ stage: r.stage, fraction: r.fraction })
+        return
+      }
       if (r.kind !== 'ir') return
       const fl = inflight.current
       if (fl?.req.id !== r.id) return
       inflight.current = null
+      setProgress(null)
       const p = pending.current
       pending.current = null
       const worker = workerRef.current !== null
@@ -92,7 +108,8 @@ export function useListenIr(scene: SpeakerScene, space: SpaceMode, fs: number | 
 
   const k = state.key as readonly [SpeakerScene, SpaceMode, number] | null
   const answered = k !== null && k[0] === scene && k[1] === space && k[2] === fs
-  return { last: state.last, problems: state.problems, worker: state.worker, busy: fs !== null && !answered }
+  const busy = fs !== null && !answered
+  return { last: state.last, problems: state.problems, worker: state.worker, busy, progress: busy ? progress : null }
 }
 
 /** 음원 대표 구간 → 파워 스펙트럼 (한 번 쓰는 작업 스레드, 안 되면 메인 스레드) */

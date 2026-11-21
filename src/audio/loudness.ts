@@ -158,7 +158,11 @@ export function pinkNoisePsd(fs: number, m = PSD_SIZE, rms = 0.1): Float64Array 
 }
 
 /**
- * IR → Welch 격자 (k·fs/M) 의 |H|². IR 이 M 보다 길면 P = 2^⌈log2 len⌉ 칸으로 변환하고 P/M 칸마다 하나 (정확한 표본).
+ * IR → Welch 격자 (k·fs/M) 의 |H|². IR 이 M 보다 길면 P = 2^⌈log2 len⌉ 칸으로 변환하고 Welch 칸 하나 폭
+ * [k − ½, k + ½)·fs/M 안의 P/M 개 고운 칸을 산술 평균한다.
+ *   근거: 정상 신호의 출력 평균 제곱 = ∫ S_x(f)·|H(f)|² df 이고 Welch 추정 P[k] 는 칸 폭만큼 고르게 편 S_x 다 →
+ *   칸마다 필요한 값은 |H|² 의 칸 평균. 한 점 표본은 실내 IR (모드 봉우리 폭 ≈ 1 Hz ≪ 칸 폭 5.9 Hz) 에서 크게 흔들린다.
+ *   IR 이 M 이하면 (P = M) 그대로 한 점 = 정확한 값.
  */
 export function powerOnGrid(ir: ArrayLike<number>, m = PSD_SIZE): Float64Array {
   const p = Math.max(m, nextPow2(ir.length))
@@ -167,10 +171,19 @@ export function powerOnGrid(ir: ArrayLike<number>, m = PSD_SIZE): Float64Array {
   for (let i = 0; i < ir.length; i++) re[i] = ir[i]
   fft(re, im)
   const step = p / m
+  const half = step >> 1
   const out = new Float64Array(m / 2 + 1)
   for (let k = 0; k <= m / 2; k++) {
-    const j = k * step
-    out[k] = re[j] * re[j] + im[j] * im[j]
+    const c = k * step
+    let s = 0
+    let n = 0
+    // 칸 [c − half, c + half): 음수 주파수 쪽은 에르미트 대칭 (|X(−f)| = |X(f)|) 이라 |j| 로 접는다
+    for (let j = c - half; j < c - half + step; j++) {
+      const q = Math.min(Math.abs(j), p - Math.abs(j))
+      s += re[q] * re[q] + im[q] * im[q]
+      n++
+    }
+    out[k] = s / n
   }
   return out
 }

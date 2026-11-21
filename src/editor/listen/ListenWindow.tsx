@@ -1,6 +1,8 @@
 /**
- * 듣기 창 (M6a, 무향): 내 음원 → 지금 설계 / 고정한 설계 / 평탄 기준 IR → 내 재생 장비.
- *   - 세 경로를 함께 돌리고 선택만 바꾼다 (같은 재생 장비 → 들리는 차이 = 설계 차이). 1·2·3 키, 스페이스 = 재생.
+ * 듣기 창: 내 음원 → 지금 설계 / 고정한 설계 / 평탄 기준 / (방 모드) 같은 설계 방 없이 IR → 내 재생 장비.
+ *   - 경로를 함께 돌리고 선택만 바꾼다 (같은 재생 장비 → 들리는 차이 = 설계 차이). 1·2·3·4 키, 스페이스 = 재생.
+ *   - 방 모드 (M6b): 지금 설계 = 실내 IR (저역 모드 + 초기 반사 + 잔향 꼬리). 4 = 같은 설계를 방 없이 (방이 더한 몫 A/B).
+ *     스냅샷은 찍은 때의 공간 IR 그대로.
  *   - 음량 맞춤 (기본 켬): K 가중 음량을 평탄 기준에 맞춤. 끄면 실제 감도 차이 (2.83 V 기준) 그대로.
  *   - 계기 (AudioWorklet): 가상 청취 음량에서 필요한 앰프 전압 기준 편심·포트 속도·전압·전력. 정보만 (자동 리미터·EQ 없음).
  *   - 음원 파일은 이 브라우저 안에서만 (decodeAudioData). 업로드·외부 전송 없음.
@@ -18,6 +20,7 @@ import {
 } from 'react'
 import { pinkNoisePsd } from '../../audio/loudness'
 import { pinkNoise } from '../../audio/signals'
+import { P_REF } from '../../sim/air'
 import type { SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
@@ -25,7 +28,7 @@ import { CheckField, NumberField } from '../panels/fields'
 import { DB } from '../panels/units'
 import type { SpaceMode } from '../response/compute'
 import { createAudioHolder, type ListenAudio } from './audioHolder'
-import { representativeSegment, type IrSet } from './compute'
+import { representativeSegment, type IrSet, type ListenMode, type ListenStage } from './compute'
 import type { MeterFrame } from './graph'
 import {
   DIGITAL_SCALE,
@@ -69,8 +72,25 @@ const PATH_LABEL: Readonly<Record<PathId, string>> = {
   current: '지금 설계',
   snapshot: '고정한 설계',
   flat: '평탄 기준',
+  dry: '같은 설계, 방 없이 (무향)',
 }
-const PATH_KEY: Readonly<Record<PathId, string>> = { current: '1', snapshot: '2', flat: '3' }
+const PATH_KEY: Readonly<Record<PathId, string>> = { current: '1', snapshot: '2', flat: '3', dry: '4' }
+const PATH_ORDER: readonly PathId[] = ['current', 'snapshot', 'flat', 'dry']
+
+const STAGE_LABEL: Readonly<Record<ListenStage, string>> = {
+  modes: '저역 모드',
+  early: '직접음·초기 반사',
+  tail: '잔향 꼬리',
+  mix: '합치기',
+  anechoic: '방 없는 소리·계기',
+}
+
+/** 공간 이름 (상태·스냅샷 표시) */
+const SPACE_NAME: Readonly<Record<ListenMode, string>> = {
+  room: '방 안',
+  halfSpace: '반공간',
+  freeSpaceDiffraction: '자유 공간 + 회절',
+}
 
 /** 계기 화면 갱신 간격 [ms] · 최근 최댓값 창 [프레임 = 0.05 s] */
 const METER_UI_MS = 125
@@ -123,13 +143,17 @@ export function ListenWindow(p: Props) {
   const cur = ir.last
   const flat = useMemo(() => (cur ? flatPath(cur) : null), [cur])
   const effPsd = useMemo(() => psd ?? (fs ? pinkNoisePsd(fs) : null), [psd, fs])
-  const sel: PathId = selected === 'snapshot' && !snapshot ? 'current' : selected
+  const available = (id: PathId) => (id === 'snapshot' ? snapshot !== null : id === 'dry' ? !!cur?.dry : true)
+  const sel: PathId = available(selected) ? selected : 'current'
+  const inRoom = cur?.space === 'room'
 
   // ---- IR 를 그래프에 (바뀐 것만, 쉬는 컨볼버로 교차 페이드) ----
   useEffect(() => {
     if (!audio || !cur || !flat) return
     audio.graph.setIr('current', scaled(cur.ir))
     audio.graph.setIr('flat', scaled(flat.ir))
+    if (cur.dry) audio.graph.setIr('dry', scaled(cur.dry.ir))
+    else audio.graph.clearIr('dry')
   }, [audio, cur, flat])
   useEffect(() => {
     if (audio && snapshot) audio.graph.setIr('snapshot', scaled(snapshot.set.ir))
@@ -138,17 +162,24 @@ export function ListenWindow(p: Props) {
   // ---- 선택·음량 맞춤 ----
   const gains = useMemo(() => {
     if (!cur || !flat || !effPsd || !fs) return null
-    return pathGains(effPsd, fs, { current: cur.power, snapshot: snapshot?.set.power ?? null, flat: flat.power }, match)
+    return pathGains(
+      effPsd,
+      fs,
+      { current: cur.power, snapshot: snapshot?.set.power ?? null, flat: flat.power, dry: cur.dry?.power ?? null },
+      match,
+    )
   }, [cur, flat, effPsd, fs, snapshot, match])
   useEffect(() => {
     if (audio && gains) audio.graph.select(sel, gains)
   }, [audio, gains, sel])
 
-  // ---- 계기: 선택한 설계의 필터 (평탄 기준은 계기 없음) ----
-  const meterSet: IrSet | null = sel === 'current' ? cur : sel === 'snapshot' ? (snapshot?.set ?? null) : null
+  // ---- 계기: 선택한 설계의 필터 (평탄 기준은 계기 없음). 방 없이 = 지금 설계 필터 (전기·기계량은 방과 무관) ----
+  const meterSet: IrSet | null = sel === 'current' || sel === 'dry' ? cur : sel === 'snapshot' ? (snapshot?.set ?? null) : null
+  // 가상 청취 음량의 기준 응답: 방 없이 경로는 무향 청취 위치 음압
+  const meterPower = sel === 'dry' ? (cur?.dry?.power ?? null) : (meterSet?.power ?? null)
   const kv = useMemo(
-    () => (meterSet && effPsd ? voltageScale(effPsd, meterSet.power, virtualSpl) : 0),
-    [meterSet, effPsd, virtualSpl],
+    () => (meterPower && effPsd ? voltageScale(effPsd, meterPower, virtualSpl) : 0),
+    [meterPower, effPsd, virtualSpl],
   )
   const [meterOn, setMeterOn] = useState(false)
   useEffect(() => {
@@ -300,7 +331,7 @@ export function ListenWindow(p: Props) {
     const path = (Object.keys(PATH_KEY) as PathId[]).find((k) => PATH_KEY[k] === e.key)
     if (path) {
       e.preventDefault()
-      if (path !== 'snapshot' || snapshot) setSelected(path)
+      if (available(path)) setSelected(path)
     } else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault()
       togglePlay()
@@ -312,13 +343,19 @@ export function ListenWindow(p: Props) {
     audio?.player.setLoop(range)
   }, [audio, loop])
 
+  const progressText = ir.progress
+    ? `${STAGE_LABEL[ir.progress.stage]} ${Math.round(ir.progress.fraction * 100)} %`
+    : ''
   const status = cur
-    ? `IR N = ${cur.n} · 길이 ${((cur.ir.length / cur.fs) * 1000).toFixed(0)} ms · fs ${(cur.fs / 1000).toFixed(1)} kHz · 계산 ${cur.ms.toFixed(0)} ms (${ir.worker ? '작업 스레드' : '메인 스레드'})`
+    ? `${SPACE_NAME[cur.space]} · IR N = ${cur.n} · 길이 ${((cur.ir.length / cur.fs) * 1000).toFixed(0)} ms · fs ${(cur.fs / 1000).toFixed(1)} kHz · 계산 ${cur.ms.toFixed(0)} ms (${ir.worker ? '작업 스레드' : '메인 스레드'})`
     : ir.problems
       ? '계산할 수 없습니다'
       : audioError
         ? `소리 장치를 열 수 없습니다: ${audioError}`
-        : '계산 중…'
+        : `계산 중…${progressText ? ` ${progressText}` : ''}`
+  const room = cur?.room ?? null
+  // 1 kHz 옥타브 RT60 (꼬리에 쓴 Eyring 값)
+  const rt1k = room ? room.t60[room.bands.indexOf(1000)] : null
 
   return (
     <div
@@ -337,12 +374,20 @@ export function ListenWindow(p: Props) {
         {(h) => (
           <p className="ed-hint ed-resp-status" role="status">
             {status}
-            {cur && ir.busy ? ' · 다시 계산 중…' : ''}
+            {cur && ir.busy ? ` · 다시 계산 중…${progressText ? ` ${progressText}` : ''}` : ''}
             {cur && !cur.converged ? ' · 꼬리가 다 담기지 않았습니다' : ''}
             {h}
           </p>
         )}
       </Help>
+      {ir.progress && (
+        <progress
+          className="ed-listen-progress"
+          max={1}
+          value={ir.progress.fraction}
+          aria-label={`듣기 계산 진행: ${progressText}`}
+        />
+      )}
       {ir.problems && (
         <div className="ed-resp-problem" role="alert">
           <strong>계산하지 않음</strong> — 장면에 문제가 있습니다{cur ? '. 마지막 설계 소리를 그대로 들려줍니다' : ''}.
@@ -354,25 +399,65 @@ export function ListenWindow(p: Props) {
         </div>
       )}
       <ul className="ed-listen-notes">
-        <Help topic="listenSpace">
-          {(h) => (
-            <li>
-              {cur?.roomFallback
-                ? '방 듣기는 다음 단계입니다. 지금은 자유 공간 + 배플 회절 (반사 없음) 로 듣습니다.'
-                : cur?.space === 'halfSpace'
+        {inRoom && room ? (
+          <>
+            <Help topic="listenRoomIr">
+              {(h) => (
+                <li>
+                  방 안 청취 위치에서 듣습니다. 실내 임펄스 응답 길이 {((cur.ir.length / cur.fs) * 1000).toFixed(0)} ms
+                  {rt1k !== null ? ` · 울림 시간 (1 kHz) ${rt1k.toFixed(2)} 초` : ''}.{h}
+                </li>
+              )}
+            </Help>
+            <Help topic="listenRoomModes">
+              {(h) => (
+                <li>
+                  {Math.round(room.toHz)} Hz 아래는 방 모드 {room.modeCount}개를 정확히 더합니다 ({Math.round(room.fromHz)}–
+                  {Math.round(room.toHz)} Hz 에서 이어 붙임).{h}
+                </li>
+              )}
+            </Help>
+            <Help topic="listenEarly">
+              {(h) => (
+                <li>
+                  직접음과 {room.maxOrder}번까지 튄 반사는 벽 위치대로 계산합니다.{h}
+                </li>
+              )}
+            </Help>
+            <Help topic="listenTail">
+              {(h) => (
+                <li>
+                  그 뒤 잔향 꼬리는 {room.tailStartMs.toFixed(0)}–{room.tailFullMs.toFixed(0)} ms 사이에 서서히 켜집니다.{h}
+                </li>
+              )}
+            </Help>
+          </>
+        ) : (
+          <Help topic="listenSpace">
+            {(h) => (
+              <li>
+                {cur?.space === 'halfSpace'
                   ? '반공간 (무한 배플, 반사 없음) 으로 듣습니다.'
-                  : '자유 공간 + 배플 회절 (반사 없음) 로 듣습니다.'}
-              {h}
-            </li>
-          )}
-        </Help>
+                  : '자유 공간 + 배플 회절 (반사 없음) 로 듣습니다. 방 안 소리는 공간 모드를 "방" 으로 바꾸면 들립니다.'}
+                {h}
+              </li>
+            )}
+          </Help>
+        )}
         <Help topic="listenHeadphones">
-          {(h) => (
-            <li>
-              헤드폰을 권장합니다. 들리는 소리는 내 재생 장비와 방을 한 번 더 거칩니다.
-              {h}
-            </li>
-          )}
+          {(h) =>
+            inRoom ? (
+              <li className="ed-listen-warn" role="note">
+                <strong>헤드폰으로 들으세요.</strong> 스피커로 들으면 이 방의 울림 위에 지금 앉은 방의 울림이 한 번 더 겹칩니다.
+                {h}
+              </li>
+            ) : (
+              <li>
+                헤드폰을 권장합니다. 들리는 소리는 내 재생 장비와 방을 한 번 더 거칩니다.
+                {h}
+              </li>
+            )
+          }
         </Help>
       </ul>
 
@@ -436,31 +521,44 @@ export function ListenWindow(p: Props) {
           {(h) => (
             <fieldset className="ed-group ed-listen-paths">
               <legend>
-                듣는 소리 (1 · 2 · 3 키){h}
+                듣는 소리 (1 · 2 · 3 · 4 키){h}
               </legend>
-              {(['current', 'snapshot', 'flat'] as const).map((id) => (
+              {PATH_ORDER.map((id) => (
                 <label key={id} className="ed-listen-path">
                   <input
                     type="radio"
                     name="ed-listen-path"
                     value={id}
                     checked={sel === id}
-                    disabled={id === 'snapshot' && !snapshot}
+                    disabled={!available(id)}
                     aria-keyshortcuts={PATH_KEY[id]}
                     onChange={() => setSelected(id)}
                   />
                   <span>
-                    {PATH_KEY[id]}. {PATH_LABEL[id]}
-                    {id === 'snapshot' && (snapshot ? ` (${snapshot.at} 고정)` : ' (아직 없음)')}
+                    {PATH_KEY[id]}. {id === 'current' && inRoom ? '지금 설계, 방 안' : PATH_LABEL[id]}
+                    {id === 'snapshot' &&
+                      (snapshot ? ` (${snapshot.at} 고정 · ${SPACE_NAME[snapshot.set.space]})` : ' (아직 없음)')}
+                    {id === 'dry' && !cur?.dry ? ' (방 모드에서만)' : ''}
                   </span>
                   <span className="ed-listen-gain">
-                    {gains && (id !== 'snapshot' || snapshot) ? (match ? `맞춤 ${db(gains[id])}` : '맞춤 끔') : ''}
+                    {gains && available(id) ? (match ? `맞춤 ${db(gains[id])}` : '맞춤 끔') : ''}
                   </span>
                 </label>
               ))}
             </fieldset>
           )}
         </Help>
+        {inRoom && (
+          <Help topic="listenDry">
+            {(h) => (
+              <p className="ed-hint">
+                1 과 4 를 바꿔 들으면 방이 더한 소리 (반사·울림·저음 봉우리) 만 들립니다.
+                {gains && match ? ` 음량 맞춤으로 방 안 소리를 ${db(gains.current / gains.dry)} (방 없이 대비) 맞췄습니다.` : ''}
+                {h}
+              </p>
+            )}
+          </Help>
+        )}
         <div className="ed-listen-row">
           <Help topic="listenSnapshot">
             {(h) => (
@@ -490,6 +588,9 @@ export function ListenWindow(p: Props) {
           {(h) => (
             <p className="ed-hint">
               감도 ({SENS_VOLTS} V, 청취 위치): 지금 설계 {cur ? `${sensitivityDb(cur, SENS_VOLTS).toFixed(1)} dB` : '—'}
+              {cur?.dry && inRoom
+                ? ` (방 안 울림 포함) · 방 없이 ${(20 * Math.log10((cur.dry.passbandPa * SENS_VOLTS) / P_REF)).toFixed(1)} dB`
+                : ''}
               {snapshot ? ` · 고정한 설계 ${sensitivityDb(snapshot.set, SENS_VOLTS).toFixed(1)} dB` : ''}
               {h}
             </p>
