@@ -3,6 +3,7 @@
  *
  *   저역 (f ≤ f_b): 방사체마다 체적속도 U 의 단극 (저역에서 상자는 무지향) → p_j = jωρ·U_j·G_modal(r|r_j)
  *     직접음·벽 근처 패임 (SBIR)·모드 봉우리가 모두 이 합 하나에 들어 있다.
+ *     그릴이 덮은 방사체는 U × 그릴 투과 T (청취 방향, 고역 sceneField 와 같은 값 — 프레임 회절은 저역에서 0 이라 뺌).
  *   고역 (f ≥ f_a): 직접음 sceneField (자유 공간 + 배플 회절) + 1~N 차 거울상 (images.ts) → 간섭 성분,
  *     그 위에 N+1 차부터의 확산 에너지 p²_late (reverb.ts) 를 비간섭 (에너지) 로 더한다.
  *   이음: f_a = f_S/√2 ~ f_b = f_S·√2 (슈뢰더 주파수 중심 한 옥타브) 에서 로그 주파수 코사인 크로스페이드 w(f).
@@ -16,6 +17,7 @@
  */
 import { P_REF, STANDARD_AIR, type Air } from '../sim/air'
 import type { EdgeDiffractionOptions } from '../scene/diffraction'
+import { grilleTransmission } from '../scene/grille'
 import { sceneField, solveScene, type FieldOptions, type RadiatorContribution, type SceneSolution } from '../scene/physics'
 import type { FaceId, RoomSpec, SpeakerScene, Vec3 } from '../scene/types'
 import { airIntensityAttenuation } from './airAbsorption'
@@ -250,12 +252,27 @@ export function roomResponse(sol: SceneSolution, room: RoomSpec, listener: Vec3,
   const loIm = sol.radiators.map(() => new Float64Array(nf))
   sol.radiators.forEach((r, j) => {
     const pair = modalPair(modes, size, local(r.position), rcv, c)
+    // 그릴 (scene/grille.ts): 체적속도에 막·틈 투과 T 를 곱한다. 각도는 고역 직접음 (sceneField) 과 같은 청취 방향 →
+    // 이음 구간 위·아래가 같은 T (축상 청취면 수직 입사). 모드 합은 방향이 없어서 이 하나의 값으로 근사.
+    const gl = r.grille
+    let cosT = 1
+    if (gl) {
+      const d: Vec3 = [listener[0] - r.position[0], listener[1] - r.position[1], listener[2] - r.position[2]]
+      const L = Math.hypot(d[0], d[1], d[2])
+      if (L > 0) cosT = (d[0] * r.axis[0] + d[1] * r.axis[1] + d[2] * r.axis[2]) / L
+    }
     for (let i = 0; i < iLoEnd; i++) {
       const w = 2 * Math.PI * freqs[i]
       const g = modalGreen(pair, w)
       // p = jωρU·G, 위상 기준을 직접음과 같게 e^{+jk·dRef}
-      const ur = r.uRe[i]
-      const ui = r.uIm[i]
+      let ur = r.uRe[i]
+      let ui = r.uIm[i]
+      if (gl) {
+        const T = grilleTransmission(gl.layer, freqs[i], cosT, gl.standoff, air, gl.reflectors)
+        const tr = ur * T.re - ui * T.im
+        ui = ur * T.im + ui * T.re
+        ur = tr
+      }
       const sr = -w * rho * ui
       const si = w * rho * ur
       const pr = sr * g.re - si * g.im

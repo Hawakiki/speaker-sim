@@ -27,7 +27,7 @@ import {
   type GrilleLayer,
   type Pt,
 } from './grille'
-import { simulateScene, solveScene, type SceneOptions } from './physics'
+import { sceneField, simulateScene, solveScene, type SceneOptions } from './physics'
 import { spinorama } from './spinorama'
 import type { DriverModel, Grille, SpeakerScene } from './types'
 
@@ -487,6 +487,64 @@ describe('그릴 장면', () => {
     const cloth = simulateScene(tweeterScene([0, 0], [rectGrille({ frameWidth: 0 })]), fk, air).splDb[0]
     expect(bare - wood).toBeGreaterThan(20)
     expect(Math.abs(bare - cloth)).toBeLessThan(0.5)
+  })
+
+  describe('방: 저역 모드 합에도 같은 T', () => {
+    const ROOM = {
+      size: [4, 2.5, 5],
+      origin: [-2, 0, -1],
+      surfaces: { '-x': 'gypsum', '+x': 'gypsum', '-y': 'woodFloor', '+y': 'gypsum', '-z': 'concrete', '+z': 'curtain' },
+    } as const
+    const fr = logFrequencies(20, 2000, 12)
+    const opts = { spherePoints: 32, maxOrder: 1 }
+    const face = { kind: 'rect', width: 0.2, height: 0.34, cornerRadius: 0 } as const
+
+    for (const material of ['solidWood', 'glass'] as const) {
+      it(`${material}: 모드 대역 방사체별 기여 = 그릴 없음 × T, 고역 직접음도 같은 T`, () => {
+        const g = rectGrille({ shape: face, frameWidth: 0, material: { material } })
+        const bareSol = solveScene(TWO_WAY_SEALED, fr, air)
+        const sol = solveScene({ ...TWO_WAY_SEALED, grilles: [g] }, fr, air)
+        const L = TWO_WAY_SEALED.listening.position
+        const bare = roomResponse(bareSol, ROOM, L, opts)
+        const with_ = roomResponse(sol, ROOM, L, opts)
+        const dBare = sceneField(bareSol, L, { space: 'freeSpace', diffraction: true })
+        const dWith = sceneField(sol, L, { space: 'freeSpace', diffraction: true })
+        let checked = 0
+        sol.radiators.forEach((r, j) => {
+          const gl = r.grille!
+          const d = [L[0] - r.position[0], L[1] - r.position[1], L[2] - r.position[2]]
+          const cosT = (d[0] * r.axis[0] + d[1] * r.axis[1] + d[2] * r.axis[2]) / Math.hypot(d[0], d[1], d[2])
+          for (let i = 0; i < fr.length; i++) {
+            const T = grilleTransmission(gl.layer, fr[i], cosT, gl.standoff, air, gl.reflectors)
+            // 고역 직접음 (프레임 없음): sceneField 비 = T (모든 주파수)
+            const hb = new Complex(dBare.radiators[j].re[i], dBare.radiators[j].im[i])
+            const hw = new Complex(dWith.radiators[j].re[i], dWith.radiators[j].im[i])
+            expect(hw.div(hb).sub(T).abs() / T.abs()).toBeLessThan(1e-9)
+            if (fr[i] >= bare.transition.fromHz) continue
+            // 이음 아래 (가중치 0): 방사체 기여 = 모드 합 → 비 = T
+            const b = new Complex(bare.radiators[j].re[i], bare.radiators[j].im[i])
+            const w = new Complex(with_.radiators[j].re[i], with_.radiators[j].im[i])
+            expect(w.div(b).sub(T).abs() / T.abs()).toBeLessThan(1e-9)
+            checked++
+          }
+        })
+        expect(checked).toBeGreaterThan(10)
+        // 합계도 저역에서 투과 손실만큼 내려간다 (두 방사체의 T 가 거의 같음 → 1 dB 안)
+        const i100 = fr.findIndex((x) => x >= 100)
+        const T100 = sol.radiators[0].grille!
+        const loss = -20 * Math.log10(grilleTransmission(T100.layer, fr[i100], 1, T100.standoff, air).abs())
+        expect(loss).toBeGreaterThan(5)
+        expect(Math.abs(bare.splDb[i100] - with_.splDb[i100] - loss)).toBeLessThan(1)
+      })
+    }
+
+    it('attached: false 면 방 응답이 비트 단위 같다', () => {
+      const g = { ...rectGrille({ shape: face, material: { material: 'solidWood' } }), attached: false }
+      const a = roomResponse(solveScene(TWO_WAY_SEALED, fr, air), ROOM, TWO_WAY_SEALED.listening.position, opts)
+      const b = roomResponse(solveScene({ ...TWO_WAY_SEALED, grilles: [g] }, fr, air), ROOM, TWO_WAY_SEALED.listening.position, opts)
+      expect(Array.from(b.splDb)).toEqual(Array.from(a.splDb))
+      expect(Array.from(b.splPhase)).toEqual(Array.from(a.splPhase))
+    })
   })
 
   it('그릴 개구 계산: 면 전체 사각 − 프레임 폭', () => {
