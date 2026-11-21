@@ -4,6 +4,7 @@
  * JSON 에 Infinity 가 없으므로 QL = Infinity 는 문자열 "Infinity" 로 적는다.
  */
 import { geometryIssues } from '../scene/geometry'
+import { GRILLE_MATERIAL_IDS } from '../scene/grille'
 import type {
   AmpChannel,
   Chamber,
@@ -18,6 +19,9 @@ import type {
   DspBlock,
   Enclosure,
   FaceId,
+  Grille,
+  GrilleMaterialSpec,
+  GrilleShape,
   Mount,
   RoomFurniture,
   RoomSpec,
@@ -29,6 +33,7 @@ import { validateSceneRefs } from '../scene/validate'
 import { FURNITURE_IDS, FURNITURE_MAX_COUNT } from '../room/furniture'
 import { ROOM_MATERIAL_IDS } from '../room/materials'
 import { ROOM_ORIGIN_LIMIT, ROOM_SIZE_RANGE } from './ops'
+import { grilleIssues } from './grille/ops'
 import type { BoxFill, FillMaterial } from '../sim/boxFill'
 import { DIAPHRAGM_MATERIALS } from '../sim/materials'
 import type { CableSpec, Stranding } from '../sim/cable'
@@ -408,6 +413,60 @@ function sceneShape(v: unknown): SpeakerScene {
     listening: { position: vec3(listening.position, 'listening.position') },
     driverModels: arr(o.driverModels, 'driverModels').map((x, i) => driverModel(x, `driverModels[${i}]`)),
     ...(o.room !== undefined && o.room !== null ? { room: room(o.room, 'room') } : {}),
+    ...(o.grilles !== undefined && o.grilles !== null
+      ? { grilles: arr(o.grilles, 'grilles').map((x, i) => grille(x, `grilles[${i}]`)) }
+      : {}),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 그릴 (없으면 이전 파일 — 맨 배플). 형상 (면 밖·꼬임) 은 problems / grilleIssues 가 따로 본다
+// ---------------------------------------------------------------------------
+
+/** 다각형 점 상한 (editor/grille/ops.MAX_POLYGON_POINTS 와 같음) */
+const MAX_GRILLE_POINTS = 200
+
+function grilleShape(v: unknown, p: string): GrilleShape {
+  const o = obj(v, p)
+  const kind = oneOf(o.kind, `${p}.kind`, ['rect', 'ellipse', 'polygon'] as const)
+  if (kind === 'rect')
+    return {
+      kind,
+      width: pos(o.width, `${p}.width`, 10),
+      height: pos(o.height, `${p}.height`, 10),
+      cornerRadius: num(o.cornerRadius, `${p}.cornerRadius`, 0, 5),
+    }
+  if (kind === 'ellipse') return { kind, width: pos(o.width, `${p}.width`, 10), height: pos(o.height, `${p}.height`, 10) }
+  const pts = arr(o.points, `${p}.points`)
+  if (pts.length < 3 || pts.length > MAX_GRILLE_POINTS) throw new Bad(`${p}.points: 점 3~${MAX_GRILLE_POINTS}개여야 합니다`)
+  return { kind, points: pts.map((q, i) => uv(q, `${p}.points[${i}]`)) }
+}
+
+function grilleMaterial(v: unknown, p: string): GrilleMaterialSpec {
+  const o = obj(v, p)
+  const spec: { -readonly [K in keyof GrilleMaterialSpec]: GrilleMaterialSpec[K] } = {
+    material: oneOf(o.material, `${p}.material`, GRILLE_MATERIAL_IDS),
+  }
+  if (o.thickness !== undefined) spec.thickness = pos(o.thickness, `${p}.thickness`, 1)
+  if (o.openArea !== undefined) spec.openArea = pos(o.openArea, `${p}.openArea`, 1)
+  if (o.holeSize !== undefined) spec.holeSize = pos(o.holeSize, `${p}.holeSize`, 1)
+  return spec
+}
+
+function grille(v: unknown, p: string): Grille {
+  const o = obj(v, p)
+  return {
+    id: id(o.id, `${p}.id`),
+    name: str(o.name, `${p}.name`),
+    enclosureId: id(o.enclosureId, `${p}.enclosureId`),
+    face: oneOf(o.face, `${p}.face`, FACE_IDS),
+    center: uv(o.center, `${p}.center`),
+    shape: grilleShape(o.shape, `${p}.shape`),
+    material: grilleMaterial(o.material, `${p}.material`),
+    standoff: num(o.standoff, `${p}.standoff`, 0, 1),
+    frameWidth: num(o.frameWidth, `${p}.frameWidth`, 0, 1),
+    frameEdgeRadius: num(o.frameEdgeRadius, `${p}.frameEdgeRadius`, 0, 1),
+    attached: bool(o.attached, `${p}.attached`),
   }
 }
 
@@ -428,7 +487,7 @@ export function parseScene(v: unknown, strict = true): ParseResult {
   if (!strict) return { ok: true, scene }
   let geo: string[]
   try {
-    geo = geometryIssues(scene)
+    geo = [...geometryIssues(scene), ...(scene.grilles ?? []).flatMap((g) => grilleIssues(scene, g))]
   } catch (e) {
     geo = [(e as Error).message]
   }

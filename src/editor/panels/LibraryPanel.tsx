@@ -14,7 +14,8 @@ export function LibraryPanel(p: LibraryPanelProps) {
   const groups: { title: string; items: LibraryItem[] }[] = [
     { title: '드라이버', items: LIBRARY.filter((i) => i.template?.kind === 'driver') },
     { title: '포트 · PR', items: LIBRARY.filter((i) => i.template && i.template.kind !== 'driver') },
-    { title: '상자', items: LIBRARY.filter((i) => !i.template) },
+    { title: '상자', items: LIBRARY.filter((i) => i.kind === 'box' || i.kind === 'divider') },
+    { title: '그릴', items: LIBRARY.filter((i) => i.kind === 'grille') },
   ]
   return (
     <section className="ed-panel ed-library" aria-labelledby="ed-library-title">
@@ -54,7 +55,7 @@ export function LibraryPanel(p: LibraryPanelProps) {
                       <button
                         type="button"
                         className="ed-add"
-                        aria-label={`${item.label} 을(를) ${item.kind === 'box' ? '바닥에' : '선택한 자리에'} 추가`}
+                        aria-label={`${item.label} 을(를) ${item.kind === 'box' ? '바닥에' : item.kind === 'grille' ? '선택한 면에' : '선택한 자리에'} 추가`}
                         onClick={() => p.onAdd(item)}
                       >
                         추가

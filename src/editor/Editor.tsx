@@ -25,6 +25,7 @@ import {
 } from './ops'
 import { createDraftStore } from './draft'
 import { followListener, type ListenTarget } from './listenOps'
+import { deleteGrille, moveGrille } from './grille/ops'
 import { deleteConnectorWithCleanup, deletePlan, type DeletePlan } from './orphanXover'
 import { DeleteDriverDialog } from './panels/DeleteDriverDialog'
 import { CrossoverPanel } from './panels/CrossoverPanel'
@@ -311,6 +312,10 @@ export default function Editor() {
       } else if (sel.kind === 'divider') {
         apply((s) => deleteDivider(s, sel.enclosureId, sel.id), '칸막이를 지웠습니다. 두 공기 방이 합쳐졌습니다')
         setSelection({ kind: 'enclosure', id: sel.enclosureId })
+      } else if (sel.kind === 'grille') {
+        const g = scene.grilles?.find((x) => x.id === sel.id)
+        apply((s) => deleteGrille(s, sel.id), '그릴을 지웠습니다')
+        setSelection(g ? { kind: 'enclosure', id: g.enclosureId, face: g.face } : null)
       } else setStatus({ text: '공기 방은 직접 지울 수 없습니다. 칸막이를 지우면 합쳐집니다', error: true })
     })
   }
@@ -366,6 +371,11 @@ export default function Editor() {
           `칸막이 위치 ${Math.round((d.at * L + delta) * 1000)} mm`,
           `nudge:${d.id}`,
         )
+      } else if (sel.kind === 'grille') {
+        const g = scene.grilles?.find((x) => x.id === sel.id)
+        if (!g) return
+        const c: [number, number] = [g.center[0] + dx * k, g.center[1] + dy * k]
+        apply((s) => moveGrille(s, g.id, c, SNAP), `${g.name}: u ${Math.round(c[0] * 1000)} mm, v ${Math.round(c[1] * 1000)} mm`, `nudge:${g.id}`)
       }
     })
   }

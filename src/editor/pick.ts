@@ -112,6 +112,7 @@ export function issueTarget(scene: SpeakerScene, message: string): Selection {
   if (scene.connectors.some((c) => c.id === id)) return { kind: 'connector', id }
   if (scene.enclosures.some((e) => e.id === id)) return { kind: 'enclosure', id }
   if (scene.chambers.some((c) => c.id === id)) return { kind: 'chamber', id }
+  if (scene.grilles?.some((g) => g.id === id)) return { kind: 'grille', id }
   for (const e of scene.enclosures)
     if (e.dividers.some((d) => d.id === id)) return { kind: 'divider', enclosureId: e.id, id }
   return null

@@ -5,6 +5,7 @@ import { DRIVER_LIBRARY } from '../scene/examples'
 import { innerSize, worldToLocal } from '../scene/geometry'
 import type { Enclosure, SpeakerScene, Vec3 } from '../scene/types'
 import { diaphragmLabel } from './diaphragm'
+import { addGrille } from './grille/ops'
 import type { EditorHelpKey } from './help/editorHelpText'
 import { DEFAULT_PR, DEFAULT_RECT_PORT, DEFAULT_ROUND_PORT, SNAP, type ConnectorTemplate, type MountTarget, type Selection } from './model'
 import { addConnector, addDivider, addEnclosure, allIds, snap, suggestDividerAt, targetOf, uniqueId } from './ops'
@@ -16,7 +17,7 @@ export interface LibraryItem {
   /** 한 줄 요약 (크기 등) */
   readonly detail: string
   readonly help: EditorHelpKey
-  readonly kind: 'connector' | 'box' | 'divider'
+  readonly kind: 'connector' | 'box' | 'divider' | 'grille'
   readonly template?: ConnectorTemplate
 }
 
@@ -40,6 +41,7 @@ export const LIBRARY: readonly LibraryItem[] = [
   { id: 'pr', label: '패시브 라디에이터 8"', detail: '프레임 210 mm · Sd 214 cm²', help: 'libPR', kind: 'connector', template: DEFAULT_PR },
   { id: 'box', label: '상자', detail: '300 × 400 × 300 mm · MDF 18 mm', help: 'libBox', kind: 'box' },
   { id: 'divider', label: '칸막이', detail: '상자 안을 둘로 나눔', help: 'libDivider', kind: 'divider' },
+  { id: 'grille', label: '그릴', detail: '면 전체 · 천 · 깊이 15 mm · 프레임 15 mm', help: 'libGrille', kind: 'grille' },
 ]
 
 /** 끌어 놓기 dataTransfer 형식 */
@@ -63,6 +65,10 @@ export function addTargetFor(scene: SpeakerScene, sel: Selection): MountTarget |
     const ch = scene.chambers.find((x) => x.id === sel.id)
     return ch ? { kind: 'face', enclosureId: ch.enclosureId, face: '+z' } : null
   }
+  if (sel?.kind === 'grille') {
+    const g = scene.grilles?.find((x) => x.id === sel.id)
+    return g ? { kind: 'face', enclosureId: g.enclosureId, face: g.face } : null
+  }
   const e = scene.enclosures[0]
   return e ? { kind: 'face', enclosureId: e.id, face: '+z' } : null
 }
@@ -77,7 +83,9 @@ function enclosureForDivider(scene: SpeakerScene, sel: Selection): Enclosure | u
           ? scene.connectors.find((c) => c.id === sel.id)?.mount.enclosureId
           : sel?.kind === 'chamber'
             ? scene.chambers.find((c) => c.id === sel.id)?.enclosureId
-            : scene.enclosures[0]?.id
+            : sel?.kind === 'grille'
+              ? scene.grilles?.find((g) => g.id === sel.id)?.enclosureId
+              : scene.enclosures[0]?.id
   return scene.enclosures.find((e) => e.id === id)
 }
 
@@ -111,9 +119,21 @@ function addDiv(scene: SpeakerScene, e: Enclosure, axis: 'x' | 'y' | 'z', at: nu
   return { scene: next, selection: { kind: 'divider', enclosureId: e.id, id }, message: '칸막이를 추가했습니다. 새 공기 방이 생겼습니다' }
 }
 
+/** 그릴 달기 (면 전체 기본값, editor/grille/ops) — 상자 바깥면만 */
+function addGrilleAt(scene: SpeakerScene, target: MountTarget): AddResult {
+  if (target.kind !== 'face') throw new Error('그릴은 상자 바깥면에만 달 수 있습니다')
+  const r = addGrille(scene, target.enclosureId, target.face)
+  return { scene: r.scene, selection: { kind: 'grille', id: r.id }, message: '그릴을 달았습니다. 인스펙터에서 모양·재질을 고르세요' }
+}
+
 /** 클릭: 선택한 면(또는 선택한 상자)에 추가 */
 export function addFromLibrary(scene: SpeakerScene, item: LibraryItem, sel: Selection): AddResult {
   if (item.kind === 'box') return addBox(scene)
+  if (item.kind === 'grille') {
+    const target = addTargetFor(scene, sel)
+    if (!target) throw new Error('그릴을 달 상자가 없습니다. 먼저 상자를 추가하세요')
+    return addGrilleAt(scene, target)
+  }
   if (item.kind === 'divider') {
     const e = enclosureForDivider(scene, sel)
     if (!e) throw new Error('칸막이를 넣을 상자가 없습니다. 먼저 상자를 추가하세요')
@@ -134,6 +154,7 @@ export function dropFromLibrary(scene: SpeakerScene, item: LibraryItem, hit: Pic
   }
   if (!hit) throw new Error('상자 면 위에 놓아 주세요')
   if (item.kind === 'connector') return addConn(scene, item, hit.target, hit.uv)
+  if (item.kind === 'grille') return addGrilleAt(scene, hit.target)
   const e = scene.enclosures.find((x) => x.id === hit.target.enclosureId)
   if (!e) throw new Error('상자를 찾지 못했습니다')
   const faceAxis = hit.target.kind === 'face' ? (hit.target.face[1] as 'x' | 'y' | 'z') : null

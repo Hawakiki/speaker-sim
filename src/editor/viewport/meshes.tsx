@@ -21,6 +21,8 @@ export interface MeshHandlers {
   readonly onConnectorDown: (e: ThreeEvent<PointerEvent>, id: string) => void
   /** 면 크기 손잡이 누름 → 크기 끌기 시작 */
   readonly onHandleDown: (e: ThreeEvent<PointerEvent>, enclosureId: string, face: FaceId) => void
+  /** 그릴 (프레임·막) 클릭 → 그릴 선택 (GrilleView) */
+  readonly onGrilleClick: (e: ThreeEvent<MouseEvent>, id: string) => void
 }
 
 const noRaycast = () => null

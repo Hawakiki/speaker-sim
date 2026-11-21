@@ -13,5 +13,7 @@ export function validSelection(scene: SpeakerScene, sel: Selection): Selection {
       return scene.connectors.some((c) => c.id === sel.id) ? sel : null
     case 'chamber':
       return scene.chambers.some((c) => c.id === sel.id) ? sel : null
+    case 'grille':
+      return (scene.grilles ?? []).some((g) => g.id === sel.id) ? sel : null
   }
 }

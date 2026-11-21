@@ -39,6 +39,7 @@ import { baffleEdgePaths, type EdgeDiffractionOptions, type EdgePaths } from './
 import { pistonFactors, pistonPattern, type Aperture } from './directivity'
 import { channelTransfer } from './dsp'
 import { add, chamberVolume, length, mountFrame, mountPose, scale, type Frame } from './geometry'
+import { frameEdgePaths, grilleTransmission, radiatorGrille, type FramePaths, type RadiatorGrille } from './grille'
 import type {
   Connector,
   DiaphragmMaterialId,
@@ -635,6 +636,8 @@ export interface SolvedRadiator {
   readonly axis: Vec3
   /** 방사 개구 (SceneRadiator.aperture) */
   readonly aperture: Aperture
+  /** 이 방사체를 덮는 붙은 그릴 (grille.radiatorGrille). 없으면 키 자체가 없다 */
+  readonly grille?: RadiatorGrille
   /** 바깥으로 나가는 체적속도 U [m³/s RMS] 실수/허수 (주파수별) */
   readonly uRe: Float64Array
   readonly uIm: Float64Array
@@ -678,18 +681,24 @@ export function solveScene(
   const { circuit, probes } = buildSceneCircuit(scene, air, options)
   const nf = freqs.length
 
-  const radiators: SolvedRadiator[] = probes.radiators.map((r) => ({
-    connectorId: r.connectorId,
-    wayId: r.wayId ?? r.connectorId,
-    kind: r.kind,
-    side: r.side,
-    position: r.position,
-    baffle: r.baffle,
-    axis: r.axis,
-    aperture: r.aperture,
-    uRe: new Float64Array(nf),
-    uIm: new Float64Array(nf),
-  }))
+  const radiators: SolvedRadiator[] = probes.radiators.map((r) => {
+    // 그릴: 붙은 그릴이 있을 때만 키를 넣는다 (없으면 이전과 같은 객체 모양)
+    const con = scene.grilles ? scene.connectors.find((c) => c.id === r.connectorId) : undefined
+    const grille = con ? radiatorGrille(scene, con, r.side) : undefined
+    return {
+      connectorId: r.connectorId,
+      wayId: r.wayId ?? r.connectorId,
+      kind: r.kind,
+      side: r.side,
+      position: r.position,
+      baffle: r.baffle,
+      axis: r.axis,
+      aperture: r.aperture,
+      ...(grille ? { grille } : {}),
+      uRe: new Float64Array(nf),
+      uIm: new Float64Array(nf),
+    }
+  })
   const impedanceMag = new Float64Array(nf)
   const impedancePhase = new Float64Array(nf)
   const drivers: Record<string, DriverResponse> = {}
@@ -761,6 +770,8 @@ export function solveScene(
  *   freeSpace + diffraction: 상자 바깥면 방사체는 직접음 Ω = 2π × D(θ) (장착면 = 국소 배플) + 그 면 가장자리 회절음
  *   (diffraction.ts, 입사 세기 × D(θ_edge)) → 저주파에서 4π, 고주파에서 2π 로 가는 배플 스텝.
  *   바깥면에 붙지 않은 방사체 (baffle null) 는 4π 단극 × D(θ).
+ *   그릴 (radiator.grille, grille.ts): [위 합 + 프레임 안쪽 윤곽 회절] × 막·틈 투과 T(θ), θ = 축과 이 점 방향 사이 각.
+ *   그릴이 없으면 이 단계는 통째로 건너뛴다 (이전과 비트 단위 같음).
  * 위상은 e^{−jk·d_ref} 를 뺀다 (dRef 를 안 주면 이 점에서 가장 가까운 방사체 거리) — 방사체끼리의 상대 지연은 남는다.
  * 여러 점을 같은 시간 기준으로 비교하려면 (방 반사 = 거울상 점) 같은 dRef 를 넘긴다.
  */
@@ -784,6 +795,16 @@ export function sceneField(sol: SceneSolution, point: Vec3, options: FieldOption
   const back = space === 'halfSpace' ? 'baffle' : 'sphere'
   const factors = sol.radiators.map((r) =>
     pistonFactors(r, [point[0] - r.position[0], point[1] - r.position[1], point[2] - r.position[2]], back),
+  )
+  // 그릴 (grille.ts): 방향 cosθ 와 프레임 회절 경로 (주파수 무관)
+  const grilleCos = sol.radiators.map((r, j) => {
+    if (!r.grille) return 1
+    const d = dist[j]
+    if (!(d > 0)) return 1
+    return ((point[0] - r.position[0]) * r.axis[0] + (point[1] - r.position[1]) * r.axis[1] + (point[2] - r.position[2]) * r.axis[2]) / d
+  })
+  const frames: (FramePaths | null)[] = sol.radiators.map((r) =>
+    r.grille?.frame ? frameEdgePaths(r.grille.frame, r.position, point, r, options.edges) : null,
   )
 
   const contrib = sol.radiators.map((r) => ({
@@ -823,6 +844,21 @@ export function sceneField(sol: SceneSolution, point: Vec3, options: FieldOption
         const D = pistonPattern(r.aperture.kind, f[0], f[1], k)
         gr = (D * Math.cos(ph)) / (omega * dist[j])
         gi = (D * Math.sin(ph)) / (omega * dist[j])
+      }
+      const gl = r.grille
+      if (gl) {
+        // 프레임 회절 (입사 세기는 직접음과 같은 입체각) 을 더하고 전체에 막 투과 T(θ) 를 곱한다
+        const fp = frames[j]
+        if (fp) {
+          const omega = e || space === 'halfSpace' ? 2 * Math.PI : 4 * Math.PI
+          const g = fp.transfer(k, ref, omega)
+          gr += g.re
+          gi += g.im
+        }
+        const T = grilleTransmission(gl.layer, freqs[i], grilleCos[j], gl.standoff, air, gl.reflectors)
+        const tr = T.re * gr - T.im * gi
+        gi = T.re * gi + T.im * gr
+        gr = tr
       }
       const cr = sr * gr - si * gi
       const ci = sr * gi + si * gr

@@ -10,6 +10,7 @@ export type Selection =
   | { readonly kind: 'divider'; readonly enclosureId: string; readonly id: string }
   | { readonly kind: 'connector'; readonly id: string }
   | { readonly kind: 'chamber'; readonly id: string }
+  | { readonly kind: 'grille'; readonly id: string }
   | null
 
 /** 연결체를 붙일 자리 (uv 제외) */

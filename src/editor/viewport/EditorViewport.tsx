@@ -18,6 +18,8 @@ import { useEditorColors, type EditorColors } from './colors'
 import { SECTION_HIDDEN } from './local'
 import { EnclosureView, type MeshHandlers } from './meshes'
 import { RoomView } from './RoomView'
+import { GrilleView } from './GrilleView'
+import { EditorHelpTip } from '../help/EditorHelpTip'
 
 export interface EditorViewportProps {
   readonly scene: SpeakerScene
@@ -54,6 +56,8 @@ const v3 = (v: Vector3): Vec3 => [v.x, v.y, v.z]
 export function EditorViewport(p: EditorViewportProps) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const colors = useEditorColors(root)
+  // 그릴 보기 (보기 설정 — 꺼도 계산에는 그대로)
+  const [showGrilles, setShowGrilles] = useState(true)
   const apiRef = useRef<ViewportApi | null>(null)
   const downPos = useRef<[number, number] | null>(null)
   const latest = useLatest(p)
@@ -111,6 +115,7 @@ export function EditorViewport(p: EditorViewportProps) {
           colors={colors}
           onApi={onApi}
           latest={latest}
+          showGrilles={showGrilles}
         />
         <ListenerMarker position={p.scene.listening.position} colors={colors} />
         {p.scene.room && (p.showRoom ?? true) && <RoomView room={p.scene.room} colors={colors} />}
@@ -118,6 +123,19 @@ export function EditorViewport(p: EditorViewportProps) {
         <FloorGrid colors={colors} />
         <OrbitControls makeDefault />
       </Canvas>
+      {(p.scene.grilles?.length ?? 0) > 0 && (
+        <EditorHelpTip topic="grilleShow">
+          {(h) => (
+            <div className="ed-viewport-toggle">
+              <label>
+                <input type="checkbox" checked={showGrilles} onChange={(e) => setShowGrilles(e.target.checked)} /> 그릴 보기
+              </label>
+              {h.button}
+              {h.panel}
+            </div>
+          )}
+        </EditorHelpTip>
+      )}
     </div>
   )
 }
@@ -156,6 +174,7 @@ interface SceneRootProps {
   readonly colors: EditorColors
   readonly onApi: (api: ViewportApi) => void
   readonly latest: RefObject<EditorViewportProps>
+  readonly showGrilles: boolean
 }
 
 const SceneRoot = memo(function SceneRoot(p: SceneRootProps) {
@@ -344,6 +363,11 @@ const SceneRoot = memo(function SceneRoot(p: SceneRootProps) {
         props.current.latest.current?.onSelect({ kind: 'connector', id })
         begin({ kind: 'connector', id, start: props.current.scene, x: e.clientX, y: e.clientY, moved: false })
       },
+      onGrilleClick(e, id) {
+        e.stopPropagation()
+        if (e.delta > 4) return
+        props.current.latest.current?.onSelect({ kind: 'grille', id })
+      },
       onHandleDown(e, enclosureId, face) {
         if (e.button !== 0) return
         e.stopPropagation()
@@ -439,6 +463,22 @@ const SceneRoot = memo(function SceneRoot(p: SceneRootProps) {
             />
           )
         })}
+        {p.showGrilles &&
+          (shown.grilles ?? []).map((g) => {
+            const e = shown.enclosures.find((x) => x.id === g.enclosureId)
+            if (!e) return null
+            return (
+              <GrilleView
+                key={g.id}
+                enclosure={e}
+                grille={g}
+                colors={p.colors}
+                selected={sel?.kind === 'grille' && sel.id === g.id}
+                ghost={p.section && SECTION_HIDDEN.includes(g.face)}
+                onSelect={handlers.onGrilleClick}
+              />
+            )
+          })}
       </Bounds>
       {selEnclosureId && tcObj && !draft && (
         <TransformControls
@@ -501,6 +541,10 @@ function selectionBox(scene: SpeakerScene, sel: Selection): Box3 | null {
   if (sel.kind === 'chamber') {
     const ch = scene.chambers.find((c) => c.id === sel.id)
     return ch ? encBox(ch.enclosureId) : null
+  }
+  if (sel.kind === 'grille') {
+    const g = scene.grilles?.find((x) => x.id === sel.id)
+    return g ? encBox(g.enclosureId) : null
   }
   const c = scene.connectors.find((x) => x.id === sel.id)
   if (!c) return null

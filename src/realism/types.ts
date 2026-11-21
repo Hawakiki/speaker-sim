@@ -206,8 +206,12 @@ export interface RealismReport<F = Finding> {
 export type DiaphragmRuleKind = 'diaphragmMass' | 'diaphragmThickness' | 'breakup'
 export type DiaphragmTarget = RealismTarget | 'driver.material' | 'driver.thickness'
 export type DiaphragmFinding = Finding<DiaphragmRuleKind, DiaphragmTarget>
-/** 공통 규칙 + 진동판 규칙 */
-export type AnyFinding = Finding | DiaphragmFinding
+/** 그릴 재질 규칙 — 에디터 전용 (판정은 src/editor/grille/realism.ts, 숫자는 RULES.grille) */
+export type GrilleRuleKind = 'grilleBlocked' | 'grilleNoEffect'
+export type GrilleTarget = 'grille.material' | 'grille.thickness'
+export type GrilleFinding = Finding<GrilleRuleKind, GrilleTarget>
+/** 공통 규칙 + 진동판 규칙 + 그릴 규칙 */
+export type AnyFinding = Finding | DiaphragmFinding | GrilleFinding
 
 /** 진동판 판정 입력: 공통 입력 + 재질 (driver 와 같이 줘야 함 — Sd·Mms 는 driver 의 T/S) */
 export interface RealismInputWithDiaphragm extends RealismInput {
