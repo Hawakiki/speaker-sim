@@ -92,6 +92,16 @@ export interface SpinoramaOptions {
   readonly field?: FieldOptions
   /** 측정 거리 [m]. 기본 2 */
   readonly distance?: number
+  /**
+   * 지도 세밀도. fine (기본) = 5° 줄마다 음장 계산, coarse = CTA 10° 점만 계산하고 사이 5° 줄은 dB 선형 보간
+   * (빠른 첫 그림용 — 곡선·DI 는 둘이 같다)
+   */
+  readonly mapDetail?: 'fine' | 'coarse'
+  /**
+   * 점별 |p|²·r² 기억 (coarse → fine 두 단계에서 이미 계산한 점을 다시 쓰려고).
+   * 같은 sol·center·forward·up·field·distance 에서만 같은 Map 을 넘길 것.
+   */
+  readonly pointCache?: Map<string, Float64Array>
 }
 
 export interface Spinorama {
@@ -157,7 +167,7 @@ export function spinorama(sol: SceneSolution, options: SpinoramaOptions): Spinor
   const r2 = r * r
 
   // 점별 |p|²·r² — CTA 70 점 + 지도용 촘촘한 각도는 필요할 때 계산해 기억
-  const p2 = new Map<string, Float64Array>()
+  const p2 = options.pointCache ?? new Map<string, Float64Array>()
   const get = (p: SpinPoint): Float64Array => {
     const key = keyOf(p)
     const hit = p2.get(key)
@@ -203,8 +213,12 @@ export function spinorama(sol: SceneSolution, options: SpinoramaOptions): Spinor
   const spDb = db(sp)
   const mapOf = (orbit: Orbit) =>
     MAP_ANGLES.map((a) => {
-      const e = get({ orbit, angle: a })
-      return e.map((x, i) => 10 * Math.log10(x / on[i]))
+      const row = (deg: number) => get({ orbit, angle: deg }).map((x, i) => 10 * Math.log10(x / on[i]))
+      if (options.mapDetail !== 'coarse' || a % 10 === 0) return row(a)
+      // 10° 두 줄 사이 dB 평균 (5° 는 정확히 가운데)
+      const lo = row(a - 5)
+      const hi = row(a + 5)
+      return lo.map((x, i) => (x + hi[i]) / 2)
     })
 
   return {
