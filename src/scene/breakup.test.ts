@@ -229,3 +229,105 @@ describe('베릴륨 vs 알루미늄 (가청대역)', () => {
     expect(maxAll).toBeLessThan(2.5)
   })
 })
+
+/*
+ * 동심 링 (기본 N) vs 2질량 (N = 2): 무한 배플 축상, 강체 대비 dB.
+ *   딥 회복 = 첫 봉우리 위 20 kHz 까지 "어느 점 뒤에 다시 올라오는 최대 폭" — 단일 반공진 구멍 + 회복의 크기.
+ *   목표 (작업 P): AL-165 첫 봉우리 위치 ±10 %·높이 ±2 dB 유지, 깊은 딥·회복이 사라짐, 종이는 매끈한 하락, 돔 봉우리 위치 유지.
+ */
+describe('동심 링 vs 2질량 (라이브러리)', () => {
+  const f = logFrequencies(500, 40000, 96)
+  function stats(id: string, N?: number) {
+    const m = model(id)
+    const d0 = driverFromTS({ name: id, ...m.ts }, air)
+    const d = withBreakup(d0, { ...m.material!, shape: m.geometry.diaphragm }, air, N)
+    const a = simulateClosedBox({ driver: d, Vb: null }, f, air).splDb
+    const b = simulateClosedBox({ driver: d0, Vb: null }, f, air).splDb
+    const x = Array.from(a, (v, i) => v - b[i])
+    let k = 0
+    for (let i = 0; i < f.length; i++) if (f[i] <= 30000 && x[i] > x[k]) k = i
+    let low = Infinity
+    let rec = 0
+    let lowOct = Infinity
+    for (let i = k; i < f.length && f[i] <= 20000; i++) {
+      low = Math.min(low, x[i])
+      rec = Math.max(rec, x[i] - low)
+      if (f[i] <= 2 * f[k]) lowOct = Math.min(lowOct, x[i])
+    }
+    const at = (q: number) => x[f.findIndex((v) => v >= q * 0.9999)]
+    return { peakF: f[k], peakDb: x[k], lowOct, recovery: rec, at10k: at(10000), at20k: at(20000) }
+  }
+
+  it('비교표 + 목표 (AL-165, PB-165, MC-100, TW-25, BE-25)', () => {
+    const rows: string[] = []
+    const r: Record<string, { two: ReturnType<typeof stats>; ring: ReturnType<typeof stats> }> = {}
+    for (const id of ['al165', 'pb165', 'mc100', 'tw25', 'be25']) {
+      r[id] = { two: stats(id, 2), ring: stats(id) }
+      for (const [k, s] of Object.entries(r[id]))
+        rows.push(
+          `${id} ${k}: 봉우리 ${s.peakDb.toFixed(1)} dB @ ${(s.peakF / 1000).toFixed(2)} kHz, 봉우리~2배 최저 ${s.lowOct.toFixed(1)}, ` +
+            `회복 ${s.recovery.toFixed(1)}, 10 kHz ${s.at10k.toFixed(1)}, 20 kHz ${s.at20k.toFixed(1)}`,
+        )
+    }
+    console.info(`[multiring]\n${rows.join('\n')}`)
+    const al = r.al165
+    expect(Math.abs(al.ring.peakF / al.two.peakF - 1)).toBeLessThan(0.1)
+    expect(Math.abs(al.ring.peakDb - al.two.peakDb)).toBeLessThan(2)
+    // 2질량: 7.2 kHz 구멍 뒤 ≈ 9.4 dB 회복 / 링: 10 kHz 위 잔물결 ≈ 2.4 dB 만 (고차 모드), 봉우리 위 한 옥타브 최저도 덜 깊음
+    expect(al.two.recovery).toBeGreaterThan(6)
+    expect(al.ring.recovery).toBeLessThan(3)
+    expect(al.ring.lowOct).toBeGreaterThan(al.two.lowOct + 2)
+    // 종이·PP: 봉우리 뒤 매끈한 하락 (회복 < 1 dB)
+    for (const id of ['pb165', 'mc100']) expect(r[id].ring.recovery, id).toBeLessThan(1)
+    // 돔: 봉우리 위치 2 % 안
+    for (const id of ['tw25', 'be25']) expect(Math.abs(r[id].ring.peakF / r[id].two.peakF - 1), id).toBeLessThan(0.02)
+  })
+
+  it('수렴: 라이브러리 전체 20 Hz–20 kHz, 기본 N vs N = 128 이 강체 −20 dB 위에서 ±0.25 dB (N = 6·12·24 는 기록만)', () => {
+    // 집중 질량 현 이산화 오차 ∝ (k·Δx)² — 감쇠가 큰 종이·PP 대형 우퍼의 바깥 링 (높은 η) 이 가장 느림
+    const ff = logFrequencies(20, 20000, 24)
+    const rows: string[] = []
+    for (const m of DRIVER_LIBRARY) {
+      const parts = [{ id: m.id, ts: m.ts, shape: m.geometry.diaphragm, spec: m.material }]
+      if (m.coaxial) parts.push({ id: `${m.id}.hf`, ts: m.coaxial.ts, shape: m.coaxial.diaphragm, spec: m.coaxial.material })
+      for (const p of parts) {
+        if (!p.spec || p.shape === 'ribbon') continue
+        const d0 = driverFromTS({ name: p.id, ...p.ts }, air)
+        const run = (N?: number) =>
+          simulateClosedBox({ driver: withBreakup(d0, { ...p.spec!, shape: p.shape }, air, N), Vb: null }, ff, air).splDb
+        const rig = simulateClosedBox({ driver: d0, Vb: null }, ff, air).splDb
+        const ref = run(128)
+        const err = (y: Float64Array) => {
+          let e = 0
+          for (let i = 0; i < ff.length; i++) if (ref[i] - rig[i] > -20) e = Math.max(e, Math.abs(y[i] - ref[i]))
+          return e
+        }
+        const e = err(run())
+        rows.push(`${p.id}: ${[6, 12, 24].map((N) => `N${N} ${err(run(N)).toFixed(2)}`).join(', ')}, 기본 ${e.toFixed(2)} dB`)
+        expect(e, p.id).toBeLessThan(0.25)
+      }
+    }
+    console.info(`[multiring] 수렴 (N = 128 대비 최대 차)\n${rows.join('\n')}`)
+  })
+
+  it('스윕 시간: 예제 장면 에디터 격자 (10 Hz–20 kHz, 1/24 oct) — 링 사다리는 2포트로 줄여 링 수와 무관', () => {
+    const ff = logFrequencies(10, 20000, 24)
+    const rows: string[] = []
+    let worst = 0
+    for (const s of EXAMPLE_SCENES) {
+      simulateScene(s, ff, air)
+      const ts: number[] = []
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now()
+        simulateScene(s, ff, air)
+        ts.push(performance.now() - t0)
+      }
+      const t = ts.sort((a, b) => a - b)[1]
+      worst = Math.max(worst, t)
+      rows.push(`${s.name} ${t.toFixed(1)} ms`)
+    }
+    console.info(`[multiring] 스윕 ${ff.length} 점\n${rows.join('\n')}`)
+    // 목표 < 100 ms (개발 기기 ≈ 50 ms). 느린 CI 를 감안한 느슨한 상한
+    expect(worst).toBeLessThan(400)
+  })
+})
