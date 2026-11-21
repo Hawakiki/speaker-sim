@@ -25,6 +25,8 @@ import {
 } from './ops'
 import { createDraftStore } from './draft'
 import { followListener, type ListenTarget } from './listenOps'
+import { deleteConnectorWithCleanup, deletePlan, type DeletePlan } from './orphanXover'
+import { DeleteDriverDialog } from './panels/DeleteDriverDialog'
 import { CrossoverPanel } from './panels/CrossoverPanel'
 import { InfoBar } from './panels/InfoBar'
 import { Inspector } from './panels/Inspector'
@@ -227,14 +229,37 @@ export default function Editor() {
     }
   }
 
+  // 드라이버 삭제 확인 (전용 크로스오버 소자·채널이 있을 때만)
+  const [pendingDelete, setPendingDelete] = useState<DeletePlan | null>(null)
+  /** 연결체 삭제 요청: 정리할 소자가 있으면 확인창, 없으면 바로 */
+  const requestDeleteConnector = (id: string) => {
+    const c = scene.connectors.find((x) => x.id === id)
+    const plan = deletePlan(scene, id)
+    if (plan) return setPendingDelete(plan)
+    safely(() => {
+      apply((s) => deleteConnector(s, id), '부품을 지웠습니다')
+      setSelection(c ? { kind: 'enclosure', id: c.mount.enclosureId } : null)
+    })
+  }
+  const confirmDelete = (plan: DeletePlan, cleanup: Parameters<typeof deleteConnectorWithCleanup>[2]) => {
+    const c = scene.connectors.find((x) => x.id === plan.connectorId)
+    setPendingDelete(null)
+    const n = (cleanup?.partIds?.length ?? 0) + (cleanup?.channelIds?.length ?? 0)
+    safely(() => {
+      apply(
+        (s) => deleteConnectorWithCleanup(s, plan.connectorId, cleanup),
+        n > 0 ? `${plan.name} 와(과) 전용 크로스오버 ${n}개를 지웠습니다` : `${plan.name} 을(를) 지웠습니다. 남은 소자는 문제 목록에서 확인하세요`,
+      )
+      setSelection(c ? { kind: 'enclosure', id: c.mount.enclosureId } : null)
+    })
+  }
+
   const deleteSelected = () => {
     const sel = selection
     if (!sel) return
     safely(() => {
       if (sel.kind === 'connector') {
-        const c = scene.connectors.find((x) => x.id === sel.id)
-        apply((s) => deleteConnector(s, sel.id), '부품을 지웠습니다')
-        setSelection(c ? { kind: 'enclosure', id: c.mount.enclosureId } : null)
+        requestDeleteConnector(sel.id)
       } else if (sel.kind === 'enclosure') {
         apply((s) => deleteEnclosure(s, sel.id), '상자를 지웠습니다')
         setSelection(null)
@@ -302,7 +327,8 @@ export default function Editor() {
 
   // ---- 키보드 단축키 ----
   const onKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || isTyping(e.target)) return
+    // 확인창이 떠 있으면 에디터 단축키 끔 (창 안 Delete·Esc 가 장면에 닿지 않게)
+    if (e.defaultPrevented || isTyping(e.target) || pendingDelete) return
     const mod = e.ctrlKey || e.metaKey
     const key = e.key
     if (mod && (key === 'z' || key === 'Z')) {
@@ -555,7 +581,7 @@ export default function Editor() {
           ))}
         </div>
         <div id="ed-tabpanel" role="tabpanel" aria-labelledby={`ed-tab-${tab}`}>
-          {tab === 'selection' && <Inspector scene={scene} selection={selection} apply={apply} onSelect={select} />}
+          {tab === 'selection' && <Inspector scene={scene} selection={selection} apply={apply} onSelect={select} onDeleteConnector={requestDeleteConnector} />}
           {tab === 'listening' && (
             <section className="ed-panel">
               <h2>청취 · 공간</h2>
@@ -604,8 +630,16 @@ export default function Editor() {
       </aside>
 
       <footer className="ed-bottom">
-        <InfoBar scene={scene} onSelect={select} store={respStore} />
+        <InfoBar scene={scene} onSelect={select} store={respStore} apply={apply} />
       </footer>
+
+      {pendingDelete && (
+        <DeleteDriverDialog
+          plan={pendingDelete}
+          onConfirm={(cleanup) => confirmDelete(pendingDelete, cleanup)}
+          onCancel={() => setPendingDelete(null)}
+        />
+      )}
 
       {windows.map((w) => (
         <FloatingWindow

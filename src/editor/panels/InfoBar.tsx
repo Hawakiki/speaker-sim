@@ -6,7 +6,8 @@ import type { SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { Selection } from '../model'
 import { issueTarget } from '../pick'
-import { sceneProblems } from '../problems'
+import { networkWarnings, sceneProblems } from '../problems'
+import { deleteParts } from '../orphanXover'
 import { volumeText } from './text'
 import { GRADE_STATUS, SEVERITY_LABEL, SEVERITY_STATUS } from '../../ui/realism'
 import { StatusIcon } from '../../ui/RealismBadge'
@@ -18,10 +19,14 @@ export interface InfoBarProps {
   readonly onSelect: (sel: Selection) => void
   /** 응답 결과 (앰프 부하 판정용) */
   readonly store: ResponseStore
+  /** 경고의 "지우기" 버튼용 (없으면 버튼 없음) */
+  readonly apply?: (fn: (s: SpeakerScene) => SpeakerScene, label: string) => void
 }
 
 export function InfoBar(p: InfoBarProps) {
   const problems = useMemo(() => sceneProblems(p.scene), [p.scene])
+  const warnings = useMemo(() => networkWarnings(p.scene), [p.scene])
+  const apply = p.apply
   return (
     <section className="ed-panel ed-info" aria-labelledby="ed-info-title">
       <h2 id="ed-info-title" className="ed-visually-hidden">
@@ -80,6 +85,49 @@ export function InfoBar(p: InfoBarProps) {
               )
             })}
           </ul>
+        )}
+        {warnings.length > 0 && (
+          <EditorHelpTip topic="orphanParts">
+            {(h) => (
+              <div className="ed-warnings" role="group" aria-labelledby="ed-warn-title">
+                <h3 id="ed-warn-title">
+                  크로스오버 경고 <span className="ed-badge ed-badge-warn">{warnings.length}</span> {h.button}
+                </h3>
+                {h.panel}
+                <ul>
+                  {warnings.map((w) => (
+                    <li key={w.id} className="ed-warning">
+                      <span>{w.message}</span>
+                      {apply && (
+                        <button
+                          type="button"
+                          className="ed-danger"
+                          aria-label={`${w.partIds.join(', ')} 지우기`}
+                          onClick={() => {
+                            try {
+                              apply((s) => deleteParts(s, w.partIds), `드라이버 없는 소자 ${w.partIds.length}개를 지웠습니다`)
+                            } catch {
+                              // apply 가 상태 줄에 알림
+                            }
+                          }}
+                        >
+                          지우기
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <EditorHelpTip topic="seriesResonance">
+                  {(r) => (
+                    <div className="ed-muted">
+                      직렬 공진이 왜 위험한가요? {r.button}
+                      {r.panel}
+                    </div>
+                  )}
+                </EditorHelpTip>
+              </div>
+            )}
+          </EditorHelpTip>
         )}
       </div>
     </section>
