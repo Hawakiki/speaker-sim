@@ -8,6 +8,8 @@ import {
   dividerFrame,
   dot,
   faceFrame,
+  footprintRadius,
+  footprintsOverlap,
   geometryIssues,
   length,
   localToWorld,
@@ -16,6 +18,7 @@ import {
 } from './geometry'
 import type { Enclosure, FaceId, SpeakerScene } from './types'
 
+const MDF_T = 0.018
 const FACES: FaceId[] = ['+x', '-x', '+y', '-y', '+z', '-z']
 const box: Enclosure = { id: 'b', name: 'b', size: [0.2, 0.3, 0.4], position: [1, 2, 3], yawDeg: 30, wall: 0.02, dividers: [] }
 
@@ -141,5 +144,104 @@ describe('만들 수 없는 배치', () => {
       connectors: BANDPASS_4TH.connectors.map((c) => (c.kind === 'port' ? { ...c, length: 0.4 } : c)),
     }
     expect(geometryIssues(s).some((m) => m.startsWith('port') && m.includes('몸통'))).toBe(true)
+  })
+})
+
+describe('사각 포트 차지 영역 (축 정렬 사각형: u = width, v = height)', () => {
+  // 높이 0.34 m 상자, 아래에 높이 40 mm 슬롯 칸 (칸막이 아랫면 = 내부 바닥 + 40 mm). 슬롯 중심은 칸 한가운데
+  const inner = 0.34 - 2 * MDF_T
+  const slotBox: Enclosure = {
+    id: 'box',
+    name: 'box',
+    size: [0.22, 0.34, 0.3],
+    position: [0, 0.17, 0],
+    yawDeg: 0,
+    wall: MDF_T,
+    dividers: [{ id: 'div', axis: 'y', at: (0.04 + MDF_T / 2) / inner, thickness: MDF_T }],
+  }
+  const vSlot = -inner / 2 + 0.02
+  const slotScene = (width: number, height: number, uv: readonly [number, number] = [0, vSlot]): SpeakerScene => ({
+    ...TWO_WAY_SEALED,
+    enclosures: [slotBox],
+    chambers: [
+      { id: 'slot', enclosureId: 'box', cell: 0 },
+      { id: 'main', enclosureId: 'box', cell: 1 },
+    ],
+    connectors: [
+      {
+        id: 'slotPort',
+        name: 'slot',
+        kind: 'port',
+        mount: { kind: 'face', enclosureId: 'box', face: '+z', uv },
+        sideA: { kind: 'outside' },
+        sideB: { kind: 'chamber', chamberId: 'slot' },
+        crossSection: { shape: 'rect', width, height },
+        length: MDF_T,
+      },
+    ],
+  })
+
+  it('납작 슬롯 160×16 mm 가 40 mm 칸에 들어감 (외접원 반경 80 mm 였다면 칸막이 걸침)', () => {
+    const s = slotScene(0.16, 0.016)
+    expect(footprintRadius(s, s.connectors[0])).toBeGreaterThan(0.02)
+    expect(geometryIssues(s)).toEqual([])
+  })
+
+  it('너무 넓으면 면 밖 (반폭 + |u| > 면 반폭 0.11 m)', () => {
+    expect(geometryIssues(slotScene(0.21, 0.016))).toEqual([])
+    expect(geometryIssues(slotScene(0.23, 0.016)).some((m) => m.includes('장착면 밖'))).toBe(true)
+  })
+
+  it('칸막이 걸침: v 반폭 (height/2) > 칸막이까지 20 mm 이면 문제, 세로로 세우면 (width 가 u) 높이가 v', () => {
+    expect(geometryIssues(slotScene(0.16, 0.039))).toEqual([])
+    expect(geometryIssues(slotScene(0.16, 0.041)).some((m) => m.includes('칸막이') && m.includes('반폭 21 mm'))).toBe(true)
+    // 16×160 mm (세로 슬롯): v 반폭 80 mm → 걸침
+    expect(geometryIssues(slotScene(0.016, 0.16)).some((m) => m.includes('칸막이'))).toBe(true)
+  })
+
+  it('겹침 판정: 사각-원 (모서리·변 경계), 사각-사각, 원-원', () => {
+    const rect = { kind: 'rect', hu: 0.08, hv: 0.008 } as const
+    const circ = { kind: 'circle', r: 0.05 } as const
+    // 모서리: 최단 거리 = hypot(0.03, 0.04) = 0.05 = r → 맞닿음 (겹침 아님), 조금 더 가까우면 겹침
+    expect(footprintsOverlap(rect, circ, 0.08 + 0.03, 0.008 + 0.04)).toBe(false)
+    expect(footprintsOverlap(rect, circ, 0.08 + 0.03, 0.008 + 0.0399)).toBe(true)
+    expect(footprintsOverlap(circ, rect, -(0.08 + 0.03), -(0.008 + 0.0399))).toBe(true)
+    // 변: 원 중심이 긴 변 위쪽 바로 위
+    expect(footprintsOverlap(rect, circ, 0.05, 0.008 + 0.05)).toBe(false)
+    expect(footprintsOverlap(rect, circ, 0.05, 0.008 + 0.0499)).toBe(true)
+    // 외접원으로 봤다면 겹쳤을 자리 (중심 거리 0.1 < 0.0804 + 0.05) 가 실제로는 떨어져 있음
+    expect(footprintsOverlap(rect, circ, 0, 0.1)).toBe(false)
+    // 사각-사각: 두 축 모두 겹쳐야 겹침
+    expect(footprintsOverlap(rect, rect, 0.16, 0)).toBe(false)
+    expect(footprintsOverlap(rect, rect, 0.1599, 0.0159)).toBe(true)
+    expect(footprintsOverlap(rect, rect, 0.1, 0.016)).toBe(false)
+    expect(footprintsOverlap(circ, circ, 0.1, 0)).toBe(false)
+    expect(footprintsOverlap(circ, circ, 0.0999, 0)).toBe(true)
+  })
+
+  it('장면에서: 슬롯 바로 위 원형 포트 (칸막이 위 칸) 는 맞닿을 때까지 겹침 아님', () => {
+    const base = slotScene(0.16, 0.016)
+    const r = 0.02
+    const roundAt = (v: number): SpeakerScene => ({
+      ...base,
+      connectors: [
+        ...base.connectors,
+        {
+          id: 'round',
+          name: 'round',
+          kind: 'port',
+          mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0.07, v] },
+          sideA: { kind: 'outside' },
+          sideB: { kind: 'chamber', chamberId: v > vSlot + 0.05 ? 'main' : 'slot' },
+          crossSection: { shape: 'round', diameter: 2 * r },
+          length: MDF_T,
+        },
+      ],
+    })
+    // 위 칸: 칸막이 윗면 = vSlot + 0.02 + 0.018. 원 아래끝이 칸막이 윗면에 닿는 위치
+    const vMain = vSlot + 0.02 + MDF_T + r
+    expect(geometryIssues(roundAt(vMain))).toEqual([])
+    // 슬롯 칸 안 (같은 칸) 에서 슬롯과 u 로 겹치는 자리 → 겹침
+    expect(geometryIssues(roundAt(vSlot)).some((m) => m.includes('겹침'))).toBe(true)
   })
 })
