@@ -123,6 +123,7 @@ export function mm2(area: number): number {
  * - solid: 단선.
  * - stranded: 일반 연선 (가닥 사이 절연 없음) → 전류가 가닥을 넘나들므로 같은 금속 단면적의 단선으로 근사.
  * - litz: 가닥별 절연 + 이상적 꼬임 → 가닥마다 전류가 균등하게 나뉜다고 보고 가닥 단위로 표피효과 계산.
+ *   전류가 묶음 전체에 고르게 퍼지므로 내부 인덕턴스는 단선 저주파 값 μ0/8π 가 유지된다 (고주파에서 줄지 않음).
  */
 export type Stranding =
   | { readonly kind: 'solid' }
@@ -229,7 +230,11 @@ export function conductorImpedancePerLength(spec: CableSpec, omega: number, air?
   if (spec.stranding.kind === 'litz') {
     const n = spec.stranding.strands
     const rs = Math.sqrt(spec.area / (n * Math.PI))
-    return roundWireInternalImpedance(rs, rho, omega, muR).scale(1 / n)
+    // 가닥 n개 병렬 (가닥 표피효과 포함) + 묶음 내부 인덕턴스 μ0μr/8π.
+    // 가닥별 절연이 전류를 묶음 단면 전체에 고르게 나누므로, 묶음 안의 자기장은 저주파 단선과 같다.
+    // (가닥 자체 내부 인덕턴스만 1/n 로 두면 이 몫이 빠져 리츠선이 부당하게 유리해진다)
+    const bundle = new Complex(0, (omega * MU0 * muR) / (8 * Math.PI))
+    return roundWireInternalImpedance(rs, rho, omega, muR).scale(1 / n).add(bundle)
   }
   return roundWireInternalImpedance(conductorRadius(spec), rho, omega, muR)
 }

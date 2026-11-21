@@ -93,7 +93,8 @@ export function portTuningFrequency(Vb: number, port: PortGeometry, air: Air = S
 /**
  * 튜닝 fb 를 주는 포트 물리 길이 [m] (portTuningFrequency 의 역함수).
  *   L = n·Sp / (ρ·ωb²·Cab) − Δ
- * 음수면 그 단면·개수로는 fb 를 만들 수 없음 (단면을 줄이거나 개수를 줄여야 함).
+ * 음수면 그 단면·개수로는 fb 를 만들 수 없음. 첫 항은 단면적(∝a²), 끝단 보정은 반경(∝a)에 비례하므로
+ * 가는 포트에서 음수가 된다 → 포트를 굵게, 개수를 늘리거나, fb 를 낮추거나, 박스를 줄여야 함.
  */
 export function portLengthForTuning(
   fb: number,
