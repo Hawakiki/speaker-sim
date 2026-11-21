@@ -86,6 +86,26 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     material: { material: 'silk', thickness: 0.3e-3 },
   },
   {
+    // 4" 콘 미드레인지 (뒤 밀폐 캔 일체형): 돔 미드보다 훨씬 낮게(300~400 Hz) 내려가는 3웨이용.
+    // Mms ≈ 5.5 g, Bl ≈ 5.7 T·m 에서 역산: Cms = 1/(ωs²·Mms), Vas = ρc²Sd²Cms ≈ 2.7 L, Qes = ωs·Mms·Re/Bl².
+    // 뒤 캔의 공기 스프링은 T/S(Fs 85 Hz)에 이미 포함 → sealedRear. 2.83 V 감도 ≈ 88 dB.
+    id: 'mc100',
+    name: 'MC-100 콘 미드 4"',
+    role: 'midrange',
+    ts: { Re: 6.0, Le: 0.25e-3, Fs: 85, Qms: 3.0, Qes: 0.55, Vas: 2.73e-3, Sd: 0.0055, Xmax: 0.0025 },
+    geometry: {
+      frameDiameter: 0.105,
+      cutoutDiameter: 0.093,
+      depth: 0.07,
+      displacement: 0.45e-3,
+      acousticCenterDepth: 0.012,
+      diaphragm: 'cone',
+    },
+    sealedRear: true,
+    // 폴리프로필렌 0.4 mm: 내부 손실이 커서 브레이크업 봉우리가 낮고 완만 (미드레인지에 흔한 선택)
+    material: { material: 'polypropylene', thickness: 0.4e-3 },
+  },
+  {
     // 15" 우퍼: Mms ≈ 120 g, Bl ≈ 18 T·m, Fs 28 Hz → Vas ≈ 279 L, η₀ ≈ 1.7 % (2.83 V 감도 ≈ 96 dB)
     id: 'wf380',
     name: 'WF-380 우퍼 15"',
