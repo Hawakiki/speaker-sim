@@ -1,5 +1,7 @@
 import { geometryIssues, localToWorld } from '../scene/geometry'
-import type { SpeakerScene } from '../scene/types'
+import { distanceToBoundary, grilleOpening, grilleOutline, pointInPolygon } from '../scene/grille'
+import type { Connector, SpeakerScene } from '../scene/types'
+import { grilleIssues } from './grille/ops'
 import { validateSceneRefs } from '../scene/validate'
 import { insideRoom } from '../room/geometry'
 import { ROOM_SIZE_RANGE } from './ops'
@@ -14,11 +16,60 @@ export function sceneProblems(scene: SpeakerScene, options: { readonly room?: bo
   if (refs.length > 0) return refs // 참조가 깨지면 형상 계산이 의미 없음
   let out: string[]
   try {
-    out = geometryIssues(scene)
+    out = [...geometryIssues(scene), ...grilleProblems(scene)]
   } catch (e) {
     return [(e as Error).message]
   }
   return options.room === false ? out : [...out, ...roomProblems(scene)]
+}
+
+/** 그릴 형상 문제 (면 밖, 다각형 꼬임, 열린 곳 없음, 상자 없음) — 계산을 막는다 */
+export function grilleProblems(scene: SpeakerScene): string[] {
+  return (scene.grilles ?? []).flatMap((g) => grilleIssues(scene, g))
+}
+
+/** 계산은 막지 않는 그릴 경고: 프레임이 진동판·포트를 가림 (붙은 그릴만) */
+export interface GrilleWarning {
+  readonly grilleId: string
+  readonly connectorId: string
+  /** 'partial' = 일부 가림 (그릴 효과는 계산), 'covered' = 중심이 프레임 밑 (그릴 효과 없이 계산) */
+  readonly kind: 'partial' | 'covered'
+  readonly message: string
+}
+
+/** 방사 개구 반경 [m]: 드라이버·PR = Sd 원, 포트 = 단면 (사각은 외접원) */
+function apertureRadius(scene: SpeakerScene, c: Connector): number {
+  if (c.kind === 'pr') return Math.sqrt(c.Sd / Math.PI)
+  if (c.kind === 'port') return c.crossSection.shape === 'round' ? c.crossSection.diameter / 2 : Math.hypot(c.crossSection.width, c.crossSection.height) / 2
+  const m = scene.driverModels.find((x) => x.id === c.modelId)
+  return m ? Math.sqrt(m.ts.Sd / Math.PI) : 0
+}
+
+export function grilleWarnings(scene: SpeakerScene): GrilleWarning[] {
+  const out: GrilleWarning[] = []
+  for (const g of scene.grilles ?? []) {
+    if (!g.attached || grilleIssues(scene, g).length > 0) continue
+    const outer = grilleOutline(g)
+    const opening = grilleOpening(g)
+    if (!opening) continue
+    for (const c of scene.connectors) {
+      if (c.mount.kind !== 'face' || c.mount.enclosureId !== g.enclosureId || c.mount.face !== g.face) continue
+      const q = c.mount.uv
+      const r = apertureRadius(scene, c)
+      const what = c.kind === 'port' ? '포트' : '진동판'
+      if (pointInPolygon(q, opening)) {
+        if (distanceToBoundary(q, opening) < r - 1e-9)
+          out.push({ grilleId: g.id, connectorId: c.id, kind: 'partial', message: `${g.id}: 프레임이 ${c.name} ${what}를 일부 가립니다` })
+      } else if (pointInPolygon(q, outer) || distanceToBoundary(q, outer) < r - 1e-9)
+        out.push({
+          grilleId: g.id,
+          connectorId: c.id,
+          kind: 'covered',
+          message: `${g.id}: 프레임이 ${c.name} ${what}를 가립니다 (가운데가 막 밖이라 그릴 효과 없이 계산)`,
+        })
+    }
+  }
+  return out
 }
 
 /**

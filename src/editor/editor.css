@@ -1421,3 +1421,55 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+
+/* ---- 그릴 ---- */
+.ed-viewport-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, 80%);
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  border: 1px solid var(--ed-accent);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.ed-viewport-toggle label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.ed-grille-loss {
+  display: inline-block;
+  margin-right: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-grille-warnings {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ed-field-wide {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ed-points {
+  width: 100%;
+  box-sizing: border-box;
+  font: 12px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  resize: vertical;
+}

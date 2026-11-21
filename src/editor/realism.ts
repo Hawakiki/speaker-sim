@@ -16,6 +16,7 @@ import { Complex } from '../sim/complex'
 import type { ImpedanceFn } from '../sim/mna'
 import type { AnyFinding, Grade, MountAxis, RealismInput, RealismInputWithDiaphragm, RealismReport } from '../realism/types'
 import { orphanGroups, seriesLc, seriesLcText } from './orphanXover'
+import { grilleRealism } from './grille/realism'
 
 export interface RealismItem {
   /** 연결체 id (동축 HF 는 `${id}#hf`) */
@@ -24,6 +25,8 @@ export interface RealismItem {
   /** 화면 이름 ("동축 유닛 HF") */
   readonly label: string
   readonly report: RealismReport<AnyFinding>
+  /** 그릴 항목이면 그릴 id (connectorId 대신 이것을 고른다) */
+  readonly grilleId?: string
 }
 
 /** 장착 진동축 방향: 법선의 세로 성분이 크면 세로 (yaw 는 Y 축 회전이라 ±y 면·y 칸막이만 해당) */
@@ -254,7 +257,11 @@ export interface SceneRealismSummary {
 
 /** 장면 전체: 부품별 평가 + 가장 나쁜 등급과 그 개수 */
 export function sceneRealism(scene: SpeakerScene): SceneRealismSummary {
-  const items = scene.connectors.flatMap((c) => connectorRealism(scene, c))
+  // 붙은 그릴도 부품처럼 평가 (떼어 둔 그릴은 계산에서 빠지므로 판정도 뺀다)
+  const items = [
+    ...scene.connectors.flatMap((c) => connectorRealism(scene, c)),
+    ...(scene.grilles ?? []).filter((g) => g.attached).flatMap((g) => grilleRealism(scene, g)),
+  ]
   if (items.length === 0) return { items, worst: null, worstCount: 0 }
   let worst: Grade = '현실적'
   for (const it of items) if (GRADE_RANK[it.report.grade] > GRADE_RANK[worst]) worst = it.report.grade

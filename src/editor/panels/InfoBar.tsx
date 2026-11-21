@@ -160,7 +160,7 @@ function RealismSummary(p: InfoBarProps) {
         )}
       </EditorHelpTip>
       {sum.worst && worstItem ? (
-        <button type="button" className="ed-chip" onClick={() => p.onSelect({ kind: 'connector', id: worstItem.connectorId })}>
+        <button type="button" className="ed-chip" onClick={() => p.onSelect(worstItem.grilleId ? { kind: 'grille', id: worstItem.grilleId } : { kind: 'connector', id: worstItem.connectorId })}>
           <StatusIcon status={GRADE_STATUS[sum.worst]} /> 가장 나쁜 등급 <strong>{sum.worst}</strong> · {sum.worstCount}개 (부품 {sum.items.length}개 중)
         </button>
       ) : (

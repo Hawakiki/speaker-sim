@@ -1,6 +1,7 @@
 /**
- * 객체 목록 (캔버스 밖): 스크린리더·키보드로 상자·칸막이·챔버·부품을 고른다.
+ * 객체 목록 (캔버스 밖): 스크린리더·키보드로 상자·칸막이·챔버·부품·그릴을 고른다.
  */
+import { GRILLE_MATERIALS } from '../../scene/grille'
 import type { SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { Selection } from '../model'
@@ -52,6 +53,11 @@ export function ObjectList(p: ObjectListProps) {
           {p.scene.connectors
             .filter((c) => c.mount.enclosureId === e.id)
             .map((c) => item(c.id, { kind: 'connector', id: c.id }, KIND[c.kind][0], c.name, KIND[c.kind][1], 1))}
+          {(p.scene.grilles ?? [])
+            .filter((g) => g.enclosureId === e.id)
+            .map((g) =>
+              item(g.id, { kind: 'grille', id: g.id }, '▦', g.name, `그릴 · ${GRILLE_MATERIALS[g.material.material].name}${g.attached ? '' : ' · 떼어 둠'}`, 1),
+            )}
         </ul>
       ))}
     </section>

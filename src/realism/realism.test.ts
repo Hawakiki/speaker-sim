@@ -431,3 +431,18 @@ describe('진동판 재질 (질량·두께·브레이크업)', () => {
     expect(r.findings.slice(0, 1).map((f) => f.severity)).toEqual(['impossible'])
   })
 })
+
+describe('그릴 규칙 표 (RULES.grille) 와 투과 모델의 정합', () => {
+  it('막힌 판 기본값은 1 kHz 에서 기준을 한참 넘고, 구멍 있는 재질 기본값은 기준 아래 (판정 경계가 애매하지 않음)', async () => {
+    const { GRILLE_MATERIAL_IDS, insertionLossDb, resolveGrilleMaterial } = await import('../scene/grille')
+    const g = RULES.grille
+    for (const id of GRILLE_MATERIAL_IDS) {
+      const loss = insertionLossDb(resolveGrilleMaterial({ material: id }), g.blockedAtHz, 0.015, STANDARD_AIR)
+      if ((g.blockedMaterials as readonly string[]).includes(id)) expect(loss, id).toBeGreaterThan(5 * g.blockedDb)
+      else expect(loss, id).toBeLessThan(g.blockedDb / 2)
+    }
+    // 순금 메쉬 = info 만 (감점 0)
+    expect(PENALTY.info).toBe(0)
+    expect(g.noEffect).toEqual(['goldMesh'])
+  })
+})

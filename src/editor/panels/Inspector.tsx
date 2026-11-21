@@ -41,6 +41,8 @@ import {
   type DiaphragmWay,
 } from '../diaphragm'
 import { EditorHelpTip } from '../help/EditorHelpTip'
+import { GrilleInspector } from '../grille/GrilleInspector'
+import { addGrille } from '../grille/ops'
 import { connectorRealism } from '../realism'
 import { DIAPHRAGM_MATERIALS } from '../../sim/materials'
 import type { DiaphragmMaterialId } from '../../scene/types'
@@ -72,6 +74,9 @@ export function Inspector(p: InspectorProps) {
   } else if (sel.kind === 'connector') {
     const c = p.scene.connectors.find((x) => x.id === sel.id)
     body = c ? <ConnectorInspector {...p} connector={c} /> : null
+  } else if (sel.kind === 'grille') {
+    const g = p.scene.grilles?.find((x) => x.id === sel.id)
+    body = g ? <GrilleInspector scene={p.scene} grille={g} apply={p.apply} onSelect={p.onSelect} /> : null
   } else {
     const ch = p.scene.chambers.find((x) => x.id === sel.id)
     body = ch ? <ChamberInspector {...p} chamber={ch} /> : null
@@ -195,6 +200,30 @@ function EnclosureInspector(p: InspectorProps & { enclosure: Enclosure; face: Fa
         options={FACES.map((f) => ({ value: f, label: FACE_LABEL[f] }))}
         onChange={(f) => p.onSelect({ kind: 'enclosure', id, face: f })}
       />
+      <EditorHelpTip topic="libGrille">
+        {(h) => (
+          <div className="ed-actions">
+            <button
+              type="button"
+              onClick={() =>
+                act(() => {
+                  let nid = ''
+                  ap((s) => {
+                    const r = addGrille(s, id, p.face)
+                    nid = r.id
+                    return r.scene
+                  }, `${FACE_LABEL[p.face]}에 그릴을 달았습니다`)
+                  if (nid) p.onSelect({ kind: 'grille', id: nid })
+                })
+              }
+            >
+              이 면에 그릴 달기
+            </button>
+            {h.button}
+            {h.panel}
+          </div>
+        )}
+      </EditorHelpTip>
       <Actions
         onDuplicate={() => {
           const nid = uniqueId(p.scene, id)

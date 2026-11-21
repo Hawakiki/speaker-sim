@@ -239,6 +239,18 @@ export const RULES = {
    * 사람 귀 상한 20 kHz (가청대역 정의) 보다 위면 "가청대역 밖", 그 2배 (40 kHz) 넘으면 "한참 위".
    */
   breakup: { audibleLimit: 20000, farAbove: 2 },
+
+  /**
+   * 그릴 재질 (투과 모델은 src/scene/grille.ts).
+   *   막힌 판 (solidWood·glass): blockedAtHz 정면 손실이 blockedDb 이상이면 major — 판이 떨려야만 소리가 나가는
+   *     덮개는 만들 수는 있어도 스피커 그릴로 쓰지 않는다 (12 mm 나무 ≈ 35 dB, 4 mm 유리 ≈ 37 dB @ 1 kHz, 질량 법칙).
+   *   noEffect (순금 메쉬): info 만 — 실제로 팔 수 있지만 음향은 같은 모양의 금속 메쉬와 같다
+   *     (동결 처리·7N 구리와 같은 '효과 없음' 계열, 감점 없음. 가격·스캠 판정은 게임 레이어 몫).
+   *   나머지 재질은 판정하지 않는다. 극단 치수 (열린 비율 2 %, 구멍 0.2 mm, 두께 60 mm 폼 등) 도 감점 없음:
+   *     미세 타공판 (구멍 < 1 mm, 열린 비율 ≈ 1 %) 은 흡음재로 실제 만들어 쓰는 물건이라 "만들 수 없음" 이 아니고,
+   *     소리를 얼마나 줄이는지는 응답 그래프·정면 손실 읽기값이 숫자로 보여 준다 (현실성 ≠ 좋은 소리).
+   */
+  grille: { blockedAtHz: 1000, blockedDb: 6, blockedMaterials: ['solidWood', 'glass'], noEffect: ['goldMesh'] },
 } as const
 
 /**

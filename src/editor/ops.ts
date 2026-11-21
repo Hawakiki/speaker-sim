@@ -61,7 +61,7 @@ export const WALL_RANGE = [0.003, 0.05] as const
 // id · 작은 유틸
 // ---------------------------------------------------------------------------
 
-/** 장면 안 모든 id (상자·칸막이·챔버·연결체·크로스오버 소자·앰프 채널) */
+/** 장면 안 모든 id (상자·칸막이·챔버·연결체·그릴·크로스오버 소자·앰프 채널) */
 export function allIds(scene: SpeakerScene): Set<string> {
   const ids = new Set<string>()
   for (const e of scene.enclosures) {
@@ -70,6 +70,7 @@ export function allIds(scene: SpeakerScene): Set<string> {
   }
   for (const c of scene.chambers) ids.add(c.id)
   for (const c of scene.connectors) ids.add(c.id)
+  for (const g of scene.grilles ?? []) ids.add(g.id)
   for (const p of scene.network.parts) ids.add(p.id)
   for (const ch of scene.network.channels ?? []) ids.add(ch.id)
   return ids
@@ -410,7 +411,7 @@ export function addEnclosure(scene: SpeakerScene, args: AddEnclosureArgs = {}): 
   return { ...scene, enclosures: [...scene.enclosures, e], chambers: [...scene.chambers, ch] }
 }
 
-/** 상자 삭제 (그 챔버·연결체도 함께) */
+/** 상자 삭제 (그 챔버·연결체·그릴도 함께) */
 export function deleteEnclosure(scene: SpeakerScene, id: string): SpeakerScene {
   findEnclosure(scene, id)
   const gone = new Set(scene.chambers.filter((c) => c.enclosureId === id).map((c) => c.id))
@@ -420,6 +421,7 @@ export function deleteEnclosure(scene: SpeakerScene, id: string): SpeakerScene {
     enclosures: scene.enclosures.filter((e) => e.id !== id),
     chambers: scene.chambers.filter((c) => c.enclosureId !== id),
     connectors: scene.connectors.filter((c) => c.mount.enclosureId !== id && !touches(c.sideA) && !touches(c.sideB)),
+    ...(scene.grilles ? { grilles: scene.grilles.filter((g) => g.enclosureId !== id) } : {}),
   })
 }
 
@@ -586,11 +588,13 @@ export function duplicateEnclosure(scene: SpeakerScene, id: string, newId?: stri
           : { ...c.mount, enclosureId: nid, dividerId: divMap.get(c.mount.dividerId) ?? c.mount.dividerId }
       return { ...c, id: fresh(c.id), mount, sideA: mapSide(c.sideA), sideB: mapSide(c.sideB) }
     })
+  const grilles = (scene.grilles ?? []).filter((g) => g.enclosureId === id).map((g) => ({ ...g, id: fresh(g.id), enclosureId: nid }))
   return {
     ...scene,
     enclosures: [...scene.enclosures, ne],
     chambers: [...scene.chambers, ...chambers],
     connectors: [...scene.connectors, ...connectors],
+    ...(scene.grilles ? { grilles: [...scene.grilles, ...grilles] } : {}),
   }
 }
 
