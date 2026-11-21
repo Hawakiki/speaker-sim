@@ -190,12 +190,16 @@ function readPassive(scene: SpeakerScene, w: WayInfo): WayCard {
     (x) => Number.isFinite(x) && x <= 30,
   )
   const round = (f: number) => Number(f.toPrecision(10))
+  // 이 웨이 것이 아닌 소자 (다른 드라이버의 망). 설계 결과에서 "새로 만든 소자" 만 골라낼 때 쓴다.
+  // 소자 id 접두어로 고르면 안 된다: 드라이버 id 가 'driver' 와 'driver-2' 처럼 겹치면
+  // 'driver-' 로 시작하는 다른 드라이버 소자까지 딸려 와 카드가 '직접 고친 망' 으로 잘못 읽힌다.
+  const keptIds = new Set(scene.network.parts.filter((p) => !owned.has(p.id)).map((p) => p.id))
+  const madeBy = (sc: SpeakerScene) => sc.network.parts.filter((p) => !keptIds.has(p.id))
   const tryDesign = (d: WayDesign): boolean => {
     try {
       const next = designWay(scene, d)
       const nc = next.connectors.find((x) => x.id === c.id) as DriverConnector
-      const keptIds = new Set(scene.network.parts.filter((p) => !owned.has(p.id)).map((p) => p.id))
-      const made = next.network.parts.filter((p) => !keptIds.has(p.id))
+      const made = madeBy(next)
       return sameCircuit(parts, t, made, wayTerm(nc, w.way), [amp, 'gnd'])
     } catch {
       return false
@@ -222,7 +226,7 @@ function readPassive(scene: SpeakerScene, w: WayInfo): WayCard {
           for (const filter of ['lowpass', 'highpass', 'bandpass'] as const) {
             // 소자 값 ∝ 1/fc → 1 kHz 설계값과의 비로 fc
             const ref = designWay(scene, { ...common, filter: filter === 'bandpass' ? 'highpass' : filter, alignment, order, fc: 1000, fcHigh: 3000, lpadDb: 0, zobel: false })
-            const r0 = ref.network.parts.find((p) => p.id.startsWith(`${w.way === 'hf' ? `${c.id}.hf` : c.id}-`) && (p.a === amp || p.b === amp))
+            const r0 = madeBy(ref).find((p) => p.a === amp || p.b === amp)
             if (!r0) continue
             for (const p of atAmp) {
               if (p.kind !== r0.kind) continue
@@ -232,7 +236,7 @@ function readPassive(scene: SpeakerScene, w: WayInfo): WayCard {
                 filter === 'bandpass'
                   ? seriesL.map((l) => {
                       const lp = designWay(scene, { ...common, filter: 'lowpass', alignment, order, fc: 1000, fcHigh: 3000, lpadDb: 0, zobel: false })
-                      const l0 = lp.network.parts.find((q) => q.kind === 'L' && (q.a === amp || q.b === amp))
+                      const l0 = madeBy(lp).find((q) => q.kind === 'L' && (q.a === amp || q.b === amp))
                       return l0 && l0.kind === 'L' && l.kind === 'L' ? round((1000 * l0.henries) / l.henries) : NaN
                     })
                   : [def.fcHigh]

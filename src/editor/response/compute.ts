@@ -16,23 +16,35 @@ export const SPACE_LABEL: Readonly<Record<SpaceMode, string>> = {
   freeSpaceDiffraction: '자유 공간 + 배플 회절',
 }
 
-/** 응답 주파수 격자: 10 Hz–20 kHz, 1/24 옥타브 (265점) */
+/** 응답 주파수 격자: 10 Hz–20 kHz (가청대역) 또는 –48 kHz (초음파까지), 1/24 옥타브 (265점 / 295점) */
 export const RESPONSE_F_MIN = 10
 export const RESPONSE_F_MAX = 20000
+/** 초음파 범위 끝 [Hz] (다이아몬드 돔 브레이크업 ≈ 65 kHz 는 밖이지만 봉우리 앞 오르막이 보임, 96 kHz 녹음 나이퀴스트 48 kHz) */
+export const RESPONSE_F_MAX_ULTRA = 48000
 export const RESPONSE_PPO = 24
 
-export function responseFreqs(): Float64Array {
-  return logFrequencies(RESPONSE_F_MIN, RESPONSE_F_MAX, RESPONSE_PPO)
+/** 그래프 주파수 범위 */
+export type FreqBand = 'audible' | 'ultrasonic'
+
+export const BAND_LABEL: Readonly<Record<FreqBand, string>> = {
+  audible: '가청대역 (20 kHz)',
+  ultrasonic: '초음파까지 (48 kHz)',
+}
+
+export function responseFreqs(band: FreqBand = 'audible'): Float64Array {
+  return logFrequencies(RESPONSE_F_MIN, band === 'ultrasonic' ? RESPONSE_F_MAX_ULTRA : RESPONSE_F_MAX, RESPONSE_PPO)
 }
 
 export interface ResponseRequest {
   readonly id: number
   readonly scene: SpeakerScene
   readonly space: SpaceMode
+  /** 없으면 가청대역 */
+  readonly band?: FreqBand
 }
 
 export type ResponseReply =
-  | { readonly id: number; readonly ok: true; readonly response: SceneResponse; readonly ms: number; readonly space: SpaceMode }
+  | { readonly id: number; readonly ok: true; readonly response: SceneResponse; readonly ms: number; readonly space: SpaceMode; readonly band: FreqBand }
   | { readonly id: number; readonly ok: false; readonly problems: readonly string[] }
 
 /** 문제 검사 → simulateScene. 계산 시간 ms 포함 */
@@ -42,8 +54,8 @@ export function computeResponse(req: ResponseRequest): ResponseReply {
   const t0 = performance.now()
   try {
     const opts = req.space === 'halfSpace' ? { space: 'halfSpace' as const } : { space: 'freeSpace' as const, diffraction: true }
-    const response = simulateScene(req.scene, responseFreqs(), STANDARD_AIR, opts)
-    return { id: req.id, ok: true, response, ms: performance.now() - t0, space: req.space }
+    const response = simulateScene(req.scene, responseFreqs(req.band), STANDARD_AIR, opts)
+    return { id: req.id, ok: true, response, ms: performance.now() - t0, space: req.space, band: req.band ?? 'audible' }
   } catch (e) {
     return { id: req.id, ok: false, problems: [e instanceof Error ? e.message : String(e)] }
   }

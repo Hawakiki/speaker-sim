@@ -2,8 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { STANDARD_AIR } from '../sim/air'
 import { DRIVER_LIBRARY } from '../scene/examples'
 import { PENALTY, RULES } from './rules'
-import { effectiveDiameter, evaluateRealism, fmt, realismGrade, realismScore, sizeClass } from './evaluate'
-import type { Finding, RealismDriver, RealismInput, RealismPassiveRadiator, Severity } from './types'
+import { driverFromTS } from '../sim/driver'
+import { logFrequencies } from '../sim/sweep'
+import { simulateVented } from '../sim/systems/vented'
+import {
+  effectiveDiameter,
+  evaluateRealism,
+  evaluateRealismWithDiaphragm,
+  fmt,
+  pipePeakLevel,
+  realismGrade,
+  realismScore,
+  sizeClass,
+} from './evaluate'
+import type { AnyFinding, RealismDriver, RealismInput, RealismInputWithDiaphragm, RealismPassiveRadiator, Severity } from './types'
 
 const air = STANDARD_AIR
 
@@ -12,9 +24,9 @@ const WOOFER: RealismDriver = { Re: 5.6, Le: 0.45e-3, Fs: 38, Qms: 3.8, Qes: 0.4
 /** PR-200 (폼 기본 PR) */
 const PR: RealismPassiveRadiator = { Sd: 0.022, Mmd: 0.12, Cms: 0.3e-3, Qms: 6, addedMass: 0, Xmax: 0.014, count: 1 }
 
-const ids = (r: { findings: readonly Finding[] }) => r.findings.map((f) => f.id)
-const find = (r: { findings: readonly Finding[] }, id: string) => r.findings.find((f) => f.id === id)
-const sev = (r: { findings: readonly Finding[] }, id: string): Severity | undefined => find(r, id)?.severity
+const ids = (r: { findings: readonly AnyFinding[] }) => r.findings.map((f) => f.id)
+const find = <F extends AnyFinding>(r: { findings: readonly F[] }, id: string) => r.findings.find((f) => f.id === id)
+const sev = (r: { findings: readonly AnyFinding[] }, id: string): Severity | undefined => find(r, id)?.severity
 
 describe('점수·등급', () => {
   it('감점 합, 0~100 자르기', () => {
@@ -217,6 +229,33 @@ describe('규칙별 극단 입력', () => {
     expect(sev(sub, 'port.pipe')).toBe('info')
   })
 
+  it('관 공명 문구: 응답 없으면 식 + "그래프의 포트 소리", 있으면 계산된 봉우리와 우퍼 대비 dB', () => {
+    const port = { shape: 'round', diameter: 0.05, length: 0.4 } as const
+    const plain = find(evaluateRealism({ driver: WOOFER, box: { Vb: 0.05 }, port }), 'port.pipe')
+    expect(plain?.detail).toContain('f1 ≈ c/(2·Leff)')
+    expect(plain?.detail).toContain('그래프의 포트 소리에 이 공명이 봉우리로 보입니다')
+    expect(plain?.detail).not.toContain('넣지 않음')
+    // 실제 벤트형 응답 (전송선 포트) → 봉우리 레벨
+    const f1 = plain?.value ?? NaN
+    const freqs = logFrequencies(20, 2000, 96)
+    const r = simulateVented({ driver: driverFromTS({ name: 'w', ...WOOFER }, air), Vb: 0.05, port }, freqs, air)
+    const input = { driver: WOOFER, box: { Vb: 0.05 }, port, response: { freqs, portSplDb: r.portSplDb, frontSplDb: r.frontSplDb } }
+    const peak = pipePeakLevel(input, f1)
+    expect(peak).not.toBeNull()
+    // 첫 봉우리는 f1 의 0~3 % 위 (vented 관 공명 테스트), 1/96 옥타브 격자 한 칸 (0.7 %) 여유
+    expect(peak!.f / f1).toBeGreaterThan(0.99)
+    expect(peak!.f / f1).toBeLessThan(1.04)
+    const k = freqs.indexOf(peak!.f)
+    expect(peak!.belowDb).toBeCloseTo(r.frontSplDb[k] - r.portSplDb[k], 12)
+    const withLevel = find(evaluateRealism(input), 'port.pipe')
+    expect(withLevel?.detail).toContain(`계산된 봉우리 ${fmt(peak!.f)} Hz`)
+    expect(withLevel?.detail).toContain(`${fmt(Math.abs(peak!.belowDb))} dB`)
+    expect(withLevel?.message).toContain('그래프의 포트 소리에 이 봉우리가 보입니다')
+    // 대역을 못 덮는 응답 → 식만
+    const narrow = { freqs: Float64Array.of(20, 30, 40), portSplDb: Float64Array.of(1, 2, 3), frontSplDb: Float64Array.of(4, 5, 6) }
+    expect(pipePeakLevel({ ...input, response: narrow }, f1)).toBeNull()
+  })
+
   it('포트 속도 > 17 minor, > 34 major', () => {
     const freqs = new Float64Array([30, 40])
     const port = { shape: 'round', diameter: 0.05, length: 0.1 } as const
@@ -301,5 +340,94 @@ describe('보조', () => {
       expect(r.plausible[0]).toBeLessThanOrEqual(r.common[0])
       expect(r.plausible[1]).toBeGreaterThanOrEqual(r.common[1])
     }
+  })
+})
+
+describe('진동판 재질 (질량·두께·브레이크업)', () => {
+  const lib = (id: string) => {
+    const m = DRIVER_LIBRARY.find((x) => x.id === id)
+    if (!m?.material) throw new Error(id)
+    return m
+  }
+  const inputOf = (id: string, over: Partial<{ material: RealismInputWithDiaphragm['diaphragm'] }> = {}): RealismInputWithDiaphragm => {
+    const m = lib(id)
+    return { driver: { ...m.ts }, diaphragm: over.material ?? { ...m.material!, shape: m.geometry.diaphragm } }
+  }
+
+  it('라이브러리 재질은 모두 감점 없음 (info 만)', () => {
+    for (const m of DRIVER_LIBRARY) {
+      if (!m.material) continue
+      const r = evaluateRealismWithDiaphragm({ driver: { ...m.ts }, diaphragm: { ...m.material, shape: m.geometry.diaphragm } })
+      const extra = r.findings.filter((f) => f.rule === 'diaphragmMass' || f.rule === 'diaphragmThickness' || f.rule === 'breakup')
+      expect(extra.every((f) => f.severity === 'info'), m.id).toBe(true)
+      expect(extra.filter((f) => f.rule === 'breakup')).toHaveLength(1)
+    }
+  })
+
+  it('DM-25: 브레이크업 ≈ 65 kHz 가청대역 밖 info (20 kHz 의 2배 넘어 "한참 위"), 스캠 판정 없음', () => {
+    const r = evaluateRealismWithDiaphragm(inputOf('dm25'))
+    const f = find(r, 'driver.breakup.ultrasonic')
+    expect(f?.severity).toBe('info')
+    // examples.ts 주석 "≈ 65 kHz" (±2 %)
+    expect(f!.value / 65000).toBeCloseTo(1, 1)
+    expect(f!.message).toMatch(/^브레이크업 64\.9 kHz — 사람 귀\(20 kHz\)보다 한참 위라/)
+    expect(f!.message).not.toMatch(/스캠/)
+    expect(r.score).toBe(100)
+  })
+
+  it('BE-25 34 kHz 는 "한참" 없이 밖, AL-165 5.4 kHz 는 가청대역 안 info', () => {
+    const be = find(evaluateRealismWithDiaphragm(inputOf('be25')), 'driver.breakup.ultrasonic')
+    expect(be?.value).toBeGreaterThan(RULES.breakup.audibleLimit)
+    expect(be?.value).toBeLessThan(RULES.breakup.audibleLimit * RULES.breakup.farAbove)
+    expect(be?.message).not.toMatch(/한참/)
+    const al = find(evaluateRealismWithDiaphragm(inputOf('al165')), 'driver.breakup.audible')
+    expect(al?.severity).toBe('info')
+    // 기준점 콘 5.5 kHz 근처 (al165 Mmd 가 기준점 22 g 과 같음, ±2 %)
+    expect(al!.value / 5500).toBeCloseTo(1, 1)
+  })
+
+  it('진동판 질량 ≥ Mmd → impossible (등급 불가능), 80 % 넘으면 minor', () => {
+    const tw = DRIVER_LIBRARY.find((x) => x.id === 'tw25')!
+    // 세라믹 0.2 mm 돔: 3900 × 0.2e-3 × 8.5e-4 = 0.663 g ≫ Mmd 0.176 g
+    const bad = evaluateRealismWithDiaphragm({ driver: { ...tw.ts }, diaphragm: { material: 'ceramic', thickness: 0.2e-3, shape: 'dome' } })
+    expect(sev(bad, 'driver.diaphragm.mass')).toBe('impossible')
+    expect(bad.grade).toBe('불가능')
+    // 질량이 모순이면 두께·브레이크업 판정은 하지 않음 (twoMassFor 가 던지는 조합)
+    expect(ids(bad).some((x) => x.startsWith('driver.breakup'))).toBe(false)
+    // 세라믹 50 µm: 0.166 g / 0.176 g = 94 % → minor
+    const heavy = evaluateRealismWithDiaphragm({ driver: { ...tw.ts }, diaphragm: { material: 'ceramic', thickness: 50e-6, shape: 'dome' } })
+    const share = find(heavy, 'driver.diaphragm.share')
+    expect(share?.severity).toBe('minor')
+    expect(share!.value).toBeCloseTo(((3900 * 50e-6 * 8.5e-4) / 0.17624e-3) * 100, 0)
+  })
+
+  it('두께: 흔한 범위 밖 minor, 만들 수 있는 범위 밖 major (값은 µm)', () => {
+    const tw = DRIVER_LIBRARY.find((x) => x.id === 'tw25')!
+    const at = (h: number) => evaluateRealismWithDiaphragm({ driver: { ...tw.ts }, diaphragm: { material: 'aluminum', thickness: h, shape: 'dome' } })
+    expect(ids(at(40e-6)).some((x) => x.startsWith('driver.diaphragm.thickness'))).toBe(false)
+    expect(sev(at(20e-6), 'driver.diaphragm.thickness.low')).toBe('minor')
+    expect(sev(at(10e-6), 'driver.diaphragm.thickness.low')).toBe('major')
+    expect(sev(at(70e-6), 'driver.diaphragm.thickness.high')).toBe('minor') // 80 µm 는 0.184 g > Mmd 0.176 g 라 불가능 쪽
+    expect(find(at(10e-6), 'driver.diaphragm.thickness.low')?.value).toBeCloseTo(10, 9)
+    expect(find(at(10e-6), 'driver.diaphragm.thickness.low')?.typicalRange).toEqual([25, 60])
+  })
+
+  it('리본은 두께 판정 없이 "강체" info, 재질 없으면 진동판 판정 없음', () => {
+    const tw = DRIVER_LIBRARY.find((x) => x.id === 'tw25')!
+    const r = evaluateRealismWithDiaphragm({ driver: { ...tw.ts }, diaphragm: { material: 'aluminum', thickness: 10e-6, shape: 'ribbon' } })
+    expect(sev(r, 'driver.breakup.ribbon')).toBe('info')
+    expect(ids(r).some((x) => x.startsWith('driver.diaphragm.thickness'))).toBe(false)
+    const none = evaluateRealismWithDiaphragm({ driver: { ...tw.ts } })
+    expect(none.findings.some((f) => f.rule === 'breakup' || f.rule === 'diaphragmMass')).toBe(false)
+    // 재질이 없으면 공통 평가와 똑같은 보고서 (폼 결과 불변)
+    expect(none).toEqual(evaluateRealism({ driver: { ...tw.ts } }))
+  })
+
+  it('합친 보고서: 점수·등급은 공통 + 진동판 발견으로 다시 계산 (impossible 하나 = 감점 40, 등급 불가능)', () => {
+    const tw = DRIVER_LIBRARY.find((x) => x.id === 'tw25')!
+    const base = evaluateRealism({ driver: { ...tw.ts } })
+    const r = evaluateRealismWithDiaphragm({ driver: { ...tw.ts }, diaphragm: { material: 'ceramic', thickness: 0.2e-3, shape: 'dome' } })
+    expect(r.score).toBe(Math.max(0, base.score - PENALTY.impossible))
+    expect(r.findings.slice(0, 1).map((f) => f.severity)).toEqual(['impossible'])
   })
 })

@@ -42,6 +42,9 @@ const REQUIRED: readonly EditorHelpKey[] = [
   'xoChartAcoustic', 'xoChartElectric', 'respDetail', 'splMode', 'splLegend', 'chartSplWays', 'chartChannelImpedance', 'chartChannelGain', 'readChannelGain',
   'driverSealedRear', 'coaxInfo', 'hfTerminals', 'realismEditor', 'realismScore', 'realismGrade', 'realismSummary', 'loadImpedance', 'libCoax',
   'listenAlignRef', 'listenAlignTweeter', 'listenAlignArray', 'listenFollow',
+  // 진동판 재질 · 초음파 범위
+  'diaphragmMaterial', 'diaphragmThickness', 'diaphragmMass', 'breakupFreq', 'breakupPeak', 'diaphragmReset', 'freqRange',
+  'realismDiaphragmMass', 'realismDiaphragmThickness', 'realismBreakup',
 ]
 
 const FIELDS = ['term', 'full', 'plain', 'effect', 'typical'] as const
@@ -179,5 +182,23 @@ describe('설명의 숫자가 코드와 일치', () => {
     expect(EDITOR_HELP.channels.typical).toContain('최대 8개')
     expect(r.LOAD_LIMITS).toEqual({ minor: 2, major: 1 })
     expect(EDITOR_HELP.loadImpedance.effect).toContain('2 Ω 아래면 흔치 않음, 1 Ω 아래면 비현실적')
+  })
+
+  it('진동판·주파수 범위 설명의 숫자 (compute·realism 상수)', async () => {
+    const c = await import('../response/compute')
+    const r = await import('../../realism/rules')
+    expect(c.RESPONSE_F_MAX).toBe(20000)
+    expect(c.RESPONSE_F_MAX_ULTRA).toBe(48000)
+    expect(EDITOR_HELP.freqRange.plain).toContain('20 kHz')
+    expect(EDITOR_HELP.freqRange.plain).toContain('48 kHz')
+    expect(EDITOR_HELP.breakupFreq.typical).toContain('48 kHz')
+    expect(r.RULES.breakup.audibleLimit).toBe(20000)
+    expect(EDITOR_HELP.breakupFreq.effect).toContain('20 kHz')
+    expect(r.RULES.diaphragmMass.minorShare).toBe(0.8)
+    expect(EDITOR_HELP.realismDiaphragmMass.effect).toContain('80 %')
+    // 설명의 대표 두께가 표의 흔한 범위 안
+    expect(r.DIAPHRAGM_THICKNESS.beryllium.dome.common[0]).toBeLessThanOrEqual(25e-6)
+    expect(r.DIAPHRAGM_THICKNESS.aluminum.cone.common).toEqual([0.1e-3, 0.3e-3])
+    expect(EDITOR_HELP.realismDiaphragmThickness.typical).toContain('0.1~0.3 mm')
   })
 })

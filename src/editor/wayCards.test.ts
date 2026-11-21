@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_DESIGN, TWO_WAY_SEALED } from '../scene/examples'
+import { DRIVER_LIBRARY, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_DESIGN, TWO_WAY_SEALED } from '../scene/examples'
 import { geometryIssues } from '../scene/geometry'
 import type { DriverConnector, SpeakerScene } from '../scene/types'
 import { validateSceneRefs } from '../scene/validate'
@@ -138,5 +138,40 @@ describe('sameCircuit (그래프 동형)', () => {
       { id: 'c2', kind: 'R', a: 'y', b: 'gnd', ohms: 2 },
     ] as const
     expect(sameCircuit(a, { plus: 'x', minus: 'gnd' }, c, { plus: 'y', minus: 'gnd' }, ['amp', 'gnd'])).toBe(false)
+  })
+})
+
+describe('드라이버 id 가 접두어로 겹칠 때 (driver / driver-2 / driver-3)', () => {
+  // 사용자 사례: 드라이버를 추가하면 첫 드라이버 카드가 '소자를 직접 고친 망' 으로 바뀌고, 미드 밴드패스가 안 읽힘
+  const md75 = DRIVER_LIBRARY.find((m) => m.id === 'md75')!
+  const [w, t] = TWO_WAY_SEALED.connectors as DriverConnector[]
+  const base: SpeakerScene = {
+    ...TWO_WAY_SEALED,
+    enclosures: [{ ...TWO_WAY_SEALED.enclosures[0], size: [0.5, 0.34, 0.24] }],
+    connectors: [
+      { ...w, id: 'driver', name: '우퍼', mount: { ...w.mount, uv: [-0.15, -0.06] }, terminals: { plus: 'amp', minus: 'gnd' } },
+      { ...t, id: 'driver-2', name: '트위터', mount: { ...t.mount, uv: [0.1, 0.1] }, terminals: { plus: 'amp', minus: 'gnd' } },
+      { ...w, id: 'driver-3', name: '미드', modelId: 'md75', mount: { ...w.mount, uv: [0.1, -0.06] }, terminals: { plus: 'amp', minus: 'gnd' } },
+    ],
+    network: { ampNode: 'amp', parts: [] },
+    driverModels: [...TWO_WAY_SEALED.driverModels, md75],
+  }
+  const set = (s: SpeakerScene, label: string, patch: object) => {
+    const c = card(s, label)
+    return applyCard(s, c, { ...c.settings, ...patch })
+  }
+
+  it('카드로만 설정하면 세 카드가 모두 그 값으로 다시 읽힌다', () => {
+    clean(base)
+    let s = set(base, '우퍼', { filter: 'lowpass', alignment: 'linkwitz-riley', order: 2, fc: 2500, zobel: true })
+    s = set(s, '트위터', { filter: 'highpass', alignment: 'linkwitz-riley', order: 2, fc: 3000 })
+    s = set(s, '미드', { filter: 'bandpass', alignment: 'linkwitz-riley', order: 2, fc: 500, fcHigh: 2500 })
+    clean(s)
+    const cards = wayCards(s)
+    for (const c of cards) expect(c.status, `${c.label}: ${c.reason ?? ''}`).toBe('auto')
+    const byLabel = (l: string) => cards.find((c) => c.label === l)!.settings
+    expect(byLabel('우퍼')).toMatchObject({ filter: 'lowpass', fc: 2500, zobel: true })
+    expect(byLabel('트위터')).toMatchObject({ filter: 'highpass', fc: 3000 })
+    expect(byLabel('미드')).toMatchObject({ filter: 'bandpass', fc: 500, fcHigh: 2500 })
   })
 })

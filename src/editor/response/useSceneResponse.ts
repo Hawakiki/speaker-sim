@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { SpeakerScene } from '../../scene/types'
-import { computeResponse, type ResponseReply, type ResponseRequest, type SpaceMode } from './compute'
+import { computeResponse, type ResponseReply, type FreqBand, type ResponseRequest, type SpaceMode } from './compute'
 
 export type OkReply = Extract<ResponseReply, { ok: true }>
 
@@ -20,7 +20,7 @@ export interface ResponseState {
   readonly worker: boolean
 }
 
-export function useSceneResponse(scene: SpeakerScene, space: SpaceMode): ResponseState {
+export function useSceneResponse(scene: SpeakerScene, space: SpaceMode, band: FreqBand = 'audible'): ResponseState {
   const [state, setState] = useState<ResponseState>({ last: null, problems: null, latencyMs: null, worker: false })
   const workerRef = useRef<Worker | null>(null)
   const inflight = useRef<{ req: ResponseRequest; t0: number } | null>(null)
@@ -73,10 +73,10 @@ export function useSceneResponse(scene: SpeakerScene, space: SpaceMode): Respons
   }, [])
 
   useEffect(() => {
-    const req: ResponseRequest = { id: ++nextId.current, scene, space }
+    const req: ResponseRequest = { id: ++nextId.current, scene, space, band }
     if (inflight.current) pending.current = req
     else sendRef.current(req)
-  }, [scene, space])
+  }, [scene, space, band])
 
   return state
 }
