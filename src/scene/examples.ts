@@ -106,6 +106,25 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     material: { material: 'polypropylene', thickness: 0.4e-3 },
   },
   {
+    // 2" 풀레인지 (데스크톱·휴대용 소형 스피커용, 4 Ω): 롱스트로크 서스펜션으로 작은 진동판에서 저음을 짜냄.
+    // Mms ≈ 1.5 g, Bl ≈ 2.5 T·m 에서 역산: Cms = 1/(ωs²·Mms), Vas = ρc²Sd²Cms ≈ 0.21 L, Qes = ωs·Mms·Re/Bl² ≈ 0.81.
+    // Qts ≈ 0.64 → 작은 밀폐·PR 상자용. η₀ ≈ 0.085 % (1 W ≈ 81 dB, 2.83 V 는 4 Ω 에 2 W 라 ≈ 84.5 dB).
+    id: 'fr50',
+    name: 'FR-50 풀레인지 2"',
+    role: 'fullrange',
+    ts: { Re: 3.6, Le: 0.05e-3, Fs: 150, Qms: 3.0, Qes: 0.81, Vas: 0.208e-3, Sd: 0.0014, Xmax: 0.003 },
+    geometry: {
+      frameDiameter: 0.058,
+      cutoutDiameter: 0.048,
+      depth: 0.035,
+      displacement: 0.04e-3,
+      acousticCenterDepth: 0.006,
+      diaphragm: 'cone',
+    },
+    // 알루미늄 0.1 mm: 작은 진동판이라 브레이크업이 가청대역 위쪽으로 밀림 (소형 풀레인지에 흔한 선택)
+    material: { material: 'aluminum', thickness: 0.1e-3 },
+  },
+  {
     // 15" 우퍼: Mms ≈ 120 g, Bl ≈ 18 T·m, Fs 28 Hz → Vas ≈ 279 L, η₀ ≈ 1.7 % (2.83 V 감도 ≈ 96 dB)
     id: 'wf380',
     name: 'WF-380 우퍼 15"',

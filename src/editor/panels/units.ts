@@ -17,6 +17,7 @@ export const PERCENT: Unit = { label: '%', factor: 100 }
 export const NONE: Unit = { label: '', factor: 1 }
 export const METER: Unit = { label: 'm', factor: 1 }
 export const VOLT: Unit = { label: 'V', factor: 1 }
+export const WATT: Unit = { label: 'W', factor: 1 }
 export const OHM: Unit = { label: 'Ω', factor: 1 }
 export const HZ: Unit = { label: 'Hz', factor: 1 }
 export const DB: Unit = { label: 'dB', factor: 1 }
