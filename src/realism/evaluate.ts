@@ -436,8 +436,15 @@ function prFindings(input: RealismInput, air: Air): Finding[] {
     const Vap = air.rho * air.c * air.c * p.Sd * p.Sd * p.Cms
     const k = (n * Vap) / Vb
     if (k > RULES.prVolume.info) {
-      const now = 1 / Math.sqrt(1 + k)
-      const half = 1 / Math.sqrt(1 + k / 2)
+      // 노치(PR 자체 공진)와 튜닝 fp 를 실제 주파수로: Cms 를 절반으로 줄여도 노치가 fp 한참 아래면 소리 차이 거의 없음
+      const Mmp = mass + 2 * pistonAirMassMechanical(Math.sqrt(p.Sd / Math.PI), air)
+      const tune = (cms: number) => {
+        const fs = 1 / (2 * Math.PI * Math.sqrt(Mmp * cms))
+        return { fs, fp: fs * Math.sqrt(1 + (n * air.rho * air.c * air.c * p.Sd * p.Sd * cms) / Vb) }
+      }
+      const now = tune(p.Cms)
+      const half = tune(p.Cms / 2)
+      const hz = (f: number) => f.toFixed(1)
       out.push(
         finding({
           id: 'pr.vap.saturated',
@@ -448,7 +455,7 @@ function prFindings(input: RealismInput, air: Air): Finding[] {
           value: k,
           unit: '× Vb',
           typicalRange: [0, RULES.prVolume.info],
-          message: `PR 이 박스 공기보다 훨씬 말랑합니다. Cms 를 절반으로 줄여도 fs,pr/fp 는 ${fmt(half)} → ${fmt(now)} 로 조금만 다릅니다.`,
+          message: `PR 이 박스 공기보다 훨씬 말랑합니다. 지금 노치는 ${hz(now.fs)} Hz, 튜닝 fp 는 ${hz(now.fp)} Hz 입니다. Cms 를 절반으로 줄여도 노치 ${hz(half.fs)} Hz, fp ${hz(half.fp)} Hz 라 노치가 여전히 fp 보다 한참 아래 — 소리 차이는 거의 없습니다.`,
           detail: `n·Vap/Vb = ${n} × ${fmt(Vap * 1e3)} L / ${fmt(Vb * 1e3)} L = ${fmt(k)}, fs,pr/fp = 1/√(1 + n·Vap/Vb)`,
         }),
       )
