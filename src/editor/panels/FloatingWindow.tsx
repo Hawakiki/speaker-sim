@@ -65,11 +65,14 @@ export function FloatingWindow(p: Props) {
     e.preventDefault()
     e.stopPropagation()
     const k = WINDOW_STEP * (e.ctrlKey ? 4 : 1)
-    const next = e.shiftKey ? { ...rect, w: rect.w + dir[0] * k, h: rect.h + dir[1] * k } : { ...rect, x: rect.x + dir[0] * k, y: rect.y + dir[1] * k }
+    const resize = e.shiftKey
     const { vw, vh } = viewport()
-    const c = clampRect(next, vw, vh)
-    setRect(c)
-    setAnnounce(e.shiftKey ? `크기 ${c.w} × ${c.h}` : `위치 ${c.x}, ${c.y}`)
+    // 연속 입력에도 최신 값에서 (함수형 갱신)
+    setRect((r) => {
+      const c = clampRect(resize ? { ...r, w: r.w + dir[0] * k, h: r.h + dir[1] * k } : { ...r, x: r.x + dir[0] * k, y: r.y + dir[1] * k }, vw, vh)
+      setAnnounce(resize ? `크기 ${c.w} × ${c.h}` : `위치 ${c.x}, ${c.y}`)
+      return c
+    })
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
