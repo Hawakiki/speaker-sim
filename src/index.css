@@ -11,6 +11,7 @@
   --axis: #383835;
   --border: rgba(255, 255, 255, 0.1);
   --series-1: #3987e5;
+  --series-2: #d95926;
   --critical: #d03b3b;
   --viewport-bg: #141413;
 }
@@ -28,6 +29,7 @@
     --axis: #c3c2b7;
     --border: rgba(11, 11, 11, 0.1);
     --series-1: #2a78d6;
+    --series-2: #eb6834;
   }
 }
 
@@ -48,7 +50,7 @@ body {
 /* ---- 레이아웃: 파라미터 | 3D | 그래프 ---- */
 .app {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) minmax(420px, 540px);
+  grid-template-columns: 300px minmax(0, 1fr) minmax(420px, 540px);
   grid-template-rows: 44px minmax(0, 1fr);
   grid-template-areas:
     'top top top'
@@ -66,6 +68,31 @@ body {
       'panel charts';
     height: auto;
     min-height: 100%;
+  }
+}
+
+/* 폰 폭: 한 줄로 (파라미터 → 3D → 그래프) */
+@media (max-width: 640px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 50vh auto;
+    grid-template-areas:
+      'top'
+      'panel'
+      'view'
+      'charts';
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    line-height: 1.4;
+    padding: 8px 16px;
+  }
+
+  .panel,
+  .charts {
+    overflow: visible;
+    border: 0;
   }
 }
 
@@ -157,7 +184,8 @@ body {
 }
 
 .segmented {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   margin-bottom: 4px;
 }
@@ -199,7 +227,7 @@ body {
 /* ---- 그래프 ---- */
 .readout {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -295,6 +323,10 @@ body {
   shape-rendering: crispEdges;
 }
 
+.chart .series-2 {
+  stroke: var(--series-2);
+}
+
 .chart .marker {
   fill: var(--series-1);
   stroke: var(--surface-1);
@@ -357,16 +389,113 @@ body {
   font-weight: 400;
 }
 
+.chart .marker.series-2 {
+  fill: var(--series-2);
+}
+
+/* 범례: 색은 선 견본에만, 글자는 본문 색 */
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0 0 2px;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chart-legend .swatch line {
+  stroke: var(--series-1);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.chart-legend .swatch.series-2 line {
+  stroke: var(--series-2);
+}
+
+.chart .end-label-text {
+  fill: var(--text-secondary);
+  font-size: 11px;
+}
+
+/* ---- 패널 보조 ---- */
+.panel h3 {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.segmented button {
+  min-height: 28px;
+}
+
+.small-button {
+  padding: 4px 6px;
+  border: 1px solid var(--text-muted);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.small-button:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+.field.target-fb {
+  grid-template-columns: 96px 1fr auto;
+}
+
+.field-error {
+  grid-column: 1 / -1;
+  margin: 2px 0 4px;
+  color: var(--text-primary);
+  border-left: 3px solid var(--critical);
+  padding-left: 6px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.delta-pair {
+  display: flex;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- 설명창 ---- */
 /* 라벨 칸에 설명 버튼(24px)이 들어가도록 넓히고, 빈 설명 자리 때문에 줄 간격이 늘지 않게 */
 .field,
 .field-wide {
-  grid-template-columns: 80px 1fr 36px;
+  grid-template-columns: 96px 1fr 40px;
   row-gap: 0;
 }
 
 .field-wide {
-  grid-template-columns: 80px 1fr;
+  grid-template-columns: 96px 1fr;
 }
 
 .field > .helptip-slot {
@@ -381,7 +510,7 @@ body {
 }
 
 .derived {
-  grid-template-columns: 80px 1fr;
+  grid-template-columns: 96px 1fr;
   row-gap: 0;
 }
 

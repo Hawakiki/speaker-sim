@@ -1,7 +1,11 @@
-import { useId, useState, type ReactNode } from 'react'
-import type { BoxType, DesignParams, Evaluation } from './design'
-import { HelpTip, HelpTipGroup } from './help/HelpTip'
-import { HELP_TEXT, type HelpKey } from './help/helpText'
+import { useId } from 'react'
+import { CableSection } from './CableSection'
+import type { DesignParams, Evaluation } from './design'
+import { EnclosureSection } from './EnclosureSection'
+import { Derived, NumberField } from './fields'
+import { formatDbDelta } from './format'
+import { HelpTip } from './help/HelpTip'
+import { HELP_TEXT } from './help/helpText'
 import { CUSTOM_DRIVER, DRIVER_PRESETS } from './presets'
 
 interface Props {
@@ -11,7 +15,7 @@ interface Props {
 }
 
 export function ParamPanel({ params, onChange, evaluation }: Props) {
-  const set = <K extends keyof DesignParams>(key: K) => (v: DesignParams[K]) => onChange({ ...params, [key]: v })
+  const patch = (p: Partial<DesignParams>) => onChange({ ...params, ...p })
   // 드라이버 값을 직접 고치면 프리셋 이름을 떼어 '직접 입력' 으로
   const setDriver = <K extends keyof DesignParams>(key: K) => (v: DesignParams[K]) =>
     onChange({ ...params, [key]: v, driverName: CUSTOM_DRIVER })
@@ -58,54 +62,8 @@ export function ParamPanel({ params, onChange, evaluation }: Props) {
         <NumberField topic="Xmax" unit="mm" value={params.XmaxMm} onChange={setDriver('XmaxMm')} />
       </section>
 
-      <section>
-        <h2>인클로저</h2>
-        <div className="segmented" role="radiogroup" aria-label="인클로저 형식">
-          {(
-            [
-              ['sealed', '밀폐형'],
-              ['ib', '무한 배플'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={params.box === value}
-              className={params.box === value ? 'on' : ''}
-              onClick={() => set('box')(value as BoxType)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <HelpTipGroup topics={['sealed', 'ib']}>
-          {([sealed, ib]) => (
-            <>
-              <p className="help-row">
-                <span>형식 설명</span>
-                <span>
-                  {HELP_TEXT.sealed.term} {sealed.button}
-                </span>
-                <span>
-                  {HELP_TEXT.ib.term} {ib.button}
-                </span>
-              </p>
-              {sealed.panel}
-              {ib.panel}
-            </>
-          )}
-        </HelpTipGroup>
-        {params.box === 'sealed' && (
-          <NumberField topic="Vb" unit="L" value={params.VbL} onChange={set('VbL')} />
-        )}
-      </section>
-
-      <section>
-        <h2>앰프 · 케이블</h2>
-        <NumberField topic="Vg" unit="V" value={params.Vg} onChange={set('Vg')} />
-        <NumberField topic="Rg" unit="Ω" value={params.Rg} onChange={set('Rg')} allowZero />
-      </section>
+      <EnclosureSection params={params} onChange={patch} />
+      <CableSection params={params} onChange={patch} />
 
       {evaluation && (
         <section>
@@ -123,6 +81,25 @@ export function ParamPanel({ params, onChange, evaluation }: Props) {
                 <Derived topic="Qtc">{evaluation.closed.Qtc.toFixed(3)}</Derived>
               </>
             )}
+            {evaluation.vented && <Derived topic="fb">{evaluation.vented.fb.toFixed(1)} Hz</Derived>}
+            {evaluation.pr && (
+              <>
+                <Derived topic="fsPr">{evaluation.pr.fsPr.toFixed(1)} Hz</Derived>
+                <Derived topic="fp">{evaluation.pr.fp.toFixed(1)} Hz</Derived>
+              </>
+            )}
+            <Derived topic="ampRout">{evaluation.cable.ampRout.toPrecision(3)} Ω</Derived>
+            <Derived topic="cableRdc">{evaluation.cable.loopRdc.toPrecision(4)} Ω</Derived>
+          </dl>
+
+          <h3>케이블 효과 (SPL 차이)</h3>
+          <dl className="derived">
+            <Derived topic="cableVsIdeal">
+              <DeltaPair d={evaluation.cable.vsIdeal} />
+            </Derived>
+            <Derived topic="cableVsCopper">
+              <DeltaPair d={evaluation.cable.vsCopper} />
+            </Derived>
           </dl>
         </section>
       )}
@@ -130,71 +107,11 @@ export function ParamPanel({ params, onChange, evaluation }: Props) {
   )
 }
 
-/** 계산값 한 줄: 용어 + 설명 버튼 / 값 / 설명 카드 (용어의 설명이므로 dd) */
-function Derived({ topic, children }: { topic: HelpKey; children: ReactNode }) {
+function DeltaPair({ d }: { d: Evaluation['cable']['vsIdeal'] }) {
   return (
-    <HelpTip topic={topic}>
-      {({ button, panel }) => (
-        <>
-          <dt>
-            <span>{HELP_TEXT[topic].term}</span>
-            {button}
-          </dt>
-          <dd>{children}</dd>
-          <dd className="help-dd">{panel}</dd>
-        </>
-      )}
-    </HelpTip>
-  )
-}
-
-interface FieldProps {
-  /** 라벨과 설명은 HELP_TEXT[topic] 에서 */
-  topic: HelpKey
-  unit: string
-  value: number
-  onChange: (v: number) => void
-  allowZero?: boolean
-}
-
-function NumberField({ topic, unit, value, onChange, allowZero = false }: FieldProps) {
-  const inputId = useId()
-  const [text, setText] = useState(String(value))
-  const [shown, setShown] = useState(value)
-  // 바깥에서 값이 바뀌면 (프리셋 선택 등) 입력칸도 갱신
-  if (value !== shown) {
-    setShown(value)
-    setText(String(value))
-  }
-  const isValid = (v: number) => Number.isFinite(v) && (allowZero ? v >= 0 : v > 0)
-  const invalid = text.trim() === '' || !isValid(Number(text))
-
-  return (
-    <HelpTip topic={topic}>
-      {({ button, panel }) => (
-        <div className="field">
-          <span className="field-label">
-            <label htmlFor={inputId}>{HELP_TEXT[topic].term}</label>
-            {button}
-          </span>
-          <input
-            id={inputId}
-            inputMode="decimal"
-            value={text}
-            aria-invalid={invalid}
-            onChange={(e) => {
-              setText(e.target.value)
-              const v = Number(e.target.value)
-              if (e.target.value.trim() !== '' && isValid(v)) {
-                setShown(v)
-                onChange(v)
-              }
-            }}
-          />
-          <span className="unit">{unit}</span>
-          {panel}
-        </div>
-      )}
-    </HelpTip>
+    <span className="delta-pair">
+      <span>1 kHz {formatDbDelta(d.f1k)}</span>
+      <span>20 kHz {formatDbDelta(d.f20k)}</span>
+    </span>
   )
 }
