@@ -5,7 +5,15 @@ import { TWO_WAY_SEALED } from '../../scene/examples'
 import { gridFreqs } from '../../audio/impulse'
 import { BLOCK_CAPACITY, MAX_SPAN_S, MotionBlocks } from './blocks'
 import { MOTION_F_MAX, motionFilters, motionTaper } from './filters'
-import { AUTO_RANGE, AUTO_TARGET_M, autoScaleTarget, defaultMotionEnabled } from './store'
+import {
+  AUTO_RANGE,
+  AUTO_TARGET_M,
+  autoScaleTarget,
+  defaultMotionEnabled,
+  getMotionSettings,
+  XMAX_VIEW_FRACTION,
+  xmaxScale,
+} from './store'
 import { motionSpectra, type MotionElement } from './transfer'
 import { SWEEP, sweepFrequency, TONE_MAX_FS, toneAmplitude } from './tone'
 import { MOTION_VENTED } from './testScenes'
@@ -88,14 +96,22 @@ describe('움직임 보기 기본값 (WCAG 2.3.3)', () => {
 })
 
 describe('자동 배율', () => {
-  const el = (kind: MotionElement['kind']): MotionElement => ({
+  const el = (kind: MotionElement['kind'], xmax = 0, radius = 0.05): MotionElement => ({
     id: kind,
     connectorId: kind,
     kind,
     label: kind,
-    xmax: 0,
+    xmax,
+    radius,
     exposed: true,
     localSign: 1,
+  })
+  it('Xmax 기준 (기본): 반지름이 가장 큰 진동판이 Xmax 에서 반지름 × XMAX_VIEW_FRACTION, 포트·Xmax 없음은 기준 아님', () => {
+    expect(getMotionSettings().scale).toBe('xmax')
+    // 6.5" 우퍼 (r 0.065 m, Xmax 5 mm) + 트위터 (r 0.013 m, Xmax 0.3 mm) + 포트 → 우퍼 기준 0.15·0.065/0.005 = ×1.95
+    const els = [el('driver', 0.005, 0.065), { ...el('driver', 0.0003, 0.013), id: 'tw' }, el('port', 0, 0.04)]
+    expect(xmaxScale(els)).toBeCloseTo((XMAX_VIEW_FRACTION * 0.065) / 0.005, 12)
+    expect(xmaxScale([el('port', 0, 0.04)])).toBeNull()
   })
   it('가장 크게 움직이는 진동판이 AUTO_TARGET_M 이 되게 (포트는 진동판이 멈췄을 때만), 범위 안으로', () => {
     expect(autoScaleTarget([el('driver'), el('port')], [1e-3, 0.05])).toBeCloseTo(AUTO_TARGET_M / 1e-3, 9)

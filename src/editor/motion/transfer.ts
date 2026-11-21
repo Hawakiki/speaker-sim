@@ -25,6 +25,8 @@ export interface MotionElement {
   readonly label: string
   /** 편심 한계 [m] (드라이버·PR). 포트는 0 (편심 한계 없음) */
   readonly xmax: number
+  /** 진동판 (포트는 단면) 등가 반지름 [m] = √(면적/π) — Xmax 기준 배율용 */
+  readonly radius: number
   /** 바깥에 닿은 면이 있는지 (부호 기준) */
   readonly exposed: boolean
   /**
@@ -70,8 +72,9 @@ function probesOf(scene: SpeakerScene, air: Air) {
     const sign: 1 | -1 = !frontOut && rearOut ? -1 : 1
     const label = model?.coaxial ? `${con.name} ${isHf ? 'HF' : 'LF'}` : con.name
     const xmax = (isHf ? model?.coaxial?.ts.Xmax : model?.ts.Xmax) ?? 0
+    const sd = (isHf ? model?.coaxial?.ts.Sd : model?.ts.Sd) ?? 0
     out.push({
-      element: { id: d.id, connectorId: cid, kind: 'driver', label, xmax, exposed: frontOut || rearOut, localSign: sign },
+      element: { id: d.id, connectorId: cid, kind: 'driver', label, xmax, radius: Math.sqrt(sd / Math.PI), exposed: frontOut || rearOut, localSign: sign },
       branches: [d.cone],
       area: 1,
       sign,
@@ -85,7 +88,16 @@ function probesOf(scene: SpeakerScene, air: Air) {
     // 분기 B → A: A 가 바깥이면 그대로, B 가 바깥이면 반대
     const sign: 1 | -1 = bOut && !aOut ? -1 : 1
     out.push({
-      element: { id: p.id, connectorId: p.id, kind: 'pr', label: con.name, xmax: con.Xmax, exposed: aOut || bOut, localSign: sign },
+      element: {
+        id: p.id,
+        connectorId: p.id,
+        kind: 'pr',
+        label: con.name,
+        xmax: con.Xmax,
+        radius: Math.sqrt(p.Sd / Math.PI),
+        exposed: aOut || bOut,
+        localSign: sign,
+      },
       branches: [p.branch],
       area: p.Sd,
       sign,
@@ -105,6 +117,7 @@ function probesOf(scene: SpeakerScene, air: Air) {
         kind: 'port',
         label: con.name,
         xmax: 0,
+        radius: Math.sqrt(p.area / Math.PI),
         exposed: aOut || bOut,
         localSign: bOut ? -1 : 1,
       },
