@@ -33,6 +33,7 @@ import {
   portEndCorrection,
   portInnerEndCorrection,
   portRadiationImpedance,
+  portTubeAbcd,
 } from '../sim/systems/vented'
 import { baffleEdgePaths, type EdgeDiffractionOptions, type EdgePaths } from './diffraction'
 import { channelTransfer } from './dsp'
@@ -60,6 +61,8 @@ export type RadiationSpace = 'halfSpace' | 'freeSpace'
 export interface SceneCircuitOptions {
   /** false 면 모든 챔버 누설 무시 (QL = ∞). 기본 true (Chamber.QL, 없으면 7) */
   readonly leak?: boolean
+  /** 포트 벽 경계층 손실 (vented.portLineConstants, simulateVented 의 wallLoss 와 같음). 기본 false = 무손실 관 */
+  readonly portWallLoss?: boolean
 }
 
 export interface SceneOptions extends SceneCircuitOptions {
@@ -103,8 +106,13 @@ export interface SceneDriverProbe {
 
 export interface ScenePortProbe {
   readonly id: string
-  /** 관 안 체적속도 분기 (B면 → A면 방향) */
+  /**
+   * 관 끝 체적속도 분기 (B면 → A면 방향). 바깥 포트는 입구 (방사 쪽) 끝, 챔버↔챔버는 A면 쪽 끝.
+   * 관이 전송선이라 두 끝의 체적속도가 다르다 (저주파에선 같음).
+   */
   readonly branch: Branch
+  /** 양 끝 체적속도 분기 [B면 쪽, A면 쪽] — 포트 속도는 둘 중 큰 값 */
+  readonly ends: readonly [Branch, Branch]
   /** 단면적 [m²] */
   readonly area: number
 }
@@ -532,26 +540,27 @@ export function buildSceneCircuit(
       }
       case 'port': {
         // crossSection.count 는 쓰지 않음 (포트 여러 개 = 연결체 여러 개, types.ts)
+        // 관 = 분포 정수 전송선 2단자쌍 (vented.portTubeAbcd, simulateVented 와 같은 모델). 관 공명 (≈ c/(2·Leff)) 포함.
+        // 챔버는 여전히 집중 정수 (압력 균일) — 관 공명이 포트로 새는 크기의 박스 모드·흡음재 위치 의존은 모름.
         const Sp = portArea(con.crossSection)
-        const dIn = innerEndDelta(con)
+        const geom = { ...con.crossSection, length: con.length }
+        const wallLoss = options.portWallLoss ?? false
         const sA = con.sideA
         const sB = con.sideB
         const pos = mountPose(scene, con).position
-        const tube = (ends: number) => {
-          const M = (air.rho * (con.length + ends * dIn)) / Sp
-          return (w: number) => new Complex(0, w * M)
-        }
         if (sA.kind === 'chamber' && sB.kind === 'chamber') {
-          // 챔버 ↔ 챔버: 양 끝 안쪽 보정, 방사 없음
-          const branch = c.impedance(chamberNode(sB.chamberId), chamberNode(sA.chamberId), tube(2), `${con.id}.tube`)
-          ports.push({ id: con.id, branch, area: Sp })
+          // 챔버 ↔ 챔버: 양 끝 안쪽 보정, 방사 없음. 포트1 = B면 챔버, 포트2 = A면 챔버 (B → A 양수)
+          const abcd = portTubeAbcd(geom, air, { wallLoss, innerEnds: 2 })
+          const t = c.twoPort(chamberNode(sB.chamberId), GND, chamberNode(sA.chamberId), GND, abcd, `${con.id}.tube`)
+          ports.push({ id: con.id, branch: t.port2, ends: [t.port1, t.port2], area: Sp })
         } else {
           // 챔버 쪽 끝만 안쪽 보정, 바깥 끝은 방사 임피던스 (저주파 바깥 끝단 질량을 자동으로 넣음)
           const outSide: 'A' | 'B' = sA.kind === 'outside' ? 'A' : 'B'
           const inner = outSide === 'A' ? sB : sA
           if (inner.kind !== 'chamber') throw new Error(`${con.id}: 포트 안쪽이 챔버가 아님`)
           const mouth = outSide === 'A' ? nA : nB
-          const tubeBr = c.impedance(chamberNode(inner.chamberId), mouth, tube(1), `${con.id}.tube`)
+          const abcd = portTubeAbcd(geom, air, { wallLoss })
+          const t = c.twoPort(chamberNode(inner.chamberId), GND, mouth, GND, abcd, `${con.id}.tube`)
           const zrad = portRadiationImpedance(con.crossSection, air)
           const branch = c.impedance(mouth, GND, zrad, `${con.id}:${outSide}.Zrad`)
           radiators.push({
@@ -562,8 +571,9 @@ export function buildSceneCircuit(
             position: pos,
             baffle: baffleOf(scene, con, outSide),
           })
-          // 관 안 체적속도 (B → A 방향 양수)
-          ports.push({ id: con.id, branch: tubeBr, area: Sp })
+          // 관 끝 체적속도: 포트1 = 챔버 쪽 끝, 포트2 = 입구 (챔버 → 입구 양수)
+          const ends: readonly [Branch, Branch] = outSide === 'A' ? [t.port1, t.port2] : [t.port2, t.port1]
+          ports.push({ id: con.id, branch: t.port2, ends, area: Sp })
         }
         break
       }
@@ -668,7 +678,10 @@ export function simulateScene(
       out.terminalPhase[i] = v.arg()
       out.excursionPeak[i] = (Math.SQRT2 * sol.current(d.cone).abs()) / w
     }
-    for (const p of probes.ports) ports[p.id].velocityPeak[i] = (Math.SQRT2 * sol.current(p.branch).abs()) / p.area
+    for (const p of probes.ports) {
+      const u = Math.max(sol.current(p.ends[0]).abs(), sol.current(p.ends[1]).abs())
+      ports[p.id].velocityPeak[i] = (Math.SQRT2 * u) / p.area
+    }
     for (const p of probes.prs) prs[p.id].excursionPeak[i] = (Math.SQRT2 * sol.current(p.branch).abs()) / (p.Sd * w)
 
     let pr = 0
