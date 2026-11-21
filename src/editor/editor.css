@@ -872,6 +872,15 @@
   margin: 8px 0 4px;
 }
 
+.ed-xo-list-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .ed-xo-list {
   margin: 0 0 8px;
   font-size: 12px;
@@ -887,6 +896,10 @@
   gap: 3px;
   margin-left: 6px;
   font-weight: 600;
+}
+
+.ed-xo-list li > .ed-xo-warn:first-child {
+  margin-left: 0;
 }
 
 .ed-xo-charts.stale .chart {

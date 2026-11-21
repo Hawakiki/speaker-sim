@@ -744,16 +744,23 @@ export const EDITOR_HELP = {
   xoChartAcoustic: {
     term: '음향 크로스오버',
     full: '웨이별 소리와 합계, 교차점 (Acoustic crossover)',
-    plain: '각 웨이가 청취 위치에 내는 소리와 합계입니다. 옅은 배경 띠는 그 웨이가 가장 큰 대역입니다.',
-    effect: '세로 실선은 실제 교차점, 점선은 설계 차단입니다. 패임·솟음은 경고로 표시합니다.',
-    typical: '좋은 교차는 각 −6 dB 근처이고 합계가 평평합니다. 기울기는 경계 바깥 한 옥타브에서 잽니다.',
+    plain: '각 웨이가 청취 위치에 내는 소리와 합계입니다. 필터 설정이 같은 웨이는 한 곡선으로 묶습니다.',
+    effect: '병렬 우퍼 2개는 "우퍼 + 우퍼 2" 로 묶습니다. 포트 소리는 그 방을 쓰는 가장 낮은 묶음에 한 번만 더합니다.',
+    typical: '실선은 실제 교차, 점선은 설계 차단입니다. 좋은 교차는 각 −6 dB 근처입니다. 기울기는 경계 바깥 한 옥타브에서 잽니다.',
   },
   xoChartElectric: {
     term: '전기 크로스오버',
     full: '웨이 단자 전압 ÷ 입력 전압 (Electrical filter)',
     plain: '필터를 지나 드라이버 단자에 닿는 전압입니다. 드라이버 자체 특성은 빠집니다.',
-    effect: '음향 곡선과 다르면 드라이버나 배플이 모양을 바꾼 것입니다.',
-    typical: '4차 필터는 경계 바깥에서 옥타브당 약 24 dB 줄어듭니다.',
+    effect: '음향 곡선과 다르면 드라이버나 배플이 모양을 바꾼 것입니다. 묶은 웨이도 여기서는 카드마다 따로 그립니다.',
+    typical: '4차 필터는 경계 바깥에서 옥타브당 약 24 dB 줄어듭니다. 임피던스 보정 회로 유무 같은 카드별 차이가 보입니다.',
+  },
+  xoCrossList: {
+    term: '교차점 요약',
+    full: '이웃 웨이가 만나는 곳 목록 (Crossover summary)',
+    plain: '이웃한 웨이 묶음이 만나는 주파수와 그곳의 크기를 글로 적습니다.',
+    effect: '두 곡선 다 합계보다 12 dB 넘게 작은 곳은 교차로 치지 않습니다. 합계가 3 dB 넘게 패이거나 솟으면 경고합니다.',
+    typical: '어디서도 합계보다 10 dB 넘게 작은 웨이는 다른 웨이에 묻혀 거의 안 들린다고 알려 줍니다.',
   },
 
   // ---- 응답 패널 추가 ----
@@ -1062,5 +1069,6 @@ export const GRAPH_KEYS = [
   'readChannelGain',
   'xoChartAcoustic',
   'xoChartElectric',
+  'xoCrossList',
   'loadImpedance',
 ] as const satisfies readonly EditorHelpKey[]
