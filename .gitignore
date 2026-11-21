@@ -38,3 +38,15 @@ $RECYCLE.BIN/
 .env
 .env.*
 !.env.example
+
+# --- Node / 빌드 ---
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+*.local
+
+# --- 에디터 ---
+.vscode/*
+!.vscode/extensions.json
+.idea/

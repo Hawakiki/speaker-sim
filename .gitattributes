@@ -2,8 +2,6 @@
 * text=auto eol=lf
 
 # 바이너리 (줄바꿈 변환·diff 제외)
-*.rbxl binary
-*.rbxm binary
 *.png binary
 *.jpg binary
 *.jpeg binary
