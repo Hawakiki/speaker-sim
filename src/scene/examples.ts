@@ -35,6 +35,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       acousticCenterDepth: 0.002,
       diaphragm: 'dome',
     },
+    // 돔 트위터: 뒤 캐비티가 자석 안에 밀폐 (Vas 0.03 L 에 포함) → 상자 압력에 안 밀림
+    sealedRear: true,
   },
   {
     id: 'sb1000',
@@ -65,6 +67,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       acousticCenterDepth: 0.008,
       diaphragm: 'dome',
     },
+    // 돔 미드: 뒤 챔버가 바스켓 뒤 캔에 밀폐
+    sealedRear: true,
   },
   {
     // 15" 우퍼: Mms ≈ 120 g, Bl ≈ 18 T·m, Fs 28 Hz → Vas ≈ 279 L, η₀ ≈ 1.7 % (2.83 V 감도 ≈ 96 dB)
@@ -78,6 +82,47 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       depth: 0.17,
       displacement: 5.0e-3,
       acousticCenterDepth: 0.06,
+      diaphragm: 'cone',
+    },
+  },
+  {
+    // 동축 4" 콘 미드 + 0.75" 돔 (콘 목에 돔). LF 는 뒤 캔 밀폐 (Vas 1.5 L 에 캔 공기 포함).
+    // LF: Mms 6 g, Bl 5.5 T·m → Vas = ρc²Sd²/(ωs²Mms) ≈ 1.50 L, Qes = ωs·Mms·Re/Bl² ≈ 0.77, 2.83 V ≈ 87.7 dB
+    // HF: Mms 0.15 g, Bl 2.2 T·m → Vas ≈ 1.30 mL, Qes ≈ 0.94, 2.83 V ≈ 88.9 dB
+    id: 'cx110',
+    name: 'CX-110 동축 4" + 0.75"',
+    role: 'midrange',
+    ts: { Re: 5.6, Le: 0.1e-3, Fs: 110, Qms: 3, Qes: 0.768, Vas: 1.497e-3, Sd: 0.0055, Xmax: 0.003 },
+    geometry: {
+      frameDiameter: 0.13,
+      cutoutDiameter: 0.11,
+      depth: 0.075,
+      displacement: 0.6e-3,
+      acousticCenterDepth: 0.018,
+      diaphragm: 'cone',
+    },
+    sealedRear: true,
+    coaxial: {
+      name: 'CX-110 HF 돔 0.75"',
+      role: 'tweeter',
+      ts: { Re: 4, Le: 0.03e-3, Fs: 1200, Qms: 1.2, Qes: 0.935, Vas: 1.304e-6, Sd: 2.8e-4, Xmax: 0.0002 },
+      diaphragm: 'dome',
+      // 돔이 콘 목 (콘 안쪽) 에 있어 LF 음향 중심보다 1 cm 깊다
+      acousticCenterDepth: 0.028,
+    },
+  },
+  {
+    // 5" 롱스트로크 우퍼: Mms 12 g, Bl 6.5 T·m, Fs 38 Hz → Vas ≈ 15.0 L, Qes ≈ 0.38, Qts ≈ 0.35
+    id: 'lw130',
+    name: 'LW-130 우퍼 5"',
+    role: 'woofer',
+    ts: { Re: 5.6, Le: 0.5e-3, Fs: 38, Qms: 4, Qes: 0.38, Vas: 1.498e-2, Sd: 0.0085, Xmax: 0.006 },
+    geometry: {
+      frameDiameter: 0.135,
+      cutoutDiameter: 0.115,
+      depth: 0.065,
+      displacement: 0.4e-3,
+      acousticCenterDepth: 0.02,
       diaphragm: 'cone',
     },
   },
@@ -310,4 +355,135 @@ export const DOWNFIRING_SUB: SpeakerScene = {
   driverModels: [model('sb1000')],
 }
 
-export const EXAMPLE_SCENES: readonly SpeakerScene[] = [TWO_WAY_SEALED, ISOBARIC_TUNNEL_SUB, BANDPASS_4TH, DOWNFIRING_SUB]
+// ---------------------------------------------------------------------------
+// 숨은 우퍼 동축 모니터 (액티브)
+// ---------------------------------------------------------------------------
+
+/** 숨은 우퍼 모니터 상자 치수 [m] */
+const HW_BOX = { width: 0.24, height: 0.38, depth: 0.31 } as const
+/** 아래 슬롯 칸 (칸막이 아래) 안쪽 높이 [m] */
+const HW_SLOT_CELL = 0.04
+const HW_INNER_H = HW_BOX.height - 2 * MDF
+
+/**
+ * 숨은 우퍼 동축 모니터 액티브 설계값 (DSP 채널 3개, 이름·제품은 가상).
+ * 구조
+ *   - 상자 0.24 × 0.38 × 0.31 m, 바닥 위 y 칸막이 → 아래 높이 40 mm "슬롯 칸" (≈ 2.24 L), 위 메인 챔버 (≈ 14.6 L, 흡음재)
+ *   - 5" 우퍼 2개 (LW-130) 를 칸막이에 뒤집어 달아 진동판이 슬롯 칸을 향하고 자석은 메인 챔버 → 메인 챔버가 밀폐 뒤 상자
+ *     (2 × Vas 30 L / 14.6 L → 밀폐 fc ≈ 67 Hz, Qtc ≈ 0.62)
+ *   - 앞면 아래 160 × 16 mm 납작 슬롯 (길이 = 앞판 두께) 이 슬롯 칸을 바깥과 잇는다 → 슬롯 칸 Ca + 슬롯 Ma 의 2차 음향
+ *     로우패스, fh = portTuningFrequency ≈ 264 Hz (사각 피스톤 끝단 보정). 4차 밴드패스와 같은 꼴
+ *   - 동축 유닛 (CX-110) 은 앞면 가운데, LF·HF 모두 뒤 밀폐 → 메인 챔버 압력과 분리
+ * DSP (아날로그 원형, 1/12 oct 격자에서 50 Hz–15 kHz 폭 + RMS 를 패턴 탐색으로 최소화한 뒤 반올림)
+ *   우퍼: LR4 LP 165 Hz + 슬롯 공진 노치 (270 Hz, −8.5 dB, Q 2.4 — fh 와 같은 자리) + 저역 보강 (50 Hz, +5.5 dB, Q 1.5), −5 dB
+ *     (게인 −5 dB = 우퍼 2개 + 슬롯 칸 상승분과 동축 감도 차)
+ *   동축 LF: LR4 HP 145 Hz + LR4 LP 3.3 kHz, −1 dB.  동축 HF: LR4 HP 3.3 kHz, −1.5 dB, 지연 30 µs
+ * 결과 (halfSpace, 동축 축 1 m, physics.test 가 고정): 50 Hz–15 kHz 최대−최소 ≈ 0.8 dB (목표 ±2 dB),
+ *   음향 교차 ≈ 170 Hz (우퍼↔LF, 위상차 ≈ −44°), ≈ 3.3 kHz (LF↔HF, ≈ −31°), −3 dB ≈ 45 Hz, 2.83 V 에서 우퍼 편심 ≈ 1.8 mm.
+ *   freeSpace + 배플 회절: 배플 스텝 보정이 없어 같은 범위 폭 ≈ 9.2 dB.
+ * 근사: 슬롯 칸은 집중 정수 (안 깊이 0.27 m → 600 Hz 부터 정상파, 교차 170 Hz 보다 위라 영향 작음),
+ *   동축 HF 의 웨이브가이드 효과·도플러 IMD 는 없음 (physics.ts 주석).
+ */
+export const HIDDEN_WOOFER_DESIGN = {
+  slot: { width: 0.16, height: 0.016 },
+  woofer: [
+    { kind: 'lowpass', alignment: 'linkwitz-riley', order: 4, freq: 165 },
+    { kind: 'peak', freq: 270, gainDb: -8.5, q: 2.4 },
+    { kind: 'peak', freq: 50, gainDb: 5.5, q: 1.5 },
+  ],
+  wooferGainDb: -5,
+  lf: [
+    { kind: 'highpass', alignment: 'linkwitz-riley', order: 4, freq: 145 },
+    { kind: 'lowpass', alignment: 'linkwitz-riley', order: 4, freq: 3300 },
+  ],
+  lfGainDb: -1,
+  hf: [{ kind: 'highpass', alignment: 'linkwitz-riley', order: 4, freq: 3300 }],
+  hfGainDb: -1.5,
+  hfDelay: 0.03e-3,
+} as const
+
+/** 숨은 우퍼 동축 모니터: 동축 유닛 + 칸막이 속 5" 우퍼 2개 + 납작 슬롯, 액티브 3채널 (설계는 HIDDEN_WOOFER_DESIGN) */
+export const HIDDEN_WOOFER_COAX: SpeakerScene = (() => {
+  const D = HIDDEN_WOOFER_DESIGN
+  const wooferV = (HW_BOX.depth - 2 * MDF) / 2 - model('lw130').geometry.frameDiameter / 2
+  return {
+    version: 1,
+    name: '숨은 우퍼 동축 모니터 (액티브)',
+    enclosures: [
+      {
+        id: 'box',
+        name: '본체',
+        size: [HW_BOX.width, HW_BOX.height, HW_BOX.depth],
+        position: [0, HW_BOX.height / 2, 0],
+        yawDeg: 0,
+        wall: MDF,
+        dividers: [{ id: 'floor', axis: 'y', at: (HW_SLOT_CELL + MDF / 2) / HW_INNER_H, thickness: MDF }],
+      },
+    ],
+    chambers: [
+      { id: 'slot', enclosureId: 'box', cell: 0 },
+      { id: 'main', enclosureId: 'box', cell: 1, fill: { material: 'polyester', packingDensity: 10, fraction: 0.5 } },
+    ],
+    connectors: [
+      {
+        id: 'coax',
+        name: '동축 유닛',
+        kind: 'driver',
+        modelId: 'cx110',
+        mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0, 0] },
+        sideA: { kind: 'outside' },
+        sideB: { kind: 'chamber', chamberId: 'main' },
+        reversed: false,
+        terminals: { plus: 'lf+', minus: 'gnd' },
+        hfTerminals: { plus: 'hf+', minus: 'gnd' },
+      },
+      ...[-1, 1].map(
+        (k, i): SpeakerScene['connectors'][number] => ({
+          id: `woofer${i + 1}`,
+          name: `숨은 우퍼 ${i + 1}`,
+          kind: 'driver',
+          modelId: 'lw130',
+          // 칸막이 면 좌표: u = +x, v = −z → 앞뒤로 나란히
+          mount: { kind: 'divider', enclosureId: 'box', dividerId: 'floor', uv: [0, k * wooferV] },
+          sideA: { kind: 'chamber', chamberId: 'main' },
+          sideB: { kind: 'chamber', chamberId: 'slot' },
+          // 진동판이 아래 (B면 = 슬롯 칸), 자석은 위 메인 챔버
+          reversed: true,
+          terminals: { plus: 'wf+', minus: 'gnd' },
+        }),
+      ),
+      {
+        id: 'slotPort',
+        name: '슬롯',
+        kind: 'port',
+        // 앞면 아래 슬롯 칸 한가운데 (동축 바로 아래). 길이 = 앞판 두께 (그냥 뚫린 구멍)
+        mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0, -HW_INNER_H / 2 + HW_SLOT_CELL / 2] },
+        sideA: { kind: 'outside' },
+        sideB: { kind: 'chamber', chamberId: 'slot' },
+        crossSection: { shape: 'rect', width: D.slot.width, height: D.slot.height },
+        length: MDF,
+      },
+    ],
+    network: {
+      ampNode: 'amp',
+      parts: [],
+      channels: [
+        { id: 'chW', name: '우퍼', node: 'wf+', dsp: D.woofer, gainDb: D.wooferGainDb, delay: 0, invert: false },
+        { id: 'chL', name: '동축 LF', node: 'lf+', dsp: D.lf, gainDb: D.lfGainDb, delay: 0, invert: false },
+        { id: 'chH', name: '동축 HF', node: 'hf+', dsp: D.hf, gainDb: D.hfGainDb, delay: D.hfDelay, invert: false },
+      ],
+    },
+    drive: IDEAL_DRIVE,
+    // 동축 축 위 1 m (앞면에서)
+    listening: { position: [0, HW_BOX.height / 2, HW_BOX.depth / 2 + 1] },
+    driverModels: [model('cx110'), model('lw130')],
+  }
+})()
+
+export const EXAMPLE_SCENES: readonly SpeakerScene[] = [
+  TWO_WAY_SEALED,
+  ISOBARIC_TUNNEL_SUB,
+  BANDPASS_4TH,
+  DOWNFIRING_SUB,
+  HIDDEN_WOOFER_COAX,
+]
