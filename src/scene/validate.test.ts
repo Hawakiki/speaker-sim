@@ -27,3 +27,48 @@ describe('장면 참조 검사', () => {
     expect(issues.some((m) => m.includes('x+'))).toBe(true)
   })
 })
+
+describe('동축·액티브 참조 검사', () => {
+  const coaxModel = {
+    ...TWO_WAY_SEALED.driverModels[0],
+    id: 'coax',
+    coaxial: {
+      name: 'HF',
+      role: 'tweeter' as const,
+      ts: TWO_WAY_SEALED.driverModels[1].ts,
+      diaphragm: 'dome' as const,
+      acousticCenterDepth: 0.01,
+    },
+  }
+
+  it('동축 모델인데 HF 단자가 없으면 문제, 있으면 통과', () => {
+    const w = TWO_WAY_SEALED.connectors[0]
+    if (w.kind !== 'driver') throw new Error('driver')
+    const base = { ...TWO_WAY_SEALED, driverModels: [...TWO_WAY_SEALED.driverModels, coaxModel] }
+    const missing = { ...base, connectors: [{ ...w, modelId: 'coax' }] }
+    expect(validateSceneRefs(missing).some((m) => m.includes('hfTerminals'))).toBe(true)
+    const ok = { ...base, connectors: [{ ...w, modelId: 'coax', hfTerminals: { plus: 't+', minus: 'gnd' } }] }
+    expect(validateSceneRefs(ok)).toEqual([])
+  })
+
+  it('액티브 채널: 노드 중복·LR 홀수 차수를 잡아냄, 채널 노드를 단자로 쓸 수 있음', () => {
+    const w = TWO_WAY_SEALED.connectors[0]
+    if (w.kind !== 'driver') throw new Error('driver')
+    const s = {
+      ...TWO_WAY_SEALED,
+      network: {
+        ampNode: 'amp',
+        parts: [],
+        channels: [
+          { id: 'lo', name: 'LF', node: 'chLo', dsp: [{ kind: 'lowpass' as const, alignment: 'linkwitz-riley' as const, order: 3, freq: 2000 }], gainDb: 0, delay: 0, invert: false },
+          { id: 'hi', name: 'HF', node: 'chLo', dsp: [], gainDb: 0, delay: 0, invert: false },
+        ],
+      },
+      connectors: [{ ...w, terminals: { plus: 'chLo', minus: 'gnd' } }],
+    }
+    const issues = validateSceneRefs(s)
+    expect(issues.some((m) => m.includes('같은 노드 chLo'))).toBe(true)
+    expect(issues.some((m) => m.includes('짝수 차수'))).toBe(true)
+    expect(issues.some((m) => m.includes('단자 노드'))).toBe(false)
+  })
+})
