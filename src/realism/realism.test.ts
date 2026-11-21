@@ -102,7 +102,12 @@ describe('가짜 PR 사례 (Sd 132 cm², Mmd 30 g, Cms 10 mm/N, Qms 1.5)', () =>
     const f = find(r, 'pr.vap.saturated')
     expect(f?.severity).toBe('info')
     expect(f?.value).toBeCloseTo(Vap / 0.012, 9)
-    expect(f?.message).toContain(fmt(1 / Math.sqrt(1 + Vap / 0.012)))
+    // 화면 계산값과 같은 숫자: 지금 노치 fs,pr 8.9 Hz, fp 41.5 Hz (prFreeResonance / prTuningFrequency)
+    expect(f?.message).toContain('노치는 8.9 Hz')
+    expect(f?.message).toContain('fp 는 41.5 Hz')
+    // Cms 절반: 노치 fs,pr × √2 ≈ 12.6 Hz — 여전히 fp 한참 아래
+    expect(f?.message).toContain('노치 12.6 Hz')
+    expect(fmt(1 / Math.sqrt(1 + Vap / 0.012))).toBe('0.215')
   })
 
   it('방향 모름 → 처짐 info "x mm" (m·g·Cms ≈ 2.9 mm)', () => {

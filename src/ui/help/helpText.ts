@@ -632,7 +632,7 @@ export const HELP_TEXT = {
     term: 'PR 포화',
     full: 'PR 등가 부피 대 박스 부피 (Vap/Vb)',
     plain: 'PR 이 박스 공기보다 얼마나 말랑한지 봅니다. 알림만 하고 감점하지 않습니다.',
-    effect: 'fs,pr/fp = 1/√(1 + n·Vap/Vb) 입니다. 이 값이 크면 더 말랑하게 해도 거의 안 바뀝니다.',
+    effect: '노치(PR 자체 공진)는 fp 의 1/√(1 + n·Vap/Vb) 배입니다. 이미 fp 보다 한참 아래면 더 말랑하게 해도 소리는 거의 안 바뀝니다.',
     typical: 'n·Vap/Vb 가 4 를 넘으면 더 말랑하게 할 이득이 거의 없습니다.',
   },
   realismPrDisplacement: {
