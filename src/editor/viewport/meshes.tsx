@@ -5,15 +5,25 @@
  */
 import { Edges } from '@react-three/drei'
 import type { ThreeEvent } from '@react-three/fiber'
-import { memo, useMemo, useState, type ReactNode } from 'react'
-import { DoubleSide, Matrix4, Quaternion, Vector3, type Group } from 'three'
-import { faceFrame } from '../../scene/geometry'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { BackSide, DoubleSide, Matrix4, Quaternion, Vector3, type Group } from 'three'
+import { dividerFrame, faceFrame, innerSize, type Frame } from '../../scene/geometry'
 import { hfWayId } from '../../scene/physics'
 import type { Connector, DriverModel, Enclosure, FaceId, Vec3 } from '../../scene/types'
 import { FACES } from '../model'
 import type { EditorColors } from './colors'
 import { localEnclosure, localMountFrame, SECTION_HIDDEN } from './local'
 import { MotionDiaphragm, PortSlug } from './MotionParts'
+import {
+  CIRCLE_SEGMENTS,
+  connectorHole,
+  driverConeRadius,
+  holedPlateGeometry,
+  prConeRadius,
+  RECT_PORT_WALL,
+  validHoles,
+  type PlateHole,
+} from './plates'
 
 export interface MeshHandlers {
   /** 상자 판 클릭 → 상자 + 면 선택 */
@@ -46,21 +56,96 @@ function connectorPose(e: Enclosure, c: Connector): { position: Vec3; quaternion
 
 interface PanelSpec {
   readonly face: FaceId
+  /** 판 바깥 크기 (상자 로컬 축) [m] */
   readonly size: Vec3
-  readonly position: Vec3
 }
 
 function panels(e: Enclosure): PanelSpec[] {
   const [W, H, D] = e.size
   const t = e.wall
   return [
-    { face: '+z', size: [W, H, t], position: [0, 0, D / 2 - t / 2] },
-    { face: '-z', size: [W, H, t], position: [0, 0, -D / 2 + t / 2] },
-    { face: '+x', size: [t, H, D - 2 * t], position: [W / 2 - t / 2, 0, 0] },
-    { face: '-x', size: [t, H, D - 2 * t], position: [-W / 2 + t / 2, 0, 0] },
-    { face: '+y', size: [W - 2 * t, t, D - 2 * t], position: [0, H / 2 - t / 2, 0] },
-    { face: '-y', size: [W - 2 * t, t, D - 2 * t], position: [0, -H / 2 + t / 2, 0] },
+    { face: '+z', size: [W, H, t] },
+    { face: '-z', size: [W, H, t] },
+    { face: '+x', size: [t, H, D - 2 * t] },
+    { face: '-x', size: [t, H, D - 2 * t] },
+    { face: '+y', size: [W - 2 * t, t, D - 2 * t] },
+    { face: '-y', size: [W - 2 * t, t, D - 2 * t] },
   ]
+}
+
+/** 속 어둡게 상자와 안쪽 벽 사이 [m] ×2 (같은 면이면 z-파이팅) */
+const INNER_GAP = 0.001
+
+const absDot = (a: Vec3, b: Vec3) => Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2])
+
+/** 판 자세: 원점 = 장착 표면 (판 바깥쪽 면) 중심, 축 (u, v, 법선) — 부품 로컬 축과 같다 */
+function plateQuaternion(f: Frame): Quaternion {
+  const basis = new Matrix4().makeBasis(new Vector3(...f.u), new Vector3(...f.v), new Vector3(...f.normal))
+  return new Quaternion().setFromRotationMatrix(basis)
+}
+
+/** 이 장착면 (면 또는 칸막이) 에 붙은 부품의 구멍 */
+function holesOn(
+  connectors: readonly Connector[],
+  models: readonly DriverModel[],
+  on: { face: FaceId } | { dividerId: string },
+): PlateHole[] {
+  const out: PlateHole[] = []
+  for (const c of connectors) {
+    const m = c.mount
+    const hit = 'face' in on ? m.kind === 'face' && m.face === on.face : m.kind === 'divider' && m.dividerId === on.dividerId
+    if (!hit) continue
+    const h = connectorHole(c, models)
+    if (h) out.push(h)
+  }
+  return out
+}
+
+/**
+ * 구멍 뚫린 판 (상자 벽·칸막이). 기하는 치수·구멍이 바뀔 때만 다시 만든다 (문자열 키로 비교 — 끌기 중 다른 부품 변경엔 그대로).
+ * 구멍 벽은 어두운 관으로 덮어 안쪽이 어둡게 보이게 (포트 구멍은 포트 관이 덮음).
+ */
+function Plate(p: {
+  readonly frame: Frame
+  readonly hu: number
+  readonly hv: number
+  readonly t: number
+  readonly holes: readonly PlateHole[]
+  readonly colors: EditorColors
+  /** 구멍 벽 덮개를 그릴지 (단면 보기의 반투명 판이면 숨김) */
+  readonly lining: boolean
+  readonly raycast?: () => null
+  readonly onClick?: (ev: ThreeEvent<MouseEvent>) => void
+  /** 재질·윤곽선 (mesh 자식) */
+  readonly children: ReactNode
+}) {
+  const key = JSON.stringify([p.hu, p.hv, p.t, validHoles(p.hu, p.hv, p.holes)])
+  const { geometry, holes } = useMemo(() => {
+    const [hu, hv, t, hs] = JSON.parse(key) as [number, number, number, PlateHole[]]
+    return { geometry: holedPlateGeometry(hu, hv, t, hs), holes: hs }
+  }, [key])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  const f = p.frame
+  const quaternion = useMemo(() => plateQuaternion(f), [f])
+  return (
+    <group position={f.center as unknown as [number, number, number]} quaternion={quaternion}>
+      <mesh geometry={geometry} raycast={p.raycast} onClick={p.onClick}>
+        {p.children}
+      </mesh>
+      {p.lining &&
+        holes.map(
+          (h, i) =>
+            h.kind === 'circle' &&
+            h.lining && (
+              <mesh key={i} position={[h.u, h.v, -p.t / 2]} rotation={ROT_X_POS} raycast={noRaycast}>
+                {/* 구멍 벽보다 0.3 mm 안쪽 → 벽과 같은 면이 아니라 z-파이팅 없음 */}
+                <cylinderGeometry args={[h.r - 3e-4, h.r - 3e-4, p.t, CIRCLE_SEGMENTS, 1, true]} />
+                <meshBasicMaterial color={p.colors.hole} side={DoubleSide} />
+              </mesh>
+            ),
+        )}
+    </group>
+  )
 }
 
 export interface EnclosureViewProps {
@@ -81,20 +166,27 @@ export interface EnclosureViewProps {
 
 export const EnclosureView = memo(function EnclosureView(p: EnclosureViewProps) {
   const { enclosure: e, colors: c, onGroup, handlers } = p
-  const inner = [e.size[0] - 2 * e.wall, e.size[1] - 2 * e.wall, e.size[2] - 2 * e.wall] as const
+  const local = localEnclosure(e)
+  const inner = innerSize(e)
   return (
     <group ref={onGroup} position={e.position as [number, number, number]} rotation={[0, (e.yawDeg * Math.PI) / 180, 0]}>
       {panels(e).map((s) => {
         const ghost = p.section && SECTION_HIDDEN.includes(s.face)
         const hot = p.selected && p.selectedFace === s.face
+        const f = faceFrame(local, s.face)
         return (
-          <mesh
+          <Plate
             key={s.face}
-            position={s.position as [number, number, number]}
+            frame={f}
+            hu={absDot(s.size, f.u) / 2}
+            hv={absDot(s.size, f.v) / 2}
+            t={e.wall}
+            holes={holesOn(p.connectors, p.models, { face: s.face })}
+            colors={c}
+            lining={!ghost}
             raycast={ghost ? noRaycast : undefined}
             onClick={ghost ? undefined : (ev) => handlers.onPanelClick(ev, e.id, s.face)}
           >
-            <boxGeometry args={s.size as [number, number, number]} />
             {/* transparent 는 재질을 다시 컴파일해야 바뀜 → key 로 새 재질 */}
             <meshStandardMaterial
               key={ghost ? 'ghost' : 'solid'}
@@ -107,20 +199,39 @@ export const EnclosureView = memo(function EnclosureView(p: EnclosureViewProps) 
               emissiveIntensity={hot ? 0.25 : 0}
             />
             {!ghost && <Edges color={p.selected ? c.select : c.woodEdge} />}
-          </mesh>
+          </Plate>
         )
       })}
 
+      {/* 상자 속 어둡게: 안쪽 면보다 조금 작은 상자의 뒷면만 → 구멍 너머로 먼 안쪽 벽이 어둡게 보인다.
+          단면 보기에선 속을 보여야 하므로 뺀다 */}
+      {!p.section && (
+        <mesh raycast={noRaycast}>
+          <boxGeometry args={[inner[0] - INNER_GAP, inner[1] - INNER_GAP, inner[2] - INNER_GAP]} />
+          <meshBasicMaterial color={c.hole} side={BackSide} />
+        </mesh>
+      )}
+
       {e.dividers.map((d) => {
-        const a = d.axis === 'x' ? 0 : d.axis === 'y' ? 1 : 2
-        const size: [number, number, number] = [inner[0], inner[1], inner[2]]
-        size[a] = d.thickness
-        const pos: [number, number, number] = [0, 0, 0]
-        pos[a] = -inner[a] / 2 + d.at * inner[a]
         const hot = p.selectedDividerId === d.id
+        // 칸막이 좌표계 중심은 두께 가운데 → 장착 표면 (+ 축 쪽 면) 으로 옮김 (connectorPose 의 lift 와 같음)
+        const mid = dividerFrame(local, d.id)
+        const f: Frame = {
+          ...mid,
+          center: [0, 1, 2].map((i) => mid.center[i] + (mid.normal[i] * d.thickness) / 2) as unknown as Vec3,
+        }
         return (
-          <mesh key={d.id} position={pos} onClick={(ev) => handlers.onDividerClick(ev, e.id, d.id)}>
-            <boxGeometry args={size} />
+          <Plate
+            key={d.id}
+            frame={f}
+            hu={f.halfExtents[0]}
+            hv={f.halfExtents[1]}
+            t={d.thickness}
+            holes={holesOn(p.connectors, p.models, { dividerId: d.id })}
+            colors={c}
+            lining
+            onClick={(ev) => handlers.onDividerClick(ev, e.id, d.id)}
+          >
             <meshStandardMaterial
               color={c.divider}
               roughness={0.85}
@@ -128,7 +239,7 @@ export const EnclosureView = memo(function EnclosureView(p: EnclosureViewProps) 
               emissiveIntensity={hot ? 0.35 : 0}
             />
             <Edges color={hot ? c.select : c.woodEdge} />
-          </mesh>
+          </Plate>
         )
       })}
 
@@ -302,7 +413,7 @@ function Mat(p: { color: string; glow: string | null; metal?: number; rough?: nu
 function DriverBody(p: { id: string; model: DriverModel; reversed: boolean; colors: EditorColors; glow: string | null }) {
   const g = p.model.geometry
   const rF = g.frameDiameter / 2
-  const rC = Math.min(Math.sqrt(p.model.ts.Sd / Math.PI), rF * 0.92)
+  const rC = driverConeRadius(p.model)
   const depth = g.depth
   const isDome = g.diaphragm !== 'cone'
   const rMag = rF * (isDome ? 0.42 : 0.33)
@@ -336,7 +447,7 @@ function DriverBody(p: { id: string; model: DriverModel; reversed: boolean; colo
           <>
             {/* 진동판 (움직임: 콘 전체가 축 방향으로) */}
             <MotionDiaphragm id={p.id} radius={rC} z0={0.0012} colors={c}>
-              {/* 판에 구멍을 뚫지 않으므로 바깥에서 보이는 진동판 면 (음영용 링 2개) */}
+              {/* 바깥에서 보이는 진동판 면 (음영용 링 2개) — 판에 컷아웃이 있어 뒤로 가면 구멍 안으로 들어간다 */}
               <mesh position={[0, 0, 0.0012]}>
                 <circleGeometry args={[rC, 48]} />
                 <Mat color={c.cone} glow={p.glow} rough={0.85} />
@@ -408,8 +519,8 @@ function PortBody(p: { connector: Extract<Connector, { kind: 'port' }>; colors: 
           <ringGeometry args={[r, r * 1.3 + 0.004, 48]} />
           <Mat color={c.port} glow={p.glow} rough={0.6} side />
         </mesh>
-        {/* 구멍 (판에 실제 구멍이 없어 어두운 원으로) */}
-        <mesh position={[0, 0, 0.001]}>
+        {/* 관 안쪽 끝을 어둡게 (판에는 실제 구멍 — plates.ts) */}
+        <mesh position={[0, 0, -L + 5e-4]}>
           <circleGeometry args={[r, 40]} />
           <meshBasicMaterial color={c.hole} />
         </mesh>
@@ -418,7 +529,7 @@ function PortBody(p: { connector: Extract<Connector, { kind: 'port' }>; colors: 
     )
   }
   const { width: w, height: h } = x
-  const t = 0.003
+  const t = RECT_PORT_WALL
   return (
     <group>
       {[
@@ -437,8 +548,8 @@ function PortBody(p: { connector: Extract<Connector, { kind: 'port' }>; colors: 
           <Mat color={c.port} glow={p.glow} rough={0.7} />
         </mesh>
       ))}
-      <mesh position={[0, 0, 0.001]}>
-        {/* 구멍 (어두운 사각형) */}
+      <mesh position={[0, 0, -L + 5e-4]}>
+        {/* 관 안쪽 끝 (어두운 사각형) */}
         <planeGeometry args={[w, h]} />
         <meshBasicMaterial color={c.hole} />
       </mesh>
@@ -450,7 +561,7 @@ function PortBody(p: { connector: Extract<Connector, { kind: 'port' }>; colors: 
 /** 패시브 라디에이터: 프레임 링 + 평평한 진동판 */
 function PrBody(p: { id: string; Sd: number; frameDiameter: number; colors: EditorColors; glow: string | null }) {
   const rF = p.frameDiameter / 2
-  const rC = Math.min(Math.sqrt(p.Sd / Math.PI), rF * 0.95)
+  const rC = prConeRadius(p.Sd, p.frameDiameter)
   const c = p.colors
   return (
     <group>
