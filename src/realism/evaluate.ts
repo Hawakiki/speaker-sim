@@ -1,14 +1,30 @@
 import { STANDARD_AIR, type Air } from '../sim/air'
 import { FIBERS } from '../sim/boxFill'
 import { conductorRadius } from '../sim/cable'
+import { breakupGain, breakupPeak, DIAPHRAGM_MATERIALS, diaphragmMass, twoMassFor } from '../sim/materials'
 import { pistonAirMassMechanical } from '../sim/radiation'
 import { portArea, portEndCorrection, portEquivalentRadius } from '../sim/systems/vented'
-import { GRADE_LIMITS, PENALTY, RULES, SIZE_CLASS_LABEL, SIZE_CLASS_LIMITS, type Range, type SizeClass } from './rules'
+import {
+  DIAPHRAGM_THICKNESS,
+  GRADE_LIMITS,
+  PENALTY,
+  RULES,
+  SIZE_CLASS_LABEL,
+  SIZE_CLASS_LIMITS,
+  type Range,
+  type SizeClass,
+} from './rules'
 import type {
+  AnyFinding,
+  DiaphragmFinding,
+  DiaphragmRuleKind,
+  DiaphragmTarget,
   Finding,
   Grade,
   MountAxis,
+  RealismDiaphragm,
   RealismInput,
+  RealismInputWithDiaphragm,
   RealismReport,
   RealismTarget,
   RuleKind,
@@ -70,11 +86,11 @@ export function fmt(v: number): string {
 
 const ok = (...vs: (number | undefined)[]) => vs.every((v) => v !== undefined && Number.isFinite(v) && v > 0)
 
-interface Draft {
+interface Draft<R extends string = RuleKind, T extends string = RealismTarget> {
   readonly id: string
-  readonly rule: RuleKind
-  readonly target: RealismTarget
-  readonly inputs?: readonly RealismTarget[]
+  readonly rule: R
+  readonly target: T
+  readonly inputs?: readonly T[]
   readonly severity: Severity
   readonly value: number
   readonly unit: string
@@ -83,7 +99,7 @@ interface Draft {
   readonly detail: string
 }
 
-function finding(d: Draft): Finding {
+function finding<R extends string = RuleKind, T extends string = RealismTarget>(d: Draft<R, T>): Finding<R, T> {
   return {
     ...d,
     inputs: d.inputs ?? [d.target],
@@ -92,14 +108,14 @@ function finding(d: Draft): Finding {
 }
 
 /** 범위 규칙 하나: 값이 common 밖이면 finding. scale 은 SI → 표시 단위 */
-function rangeFinding(
+function rangeFinding<R extends string = RuleKind, T extends string = RealismTarget>(
   v: number,
   r: Range,
-  base: Omit<Draft, 'severity' | 'value' | 'typicalRange' | 'message'>,
+  base: Omit<Draft<R, T>, 'severity' | 'value' | 'typicalRange' | 'message'>,
   scale: number,
   low: string,
   high: string,
-): Finding | null {
+): Finding<R, T> | null {
   const sev = rangeSeverity(v, r)
   if (!sev) return null
   const tooHigh = v > r.common[1]
@@ -804,6 +820,137 @@ function ampFindings(input: RealismInput): Finding[] {
   return []
 }
 
+/** 두께 표시: 0.1 mm 미만은 µm, 그 이상은 mm */
+function thicknessText(h: number): string {
+  return h < 1e-4 ? `${fmt(h * 1e6)} µm` : `${fmt(h * 1e3)} mm`
+}
+
+/** kHz 글자 (1 kHz 이상), 아니면 Hz */
+function hzText(f: number): string {
+  return f >= 1000 ? `${fmt(f / 1000)} kHz` : `${fmt(f)} Hz`
+}
+
+/**
+ * 진동판 재질 판정: 질량 (m_d ≥ Mmd → impossible), 두께 범위, 첫 브레이크업 위치 (info).
+ * Mmd = Mms − 2·(8ρa³/3) (sim/driver.movingMassWithoutAir 와 같은 식), m_d·f_bu·봉우리는 sim/materials 그대로.
+ */
+export function diaphragmFindings(input: RealismInputWithDiaphragm, air: Air = STANDARD_AIR): DiaphragmFinding[] {
+  const d = input.driver
+  const dg = input.diaphragm
+  if (!d || !dg || !ok(d.Fs, d.Vas, d.Sd) || !(Number.isFinite(dg.thickness) && dg.thickness > 0)) return []
+  const mat = DIAPHRAGM_MATERIALS[dg.material]
+  const ws = 2 * Math.PI * d.Fs
+  const Cms = d.Vas / (air.rho * air.c * air.c * d.Sd * d.Sd)
+  const Mms = 1 / (ws * ws * Cms)
+  const Mmd = Mms - 2 * pistonAirMassMechanical(Math.sqrt(d.Sd / Math.PI), air)
+  if (!(Mmd > 0)) return [] // driver.mass.air 가 이미 impossible
+  const md = diaphragmMass(dg, d.Sd)
+  const share = md / Mmd
+  const inputs: DiaphragmTarget[] = ['driver.material', 'driver.thickness', 'driver.Sd', 'driver.Fs', 'driver.Vas']
+  const massDetail = `m_d = ρ·h·(면적 계수)·Sd = ${fmt(mat.rho)} kg/m³ × ${thicknessText(dg.thickness)} × Sd ${fmt(d.Sd * 1e4)} cm² → ${fmt(md * 1e3)} g, Mmd = Mms − 공기 부하 = ${fmt(Mmd * 1e3)} g`
+  const out: DiaphragmFinding[] = []
+  if (!(md < Mmd)) {
+    return [
+      finding<DiaphragmRuleKind, DiaphragmTarget>({
+        id: 'driver.diaphragm.mass',
+        rule: 'diaphragmMass',
+        target: 'driver.thickness',
+        inputs,
+        severity: 'impossible',
+        value: share * 100,
+        unit: '%',
+        typicalRange: [0, RULES.diaphragmMass.minorShare * 100],
+        message: `${mat.name} 진동판만 ${fmt(md * 1e3)} g 인데 T/S 로 계산한 진동 질량은 ${fmt(Mmd * 1e3)} g 입니다. 코일·보빈을 붙일 무게가 남지 않습니다.`,
+        detail: massDetail,
+      }),
+    ]
+  }
+  if (share > RULES.diaphragmMass.minorShare) {
+    out.push(
+      finding<DiaphragmRuleKind, DiaphragmTarget>({
+        id: 'driver.diaphragm.share',
+        rule: 'diaphragmMass',
+        target: 'driver.thickness',
+        inputs,
+        severity: 'minor',
+        value: share * 100,
+        unit: '%',
+        typicalRange: [0, RULES.diaphragmMass.minorShare * 100],
+        message: `진동판이 진동 질량의 ${fmt(share * 100)} % 입니다. 코일·보빈·서스펜션이 ${fmt((1 - share) * 100)} % 로는 아주 가볍습니다.`,
+        detail: massDetail,
+      }),
+    )
+  }
+  if (dg.shape !== 'ribbon') {
+    const r = DIAPHRAGM_THICKNESS[dg.material][dg.shape]
+    const shapeName = dg.shape === 'cone' ? '콘' : '돔'
+    const f = rangeFinding<DiaphragmRuleKind, DiaphragmTarget>(
+      dg.thickness,
+      r,
+      {
+        id: 'driver.diaphragm.thickness',
+        rule: 'diaphragmThickness',
+        target: 'driver.thickness',
+        inputs: ['driver.material', 'driver.thickness'],
+        unit: 'µm',
+        detail: `${mat.name} ${shapeName} 흔한 두께 ${thicknessText(r.common[0])}~${thicknessText(r.common[1])}, 만들 수 있는 범위 ${thicknessText(r.plausible[0])}~${thicknessText(r.plausible[1])}`,
+      },
+      1e6,
+      `${mat.name} ${shapeName}치고 아주 얇습니다 (${thicknessText(dg.thickness)}). 이렇게 얇게 만들기 어렵습니다.`,
+      `${mat.name} ${shapeName}치고 아주 두껍습니다 (${thicknessText(dg.thickness)}). 무거워서 이렇게 쓰지 않습니다.`,
+    )
+    if (f) out.push(f)
+  }
+  out.push(breakupFinding(dg, d.Sd, Mmd))
+  return out
+}
+
+/** 첫 브레이크업 위치 (info). 리본은 강체 */
+function breakupFinding(dg: RealismDiaphragm, Sd: number, Mmd: number): DiaphragmFinding {
+  const mat = DIAPHRAGM_MATERIALS[dg.material]
+  const base = {
+    rule: 'breakup' as const,
+    target: 'driver.material' as const,
+    inputs: ['driver.material', 'driver.thickness'] as DiaphragmTarget[],
+    severity: 'info' as const,
+  }
+  const t = twoMassFor(dg, Sd, Mmd)
+  if (!t) {
+    return finding({
+      ...base,
+      id: 'driver.breakup.ribbon',
+      value: 0,
+      unit: 'Hz',
+      message: '리본은 진동판 전체를 직접 밀어서 이 시뮬레이터에서는 휘지 않는 판(강체)으로 계산합니다.',
+      detail: 'sim/materials.twoMassFor: 리본 → null (분할 진동 모델 없음)',
+    })
+  }
+  const pk = breakupPeak(t)
+  const lim = RULES.breakup.audibleLimit
+  const g20 = 20 * Math.log10(breakupGain(t, lim).abs())
+  const detail = `${mat.name} ${thicknessText(dg.thickness)}: 2질량 모델 봉우리 ${hzText(pk.f)}, +${fmt(pk.db)} dB (자유 진동판 기준), 20 kHz 에서 재질 효과 ${g20 >= 0 ? '+' : ''}${fmt(g20)} dB`
+  if (pk.f > lim) {
+    const far = pk.f > RULES.breakup.farAbove * lim
+    return finding({
+      ...base,
+      id: 'driver.breakup.ultrasonic',
+      value: pk.f,
+      unit: 'Hz',
+      typicalRange: null,
+      message: `브레이크업 ${hzText(pk.f)} — 사람 귀(20 kHz)보다 ${far ? '한참 ' : ''}위라 이 시뮬레이터(선형)에서는 들리는 차이가 거의 없습니다.`,
+      detail,
+    })
+  }
+  return finding({
+    ...base,
+    id: 'driver.breakup.audible',
+    value: pk.f,
+    unit: 'Hz',
+    message: `브레이크업 ${hzText(pk.f)}, 봉우리 +${fmt(pk.db)} dB — 가청대역 안이라 그래프에 보입니다. 보통 이보다 아래에서 크로스오버로 끊습니다.`,
+    detail,
+  })
+}
+
 function responseFindings(input: RealismInput): Finding[] {
   const r = input.response
   if (!r) return []
@@ -831,6 +978,16 @@ export function evaluateRealism(input: RealismInput, air: Air = STANDARD_AIR): R
     ...ampFindings(input),
     ...responseFindings(input),
   ].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
+  const score = realismScore(findings)
+  return { score, grade: realismGrade(score, findings), findings }
+}
+
+/** 공통 평가 + 진동판 재질 판정을 합친 보고서 (에디터용). 점수·등급은 합친 발견으로 다시 계산 */
+export function evaluateRealismWithDiaphragm(input: RealismInputWithDiaphragm, air: Air = STANDARD_AIR): RealismReport<AnyFinding> {
+  const base = evaluateRealism(input, air)
+  const extra = diaphragmFindings(input, air)
+  if (extra.length === 0) return base
+  const findings: AnyFinding[] = [...base.findings, ...extra].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
   const score = realismScore(findings)
   return { score, grade: realismGrade(score, findings), findings }
 }
