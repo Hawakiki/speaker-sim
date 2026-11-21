@@ -1,0 +1,300 @@
+import { describe, expect, it } from 'vitest'
+import { STANDARD_AIR } from '../sim/air'
+import { DRIVER_LIBRARY } from '../scene/examples'
+import { PENALTY, RULES } from './rules'
+import { effectiveDiameter, evaluateRealism, fmt, realismGrade, realismScore, sizeClass } from './evaluate'
+import type { Finding, RealismDriver, RealismInput, RealismPassiveRadiator, Severity } from './types'
+
+const air = STANDARD_AIR
+
+/** PB-165 (폼 기본 프리셋, 장면 예제와 같은 값) */
+const WOOFER: RealismDriver = { Re: 5.6, Le: 0.45e-3, Fs: 38, Qms: 3.8, Qes: 0.42, Vas: 0.022, Sd: 0.0132, Xmax: 0.005 }
+/** PR-200 (폼 기본 PR) */
+const PR: RealismPassiveRadiator = { Sd: 0.022, Mmd: 0.12, Cms: 0.3e-3, Qms: 6, addedMass: 0, Xmax: 0.014, count: 1 }
+
+const ids = (r: { findings: readonly Finding[] }) => r.findings.map((f) => f.id)
+const find = (r: { findings: readonly Finding[] }, id: string) => r.findings.find((f) => f.id === id)
+const sev = (r: { findings: readonly Finding[] }, id: string): Severity | undefined => find(r, id)?.severity
+
+describe('점수·등급', () => {
+  it('감점 합, 0~100 자르기', () => {
+    expect(realismScore([])).toBe(100)
+    expect(realismScore([{ severity: 'info' }, { severity: 'minor' }])).toBe(100 - PENALTY.minor)
+    expect(realismScore([{ severity: 'impossible' }, { severity: 'impossible' }, { severity: 'impossible' }])).toBe(0)
+  })
+
+  it('경계: 85/60/30 (포함)', () => {
+    expect(realismGrade(100)).toBe('현실적')
+    expect(realismGrade(85)).toBe('현실적')
+    expect(realismGrade(84.9)).toBe('조금 의심')
+    expect(realismGrade(60)).toBe('조금 의심')
+    expect(realismGrade(59)).toBe('비현실적')
+    expect(realismGrade(30)).toBe('비현실적')
+    expect(realismGrade(29)).toBe('불가능')
+  })
+
+  it('minor 3개 = 85 현실적, 4개 = 80 조금 의심', () => {
+    const m = (k: number) => Array.from({ length: k }, () => ({ severity: 'minor' as const }))
+    expect(realismGrade(realismScore(m(3)), m(3))).toBe('현실적')
+    expect(realismGrade(realismScore(m(4)), m(4))).toBe('조금 의심')
+  })
+
+  it('최악 심각도 상한: major 하나 → 비현실적, impossible → 불가능', () => {
+    expect(realismGrade(85, [{ severity: 'major' }])).toBe('비현실적')
+    expect(realismGrade(60, [{ severity: 'impossible' }])).toBe('불가능')
+    expect(realismGrade(10, [{ severity: 'major' }])).toBe('불가능')
+  })
+})
+
+describe('기본 프리셋·예제 = 현실적', () => {
+  it('폼 기본값 (PB-165 밀폐 12 L, 2.5 mm² 3 m 구리, DF 100)', () => {
+    const r = evaluateRealism({
+      driver: WOOFER,
+      box: { Vb: 0.012 },
+      cable: { material: 'copper', length: 3, area: 2.5e-6, spacing: 6e-3, stranding: { kind: 'stranded', strands: 50 } },
+      amp: { dampingFactor: 100 },
+      Vg: 2.83,
+    })
+    expect(r.findings.filter((f) => f.severity !== 'info'), ids(r).join()).toEqual([])
+    expect(r.score).toBe(100)
+    expect(r.grade).toBe('현실적')
+  })
+
+  it('폼 기본 PR (PR-200) 과 벤트형 기본 포트 (50 mm × 20 cm)', () => {
+    const pr = evaluateRealism({ driver: WOOFER, box: { Vb: 0.012 }, pr: PR })
+    expect(pr.score, ids(pr).join()).toBeGreaterThanOrEqual(85)
+    const v = evaluateRealism({ driver: WOOFER, box: { Vb: 0.012 }, port: { shape: 'round', diameter: 0.05, length: 0.2 } })
+    expect(v.score, ids(v).join()).toBeGreaterThanOrEqual(85)
+    expect(v.grade).toBe('현실적')
+  })
+
+  it.each(DRIVER_LIBRARY.map((m) => [m.name, m] as const))('장면 드라이버 %s', (_n, m) => {
+    const r = evaluateRealism({ driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter } })
+    expect(r.score, ids(r).join()).toBeGreaterThanOrEqual(85)
+    expect(r.grade).toBe('현실적')
+  })
+
+  it('폼 드라이버 프리셋들', () => {
+    const presets: RealismDriver[] = [
+      { Re: 5.8, Le: 0.8e-3, Fs: 30, Qms: 4.5, Qes: 0.38, Vas: 0.055, Sd: 0.022, Xmax: 0.007 },
+      { Re: 6.4, Le: 0.08e-3, Fs: 80, Qms: 2.8, Qes: 0.6, Vas: 0.0035, Sd: 0.0052, Xmax: 0.0025 },
+    ]
+    for (const d of presets) expect(evaluateRealism({ driver: d }).score).toBe(100)
+  })
+})
+
+describe('가짜 PR 사례 (Sd 132 cm², Mmd 30 g, Cms 10 mm/N, Qms 1.5)', () => {
+  const fake: RealismPassiveRadiator = { Sd: 0.0132, Mmd: 0.03, Cms: 0.01, Qms: 1.5, addedMass: 0, Xmax: 0.014, count: 1 }
+  const r = evaluateRealism({ driver: WOOFER, box: { Vb: 0.012 }, pr: fake })
+
+  it('Cms major (불가능은 아님), Qms minor, 등급 하락', () => {
+    expect(sev(r, 'pr.cms.high')).toBe('major')
+    expect(sev(r, 'pr.qms.low')).toBe('minor')
+    expect(r.findings.some((f) => f.severity === 'impossible')).toBe(false)
+    expect(r.grade).toBe('비현실적')
+    expect(r.score).toBe(100 - PENALTY.major - PENALTY.minor)
+  })
+
+  it('Vap ≈ 247 L → 이득 포화 info, fs,pr/fp 값', () => {
+    // Vap = ρc²·Sd²·Cms
+    const Vap = air.rho * air.c * air.c * 0.0132 ** 2 * 0.01
+    expect(Vap * 1e3).toBeCloseTo(247, -1)
+    const f = find(r, 'pr.vap.saturated')
+    expect(f?.severity).toBe('info')
+    expect(f?.value).toBeCloseTo(Vap / 0.012, 9)
+    expect(f?.message).toContain(fmt(1 / Math.sqrt(1 + Vap / 0.012)))
+  })
+
+  it('방향 모름 → 처짐 info "x mm" (m·g·Cms ≈ 2.9 mm)', () => {
+    const f = find(r, 'pr.sag.unknown')
+    expect(f?.severity).toBe('info')
+    // 0.03 kg × 9.80665 × 0.01 m/N = 2.94 mm (정의식 그대로)
+    expect(f?.value).toBeCloseTo(0.03 * 9.80665 * 0.01 * 1e3, 9)
+  })
+
+  it('세로 장착 → 처짐 판정 (Xmax 14 mm 의 21 % → minor, Xmax 2.5 mm → impossible)', () => {
+    const v = evaluateRealism({ pr: { ...fake, axis: 'vertical' } })
+    expect(sev(v, 'pr.sag.vertical')).toBe('minor')
+    const v2 = evaluateRealism({ pr: { ...fake, axis: 'vertical', Xmax: 0.0025 } })
+    expect(sev(v2, 'pr.sag.vertical')).toBe('impossible')
+    expect(v2.grade).toBe('불가능')
+    expect(find(evaluateRealism({ pr: { ...fake, axis: 'horizontal' } }), 'pr.sag.unknown')).toBeUndefined()
+  })
+})
+
+describe('규칙별 극단 입력', () => {
+  const drv = (p: Partial<RealismDriver>) => evaluateRealism({ driver: { ...WOOFER, ...p } })
+
+  it('공기 부하 > Mms → impossible', () => {
+    // Vas 를 키우면 Cms ↑ → Mms = 1/(ωs²Cms) ↓. 6.5" 공기 부하 ≈ 2·8ρa³/3 ≈ 1.7 g
+    const r = drv({ Vas: 0.4 })
+    expect(sev(r, 'driver.mass.air')).toBe('impossible')
+    expect(r.grade).toBe('불가능')
+  })
+
+  it('면밀도: 너무 가벼움 major / 무거움 minor', () => {
+    // Vas 0.15 → Cms 6.1 mm/N, Mms ≈ 2.9 g → 0.22 kg/m² (< 0.25), 공기 부하 1.75 g 보다는 무거움
+    expect(sev(drv({ Vas: 0.15 }), 'driver.mass.low')).toBe('major')
+    // Vas 0.003 → Mms ≈ 145 g → 11 kg/m² (6 < · < 15)
+    expect(sev(drv({ Vas: 0.003 }), 'driver.mass.high')).toBe('minor')
+  })
+
+  it('Fs: 크기별', () => {
+    expect(sev(drv({ Fs: 10 }), 'driver.fs.low')).toBe('major')
+    expect(sev(drv({ Fs: 90 }), 'driver.fs.high')).toBe('minor')
+    // 같은 1 kHz 라도 트위터 크기면 정상
+    const tw = DRIVER_LIBRARY[1].ts
+    expect(find(evaluateRealism({ driver: { ...tw, Fs: 1000 } }), 'driver.fs.high')).toBeUndefined()
+  })
+
+  it('Qms, Qes', () => {
+    expect(sev(drv({ Qms: 40 }), 'driver.qms.high')).toBe('major')
+    expect(sev(drv({ Qms: 1.2 }), 'driver.qms.low')).toBe('minor')
+    expect(sev(drv({ Qes: 0.05 }), 'driver.qes.low')).toBe('major')
+  })
+
+  it('η₀ > 7 % → major', () => {
+    // η₀ ∝ Fs³·Vas/Qes. Qes 0.1 + Vas 0.08 → 큰 값
+    const r = drv({ Qes: 0.12, Vas: 0.08, Fs: 50 })
+    expect(sev(r, 'driver.eta0.high')).toBe('major')
+  })
+
+  it('Xmax/d 단계', () => {
+    const d = effectiveDiameter(WOOFER.Sd)
+    expect(sev(drv({ Xmax: 0.1 * d }), 'driver.xmax.ratio')).toBe('minor')
+    expect(sev(drv({ Xmax: 0.2 * d }), 'driver.xmax.ratio')).toBe('major')
+    expect(sev(drv({ Xmax: 0.3 * d }), 'driver.xmax.ratio')).toBe('impossible')
+  })
+
+  it('Le 시정수, Re', () => {
+    expect(sev(drv({ Le: 40e-3 }), 'driver.le.high')).toBe('major')
+    expect(find(drv({ Le: 0 }), 'driver.le.low')).toBeUndefined() // 0 = 모델에서 끔
+    expect(sev(drv({ Re: 0.2 }), 'driver.re.low')).toBe('major')
+  })
+
+  it('프레임보다 큰 진동판 → impossible', () => {
+    expect(sev(evaluateRealism({ driver: { ...WOOFER, frameDiameter: 0.12 } }), 'driver.frame.fit')).toBe('impossible')
+    expect(sev(evaluateRealism({ driver: { ...WOOFER, frameDiameter: 0.135 } }), 'driver.frame.fit')).toBe('major')
+  })
+
+  it('PR 배제량 < 1 → major, < 1.5 → minor', () => {
+    const base = { driver: WOOFER, box: { Vb: 0.012 } }
+    // 드라이버 132 cm² × 5 mm = 66 cm³
+    expect(sev(evaluateRealism({ ...base, pr: { ...PR, Sd: 0.0132, Xmax: 0.004 } }), 'pr.displacement')).toBe('major')
+    expect(sev(evaluateRealism({ ...base, pr: { ...PR, Sd: 0.0132, Xmax: 0.006 } }), 'pr.displacement')).toBe('minor')
+  })
+
+  it('PR 면밀도', () => {
+    expect(sev(evaluateRealism({ pr: { ...PR, Mmd: 0.005 } }), 'pr.mass.low')).toBe('major')
+  })
+
+  it('포트: 관이 상자보다 큼 → impossible, 안 들어감 → 치수 알면 minor/major', () => {
+    const port = { shape: 'round', diameter: 0.1, length: 1.5 } as const
+    expect(sev(evaluateRealism({ box: { Vb: 0.01 }, port }), 'port.volume')).toBe('impossible')
+    const inner = [0.2, 0.3, 0.25] as const
+    const p40 = { shape: 'round', diameter: 0.05, length: 0.4 } as const
+    expect(sev(evaluateRealism({ box: { Vb: 0.015, innerSize: inner }, port: p40 }), 'port.fit')).toBe('minor')
+    const p80 = { shape: 'round', diameter: 0.05, length: 0.8 } as const
+    expect(sev(evaluateRealism({ box: { Vb: 0.015, innerSize: inner }, port: p80 }), 'port.fit')).toBe('major')
+    // 치수 모름 → 한 단계 약하게
+    expect(sev(evaluateRealism({ box: { Vb: 0.015 }, port: p40 }), 'port.fit')).toBe('info')
+  })
+
+  it('포트 파이프 공명 f1 = c/(2·Leff)', () => {
+    const port = { shape: 'round', diameter: 0.05, length: 0.4 } as const
+    const r = evaluateRealism({ driver: WOOFER, box: { Vb: 0.05 }, port })
+    const f = find(r, 'port.pipe')
+    // Leff = L + (0.6133 + 0.8488)·a (vented.ts 끝단 보정)
+    expect(f?.value).toBeCloseTo(air.c / (2 * (0.4 + (0.6133 + 8 / (3 * Math.PI)) * 0.025)), 6)
+    expect(f?.severity).toBe('minor')
+    // 서브우퍼 (12" 급 Sd 500 cm²) 는 감점 없음
+    const sub = evaluateRealism({ driver: { ...DRIVER_LIBRARY[2].ts, Sd: 0.05 }, box: { Vb: 0.05 }, port })
+    expect(sev(sub, 'port.pipe')).toBe('info')
+  })
+
+  it('포트 속도 > 17 minor, > 34 major', () => {
+    const freqs = new Float64Array([30, 40])
+    const port = { shape: 'round', diameter: 0.05, length: 0.1 } as const
+    const r = (v: number) =>
+      evaluateRealism({ box: { Vb: 0.02 }, port, response: { freqs, portVelocityPeak: new Float64Array([v, 1]) } })
+    expect(find(r(16), 'port.velocity')).toBeUndefined()
+    expect(sev(r(20), 'port.velocity')).toBe('minor')
+    expect(sev(r(40), 'port.velocity')).toBe('major')
+  })
+
+  it('응답 편심: 20 Hz 미만은 무시, 2배 초과 minor', () => {
+    const freqs = new Float64Array([10, 30])
+    const r = (x10: number, x30: number) =>
+      evaluateRealism({ driver: WOOFER, response: { freqs, excursionPeak: new Float64Array([x10, x30]) } })
+    expect(find(r(0.05, 0.004), 'response.excursion')).toBeUndefined()
+    expect(sev(r(0, 0.006), 'response.excursion')).toBe('info')
+    expect(sev(r(0, 0.012), 'response.excursion')).toBe('minor')
+  })
+
+  it('흡음재 밀도: 재질별, 섬유 겹침 → impossible, 벤트 과충전 minor', () => {
+    expect(sev(evaluateRealism({ fill: { material: 'polyester', packingDensity: 30, fraction: 0.5 } }), 'fill.density.high')).toBe('minor')
+    expect(sev(evaluateRealism({ fill: { material: 'polyester', packingDensity: 80, fraction: 0.5 } }), 'fill.density.high')).toBe('major')
+    // 같은 30 kg/m³ 라도 유리섬유는 정상
+    expect(evaluateRealism({ fill: { material: 'fiberglass', packingDensity: 30, fraction: 0.5 } }).findings).toEqual([])
+    expect(sev(evaluateRealism({ fill: { material: 'wool', packingDensity: 900, fraction: 0.5 } }), 'fill.density.impossible')).toBe('impossible')
+    const port = { shape: 'round', diameter: 0.05, length: 0.1 } as const
+    const v = evaluateRealism({ box: { Vb: 0.02 }, port, fill: { material: 'polyester', packingDensity: 10, fraction: 1 } })
+    expect(sev(v, 'fill.fraction.port')).toBe('minor')
+  })
+
+  it('케이블: 크기·틈. 순도·동결은 info (감점 없음)', () => {
+    const base = { material: 'copper', length: 3, area: 2.5e-6, spacing: 6e-3, stranding: { kind: 'solid' } } as const
+    expect(sev(evaluateRealism({ cable: { ...base, area: 0.03e-6 } }), 'cable.area.low')).toBe('major')
+    expect(sev(evaluateRealism({ cable: { ...base, length: 500 } }), 'cable.length.high')).toBe('major')
+    expect(sev(evaluateRealism({ cable: { ...base, spacing: 1.85e-3 } }), 'cable.gap')).toBe('minor')
+    const exotic = evaluateRealism({ cable: { ...base, material: 'ofc', purity: '7N', cryoTreated: true } })
+    expect(exotic.findings.map((f) => f.severity)).toEqual(['info', 'info'])
+    expect(exotic.score).toBe(100)
+    expect(exotic.grade).toBe('현실적')
+  })
+
+  it('앰프 DF: 아주 큼 info, 아주 작음 minor', () => {
+    expect(sev(evaluateRealism({ amp: { dampingFactor: 1e6 } }), 'amp.df.high')).toBe('info')
+    expect(sev(evaluateRealism({ amp: { dampingFactor: 0.2 } }), 'amp.df.low')).toBe('minor')
+    expect(evaluateRealism({ amp: { dampingFactor: 1e6 } }).score).toBe(100)
+  })
+
+  it('잘못된 입력 (0·NaN) 은 throw 없이 건너뜀', () => {
+    const bad: RealismInput = { driver: { ...WOOFER, Fs: 0 }, pr: { ...PR, Cms: Number.NaN }, box: { Vb: 0 } }
+    expect(evaluateRealism(bad).findings).toEqual([])
+  })
+})
+
+describe('보조', () => {
+  it('크기 등급 경계', () => {
+    expect(sizeClass(DRIVER_LIBRARY[1].ts.Sd)).toBe('tweeter')
+    expect(sizeClass(0.0052)).toBe('midrange')
+    expect(sizeClass(0.033)).toBe('woofer') // 10" (유효 지름 20.5 cm)
+    expect(sizeClass(0.05)).toBe('subwoofer')
+  })
+
+  it('규칙 표: common ⊂ plausible', () => {
+    const ranges = [
+      ...Object.values(RULES.driverMass),
+      ...Object.values(RULES.driverFs),
+      ...Object.values(RULES.driverQms),
+      RULES.driverQes,
+      RULES.driverEfficiency,
+      RULES.driverCoil.tau,
+      RULES.driverCoil.Re,
+      RULES.prCms,
+      RULES.prQms,
+      RULES.prMass,
+      RULES.fillDensity.polyester,
+      RULES.fillDensity.wool,
+      RULES.fillDensity.fiberglass,
+      RULES.cableSize.area,
+      RULES.cableSize.length,
+      RULES.cableSize.spacing,
+    ]
+    for (const r of ranges) {
+      expect(r.plausible[0]).toBeLessThanOrEqual(r.common[0])
+      expect(r.plausible[1]).toBeGreaterThanOrEqual(r.common[1])
+    }
+  })
+})
