@@ -114,6 +114,35 @@ describe('내보내기/가져오기', () => {
     expect(importSceneJson(exportScene(out)).ok).toBe(true)
   })
 
+  it('방 가구: 왕복 동일, 모르는 item·정수 아님·0–50 밖·같은 item 중복 거부, 가구 없는 이전 파일도 그대로', () => {
+    const s = applyRoomPreset(TWO_WAY_SEALED, ROOM_PRESETS[0])
+    expect(s.room!.furniture!.length).toBeGreaterThan(0)
+    expect(importSceneJson(exportScene(s))).toEqual({ ok: true, scene: s })
+    // 이전 파일 (furniture 키 없음) → 키 없이 그대로
+    const old = JSON.parse(exportScene(s))
+    delete old.room.furniture
+    const r0 = importSceneJson(JSON.stringify(old))
+    expect(r0.ok && 'furniture' in r0.scene.room!).toBe(false)
+    expect(r0.ok && r0.scene.room!.size).toEqual(s.room!.size)
+    // 0 개 항목·빈 목록도 그대로 읽음
+    const zero = JSON.parse(exportScene(s))
+    zero.room.furniture = [{ item: 'sofa', count: 0 }]
+    const r1 = importSceneJson(JSON.stringify(zero))
+    expect(r1.ok && r1.scene.room!.furniture).toEqual([{ item: 'sofa', count: 0 }])
+    const at = (f: unknown) => {
+      const j = JSON.parse(exportScene(s))
+      j.room.furniture = f
+      return fail(JSON.stringify(j))[0]
+    }
+    expect(at([{ item: 'piano', count: 1 }])).toMatch(/room\.furniture\[0\]\.item/)
+    expect(at([{ item: 'sofa', count: 1.5 }])).toMatch(/room\.furniture\[0\]\.count: 정수/)
+    expect(at([{ item: 'sofa', count: -1 }])).toMatch(/room\.furniture\[0\]\.count: 0 ~ 50/)
+    expect(at([{ item: 'sofa', count: 51 }])).toMatch(/room\.furniture\[0\]\.count: 0 ~ 50/)
+    expect(at([{ item: 'sofa', count: 1 }, { item: 'sofa', count: 2 }])).toMatch(/room\.furniture\[1\]\.item: "sofa" 가 두 번/)
+    expect(at({ item: 'sofa', count: 1 })).toMatch(/room\.furniture: 배열/)
+    expect(at([{ item: 'sofa', count: '2' }])).toMatch(/room\.furniture\[0\]\.count: 숫자/)
+  })
+
   it('알 수 없는 필드는 버리고, __proto__ 키로 프로토타입을 바꾸지 못함', () => {
     const raw = JSON.parse(exportScene(TWO_WAY_SEALED))
     raw.evil = 1

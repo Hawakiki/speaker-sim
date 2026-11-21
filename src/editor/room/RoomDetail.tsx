@@ -8,11 +8,9 @@ import { formatHz } from '../../ui/format'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { EditorChart, type EdBand, type EdMarker, type EdSeries } from '../response/EditorChart'
 import { useSharedResponse, type ResponseStore } from '../response/responseStore'
-import { OTHER_COLOR, TOTAL_COLOR } from '../response/series'
+import { ANECHOIC_COLOR, OTHER_COLOR, TOTAL_COLOR } from '../response/series'
 import type { SpaceMode } from '../response/compute'
 import { ROOM_FACE_LABEL } from './presets'
-
-const ANECHOIC_COLOR = 'var(--text-secondary)'
 const KIND_LABEL = { axial: '축', tangential: '접선', oblique: '사선' } as const
 
 export function RoomDetail(p: { store: ResponseStore; hasRoom: boolean; space: SpaceMode; onSpace: (s: SpaceMode) => void }) {

@@ -19,12 +19,14 @@ import type {
   Enclosure,
   FaceId,
   Mount,
+  RoomFurniture,
   RoomSpec,
   Side,
   SpeakerScene,
   Vec3,
 } from '../scene/types'
 import { validateSceneRefs } from '../scene/validate'
+import { FURNITURE_IDS, FURNITURE_MAX_COUNT } from '../room/furniture'
 import { ROOM_MATERIAL_IDS } from '../room/materials'
 import { ROOM_ORIGIN_LIMIT, ROOM_SIZE_RANGE } from './ops'
 import type { BoxFill, FillMaterial } from '../sim/boxFill'
@@ -349,7 +351,22 @@ function cable(v: unknown, p: string): CableSpec | null {
   return spec
 }
 
-/** 방: 안쪽 치수 1.5–30 m (ops.ROOM_SIZE_RANGE), 원점 ±100 m, 면 6개 재질은 흡음률 표의 id */
+/** 가구 목록: item 은 흡음표의 id, 개수 0–50 정수, 같은 item 은 한 번만 */
+function furniture(v: unknown, p: string): RoomFurniture[] {
+  const seen = new Set<string>()
+  return arr(v, p).map((x, i) => {
+    const q = `${p}[${i}]`
+    const o = obj(x, q)
+    const item = oneOf(o.item, `${q}.item`, FURNITURE_IDS)
+    if (seen.has(item)) throw new Bad(`${q}.item: "${item}" 가 두 번 나옵니다`)
+    seen.add(item)
+    const count = num(o.count, `${q}.count`, 0, FURNITURE_MAX_COUNT)
+    if (!Number.isInteger(count)) throw new Bad(`${q}.count: 정수여야 합니다`)
+    return { item, count }
+  })
+}
+
+/** 방: 안쪽 치수 1.5–30 m (ops.ROOM_SIZE_RANGE), 원점 ±100 m, 면 6개 재질은 흡음률 표의 id, 가구는 없어도 됨 (이전 파일) */
 function room(v: unknown, p: string): RoomSpec {
   const o = obj(v, p)
   const s = obj(o.surfaces, `${p}.surfaces`)
@@ -358,6 +375,7 @@ function room(v: unknown, p: string): RoomSpec {
     size: vec3(o.size, `${p}.size`, ROOM_SIZE_RANGE[0], ROOM_SIZE_RANGE[1]),
     origin: vec3(o.origin, `${p}.origin`, -ROOM_ORIGIN_LIMIT, ROOM_ORIGIN_LIMIT),
     surfaces: { '-x': m('-x'), '+x': m('+x'), '-y': m('-y'), '+y': m('+y'), '-z': m('-z'), '+z': m('+z') },
+    ...(o.furniture !== undefined ? { furniture: furniture(o.furniture, `${p}.furniture`) } : {}),
   }
 }
 

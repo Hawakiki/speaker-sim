@@ -2,7 +2,7 @@
  * 응답 → 차트 시리즈 (순수). 색은 엔티티 (연결체·동축 HF 웨이·액티브 채널) 에 고정한다:
  *   assignSlots 가 연결체 id → 팔레트 칸(0~7)을 기억하고, 지우거나 걸러도 남은 것의 칸은 그대로.
  *   동시에 8개를 넘으면 칸이 없는 것들은 "기타" 하나로 묶는다 (SPL 은 복소 합, 편심·속도는 최댓값).
- * 합계·임피던스처럼 연결체가 아닌 시리즈는 중립색 (TOTAL_COLOR).
+ * 합계·임피던스처럼 연결체가 아닌 시리즈는 중립색 (TOTAL_COLOR). 방 모드의 무향 비교 합계는 회색 점선 (ANECHOIC_COLOR).
  */
 import { HF_WAY_SUFFIX, hfWayId, type SceneResponse } from '../../scene/physics'
 import type { SpeakerScene } from '../../scene/types'
@@ -16,6 +16,8 @@ const MEMORY = 64
 export const slotColor = (slot: number) => `var(--ed-cat-${slot + 1})`
 export const OTHER_COLOR = 'var(--ed-cat-other)'
 export const TOTAL_COLOR = 'var(--ed-total)'
+/** 무향 비교 곡선 (엔티티가 아니라 합계의 다른 가정 — 중립 회색, 점선) */
+export const ANECHOIC_COLOR = 'var(--text-secondary)'
 
 /**
  * 칸 배정. prev = 지금까지의 기억 (지운 id 포함 → 되돌리기 하면 같은 색).
@@ -88,6 +90,8 @@ export interface ResponseView {
   readonly freqs: Float64Array
   /** 합계 + 방사체별 (기타 포함) */
   readonly spl: readonly ViewSeries[]
+  /** 방 모드일 때 무향 (자유 공간 + 배플 회절) 합계 — 비교용 (아니면 null) */
+  readonly anechoic: ViewSeries | null
   readonly impedance: ViewSeries
   /** 위상 [°] (읽기값·표 전용) */
   readonly impedancePhaseDeg: Float64Array
@@ -109,8 +113,13 @@ function maxOf(arrays: readonly Float64Array[], n: number): Float64Array {
   return out
 }
 
-/** 응답 + 그 응답을 만든 장면 + 칸 배정 → 차트 시리즈 */
-export function buildView(scene: SpeakerScene, r: SceneResponse, slots: ReadonlyMap<string, number>): ResponseView {
+/** 응답 + 그 응답을 만든 장면 + 칸 배정 → 차트 시리즈. anechoicDb = 방 모드의 무향 비교 합계 SPL (있으면) */
+export function buildView(
+  scene: SpeakerScene,
+  r: SceneResponse,
+  slots: ReadonlyMap<string, number>,
+  anechoicDb?: Float64Array,
+): ResponseView {
   const n = r.freqs.length
   const slotOf = (id: string) => slots.get(id)
 
@@ -191,6 +200,7 @@ export function buildView(scene: SpeakerScene, r: SceneResponse, slots: Readonly
   return {
     freqs: r.freqs,
     spl,
+    anechoic: anechoicDb ? { key: 'anechoic', label: '무향 (방 없음)', color: ANECHOIC_COLOR, values: anechoicDb } : null,
     impedance: { key: 'z', label: '|Z|', color: TOTAL_COLOR, values: r.impedanceMag },
     impedancePhaseDeg: r.impedancePhase.map((x) => (x * 180) / Math.PI),
     excursion,

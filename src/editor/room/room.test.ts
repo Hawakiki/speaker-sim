@@ -5,8 +5,12 @@ import { STANDARD_AIR } from '../../sim/air'
 import { moveEnclosure, placeRoom, resizeRoom, roomPlacement, setListening, setRoom, setRoomSurface, speakerBounds } from '../ops'
 import { roomProblems, sceneProblems } from '../problems'
 import { computeResponse, effectiveSpace, replyTransfer, responseFreqs } from '../response/compute'
+import { buildView } from '../response/series'
+import type { RoomSpec } from '../../scene/types'
+import { roomAbsorption, roomExtraAbsorption } from '../../room/geometry'
+import { roomRt60 } from '../../room/response'
 import { DEFAULT_PLACEMENT, ROOM_PRESETS } from './presets'
-import { applyRoomPreset } from './roomOps'
+import { applyRoomPreset, clearRoomFurniture, furnitureCount, setRoomFurniture } from './roomOps'
 
 const apartment = ROOM_PRESETS.find((p) => p.id === 'apartment')!
 
@@ -43,6 +47,46 @@ describe('방 연산', () => {
     expect(setRoomSurface(s, '-y', 'carpet').room!.surfaces['-y']).toBe('carpet')
     expect(setRoomSurface(s, '-y', 'woodFloor')).toBe(s)
     expect('room' in setRoom(s, null)).toBe(false)
+  })
+})
+
+describe('방 가구', () => {
+  it('개수 바꾸기: 0 개는 빠지고 순서는 표 순서, 모두 빼면 빈 방 (furniture 키 없음), 범위 밖 거부', () => {
+    const s = applyRoomPreset(TWO_WAY_SEALED, apartment)
+    expect(furnitureCount(s.room!, 'sofa')).toBe(1)
+    const t = setRoomFurniture(s, 'bed', 2)
+    expect(t.room!.furniture!.map((x) => x.item)).toEqual(['sofa', 'armchair', 'bed', 'bookshelf', 'rug', 'person'])
+    expect(setRoomFurniture(t, 'bed', 2)).toBe(t)
+    expect(furnitureCount(setRoomFurniture(t, 'sofa', 0).room!, 'sofa')).toBe(0)
+    expect(setRoomFurniture(t, 'sofa', 0).room!.furniture!.some((x) => x.item === 'sofa')).toBe(false)
+    expect(() => setRoomFurniture(s, 'sofa', 51)).toThrow(/0~50/)
+    expect(() => setRoomFurniture(s, 'sofa', 1.5)).toThrow(/정수/)
+    const empty = clearRoomFurniture(t)
+    expect('furniture' in empty.room!).toBe(false)
+    expect(clearRoomFurniture(empty)).toBe(empty)
+    let u = s
+    for (const x of s.room!.furniture!) u = setRoomFurniture(u, x.item, 0)
+    expect('furniture' in u.room!).toBe(false)
+    // 가구는 치수·배치를 바꿔도 남음
+    expect(resizeRoom(t, [5, 2.5, 6]).room!.furniture).toBe(t.room!.furniture)
+    expect(placeRoom(t, { back: 0.8 }).room!.furniture).toBe(t.room!.furniture)
+  })
+
+  it('프리셋 중역 (500 Hz·1 kHz) Eyring RT60: 가구 넣은 거실 0.5–0.9 s, 작은 방 0.4–0.8 s, 빈 거실 > 1.2 s', () => {
+    // 문헌: 가구 있는 주거 거실 대략 0.4–0.8 s (ISO 10052 기본값 0.5 s, Díaz & Pedrero 2005) — presets.ts 머리 주석
+    const mid = (room: RoomSpec) => {
+      const r = roomRt60(room.size, roomAbsorption(room), STANDARD_AIR.c, roomExtraAbsorption(room))
+      return (r.eyring[3] + r.eyring[4]) / 2
+    }
+    const living = applyRoomPreset(TWO_WAY_SEALED, apartment).room!
+    const small = applyRoomPreset(TWO_WAY_SEALED, ROOM_PRESETS[1]).room!
+    expect(mid(living)).toBeGreaterThan(0.5)
+    expect(mid(living)).toBeLessThan(0.9)
+    expect(mid(small)).toBeGreaterThan(0.4)
+    expect(mid(small)).toBeLessThan(0.8)
+    const bare: RoomSpec = { size: living.size, origin: living.origin, surfaces: living.surfaces }
+    expect(mid(bare)).toBeGreaterThan(1.2)
+    expect(ROOM_PRESETS.find((p) => p.id === 'treated')!.furniture).toEqual([{ item: 'person', count: 1 }])
   })
 })
 
@@ -84,6 +128,19 @@ describe('방 모드 응답 계산', () => {
     const t = replyTransfer(r)
     expect(new Set(t).size).toBe(t.length)
     expect(t).toContain(r.room.anechoicSplDb.buffer)
+  })
+
+  it('응답 보기: 방 모드면 무향 비교 곡선 (= reply.room.anechoicSplDb), 아니면 null', () => {
+    const s = applyRoomPreset(TWO_WAY_SEALED, apartment)
+    const r = computeResponse({ id: 5, scene: s, space: 'room' })
+    if (!r.ok || !r.room) throw new Error('방 결과 없음')
+    const v = buildView(s, r.response, new Map(), r.room.anechoicSplDb)
+    expect(v.anechoic?.values).toBe(r.room.anechoicSplDb)
+    expect(v.anechoic?.key).toBe('anechoic')
+    expect(v.spl.some((x) => x.key === 'anechoic')).toBe(false)
+    const q = computeResponse({ id: 6, scene: s, space: 'halfSpace' })
+    if (!q.ok) throw new Error('계산 실패')
+    expect(buildView(s, q.response, new Map(), q.room?.anechoicSplDb).anechoic).toBeNull()
   })
 
   it('방 밖 청취점: 방 모드는 계산하지 않고, 다른 모드는 계산', () => {
