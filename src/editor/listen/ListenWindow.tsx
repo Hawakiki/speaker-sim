@@ -30,7 +30,7 @@ import { DB } from '../panels/units'
 import type { SpaceMode } from '../response/compute'
 import { createAudioHolder, type ListenAudio } from './audioHolder'
 import { representativeSegment, type IrSet, type ListenMode, type ListenStage } from './compute'
-import type { MeterFrame } from './graph'
+import type { IrData, MeterFrame } from './graph'
 import {
   DIGITAL_SCALE,
   flatPath,
@@ -112,6 +112,8 @@ function spokenTime(s: number): string {
 const db = (g: number) => `${g >= 1 ? '+' : '−'}${Math.abs(20 * Math.log10(g)).toFixed(1)} dB`
 
 const scaled = (ir: Float32Array) => ir.map((v) => v * DIGITAL_SCALE)
+/** 설계 경로 IR: 방 모드면 [왼쪽 귀, 오른쪽 귀] (잔향 꼬리만 다름), 아니면 모노 */
+const setIr = (set: IrSet): IrData => (set.irRight ? [scaled(set.ir), scaled(set.irRight)] : scaled(set.ir))
 
 /** 계기 행 하나 (화면 값) */
 interface MeterRow {
@@ -151,13 +153,13 @@ export function ListenWindow(p: Props) {
   // ---- IR 를 그래프에 (바뀐 것만, 쉬는 컨볼버로 교차 페이드) ----
   useEffect(() => {
     if (!audio || !cur || !flat) return
-    audio.graph.setIr('current', scaled(cur.ir))
+    audio.graph.setIr('current', setIr(cur))
     audio.graph.setIr('flat', scaled(flat.ir))
     if (cur.dry) audio.graph.setIr('dry', scaled(cur.dry.ir))
     else audio.graph.clearIr('dry')
   }, [audio, cur, flat])
   useEffect(() => {
-    if (audio && snapshot) audio.graph.setIr('snapshot', scaled(snapshot.set.ir))
+    if (audio && snapshot) audio.graph.setIr('snapshot', setIr(snapshot.set))
   }, [audio, snapshot])
 
   // ---- 선택·음량 맞춤 ----

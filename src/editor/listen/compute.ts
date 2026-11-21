@@ -60,8 +60,10 @@ export interface AmpSet {
 export interface IrSet {
   readonly fs: number
   readonly n: number
-  /** 청취 위치 음압 IR [Pa/V] */
+  /** 청취 위치 음압 IR [Pa/V] (방 모드면 왼쪽 귀) */
   readonly ir: Float32Array
+  /** 방 모드 오른쪽 귀 IR (잔향 꼬리만 다름, 두 귀 확산음장 상관). 없으면 두 채널 모두 ir */
+  readonly irRight?: Float32Array
   readonly preDelay: number
   readonly tailDb: number
   readonly converged: boolean
@@ -162,6 +164,8 @@ export function computeIr(req: IrRequest, onProgress?: (stage: ListenStage, frac
       const room = sceneRoomImpulse(req.scene, {
         fs: req.fs,
         preDelay: LISTEN_PRE_DELAY,
+        // 두 귀 확산음장 상관을 갖는 꼬리 (같은 모노 꼬리를 두 귀에 넣으면 잔향이 머릿속에 고여 실제보다 울려 들림)
+        earTails: true,
         onProgress: (p) => onProgress?.(p.stage, p.fraction * ROOM_SHARE),
       })
       onProgress?.('anechoic', ROOM_SHARE)
@@ -175,6 +179,7 @@ export function computeIr(req: IrRequest, onProgress?: (stage: ListenStage, frac
         fs: room.fs,
         n: room.lo.n,
         ir,
+        ...(room.irRight ? { irRight: Float32Array.from(room.irRight) } : {}),
         preDelay: room.preDelay,
         // 저역 부분의 원형 겹침 지표 (가장 긴 부분)
         tailDb: room.lo.tailDb,
@@ -247,6 +252,7 @@ export function listenTransfer(r: ListenReply): ArrayBuffer[] {
   if (r.kind === 'progress' || !r.ok) return []
   const s = r.set
   const arrays: (Float32Array | Float64Array)[] = [s.ir, s.power]
+  if (s.irRight) arrays.push(s.irRight)
   if (s.dry) arrays.push(s.dry.ir, s.dry.power)
   for (const m of s.meters) arrays.push(m.ir)
   for (const a of s.amps) arrays.push(a.voltageIr, a.currentIr)

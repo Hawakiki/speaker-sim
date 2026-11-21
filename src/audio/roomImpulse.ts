@@ -77,6 +77,24 @@ export interface RoomImpulseOptions {
   readonly onProgress?: (p: RoomProgress) => void
   /** 부분별 IR 도 돌려줌 (시험·분석용) */
   readonly keepParts?: boolean
+  /**
+   * 오른쪽 귀용 IR 도 만든다 (irRight): 저역 모드·초기 반사는 같고, 늦은 잔향 꼬리만 두 귀 사이 확산음장
+   * 상관 γ(f) = sin(kd)/(kd) (d = INTERAURAL_DISTANCE) 를 갖게 섞는다. 기본 false (한 짝 모노).
+   */
+  readonly earTails?: boolean
+}
+
+/**
+ * 두 귀 사이 실효 거리 [m] (확산음장 상관용). 머리 너비 ≈ 0.15 m 에 머리 둘레로 도는 경로를 더한 대략값.
+ * 머리 그림자는 상관을 더 낮추는데 (Jeub 등 2009 의 두 귀 확산음장 상관 모형), 여기선 자유 공간 두 점 식을 써서
+ * 실제보다 조금 더 상관된 (= 덜 넓게 들리는) 보수적 근사.
+ */
+export const INTERAURAL_DISTANCE = 0.18
+
+/** 확산음장에서 거리 d 인 두 점의 음압 상관 γ = sin(kd)/(kd) (Cook 등 1955) */
+export function diffuseCoherence(f: number, c: number, d: number = INTERAURAL_DISTANCE): number {
+  const x = (2 * Math.PI * f * d) / c
+  return x < 1e-9 ? 1 : Math.sin(x) / x
 }
 
 export interface RoomImpulsePart {
@@ -114,8 +132,15 @@ export interface RoomImpulse {
   readonly maxOrder: number
   readonly seed: number
   readonly ms: number
-  /** keepParts 일 때 부분별 IR (같은 앞 지연) */
-  readonly parts?: { readonly lo: Float64Array; readonly early: Float64Array; readonly tail: Float64Array }
+  /** earTails 일 때 오른쪽 귀 IR (ir = 왼쪽 귀). 꼬리만 다르고 같은 앞 지연 */
+  readonly irRight?: Float64Array
+  /** keepParts 일 때 부분별 IR (같은 앞 지연). tailRight 는 earTails 일 때만 */
+  readonly parts?: {
+    readonly lo: Float64Array
+    readonly early: Float64Array
+    readonly tail: Float64Array
+    readonly tailRight?: Float64Array
+  }
 }
 
 /** 실내 IR 최소 앞 지연 [샘플]: 48 kHz 에서 21 ms (듣기 창의 다른 경로도 이 값 — 시간 정렬) */
@@ -478,51 +503,71 @@ export function roomImpulse(solveAt: SolveAt, room: RoomSpec, listener: Vec3, op
   const nT = Math.min(maxN, Math.max(4096, nextPow2(tailLen + preDelay + 1024)))
   const len = Math.min(tailLen, nT - preDelay - 1024)
   const h = nT / 2
-  const tRe = new Float64Array(h + 1)
-  const tIm = new Float64Array(h + 1)
   const bw = Array.from({ length: h + 1 }, (_, k) => octaveBandWeights((k * fs) / nT))
   const x = new Float64Array(len)
-  bands.forEach((_, b) => {
-    const upper = b < bands.length - 1 ? bands[b + 1] : Infinity
-    if (upper <= fa) return
-    const noise = gaussianNoise(len, (seed * 1000003 + b * 7919) >>> 0)
-    const kd = (3 * Math.LN10) / t60[b]
-    let e2 = 0
-    for (let n = 0; n < len; n++) {
-      const t = n / fs
-      let e = 0
-      if (t >= tStart) {
-        const ramp = t >= tFull ? 1 : 0.5 * (1 - Math.cos((Math.PI * (t - tStart)) / (tFull - tStart)))
-        e = ramp * Math.exp(-kd * (t - tFull))
+  // 대역별 정규화 잡음 × 지수 감쇠의 합 (스펙트럼). 시드가 다르면 서로 상관 없는 꼬리
+  const bandTail = (seedBase: number) => {
+    const tRe = new Float64Array(h + 1)
+    const tIm = new Float64Array(h + 1)
+    bands.forEach((_, b) => {
+      const upper = b < bands.length - 1 ? bands[b + 1] : Infinity
+      if (upper <= fa) return
+      const noise = gaussianNoise(len, (seedBase * 1000003 + b * 7919) >>> 0)
+      const kd = (3 * Math.LN10) / t60[b]
+      let e2 = 0
+      for (let n = 0; n < len; n++) {
+        const t = n / fs
+        let e = 0
+        if (t >= tStart) {
+          const ramp = t >= tFull ? 1 : 0.5 * (1 - Math.cos((Math.PI * (t - tStart)) / (tFull - tStart)))
+          e = ramp * Math.exp(-kd * (t - tFull))
+        }
+        x[n] = e * noise[n]
+        e2 += e * e
       }
-      x[n] = e * noise[n]
-      e2 += e * e
-    }
-    const g = e2 > 0 ? 1 / Math.sqrt(e2) : 0
-    const X = rfft(x, nT)
-    for (let k = 0; k <= h; k++) {
-      const wb = bw[k][b] * g
-      if (wb === 0) continue
-      tRe[k] += wb * X.re[k]
-      tIm[k] += wb * X.im[k]
-    }
-  })
+      const g = e2 > 0 ? 1 / Math.sqrt(e2) : 0
+      const X = rfft(x, nT)
+      for (let k = 0; k <= h; k++) {
+        const wb = bw[k][b] * g
+        if (wb === 0) continue
+        tRe[k] += wb * X.re[k]
+        tIm[k] += wb * X.im[k]
+      }
+    })
+    return { re: tRe, im: tIm }
+  }
+  const A = bandTail(seed)
+  // 오른쪽 귀: R = γA + √(1−γ²)B (A, B 는 같은 에너지 스펙트럼의 무상관 꼬리) → E|R|² = E|A|², 상관 = γ
+  const B = options.earTails ? bandTail((seed + 0x9e3779b9) >>> 0) : null
+  const rRe = B ? new Float64Array(h + 1) : null
+  const rIm = B ? new Float64Array(h + 1) : null
   for (let k = 0; k <= h; k++) {
     const f = (k * fs) / nT
     const w = crossfadeWeight(f, fa, fb)
     const a = f > 0 ? tailWeight(w) * Math.sqrt(logInterp(coarse, lateC, f)) : 0
-    tRe[k] *= a
-    tIm[k] *= a
+    if (B && rRe && rIm) {
+      const g = diffuseCoherence(f, c)
+      const q = Math.sqrt(Math.max(0, 1 - g * g))
+      rRe[k] = a * (g * A.re[k] + q * B.re[k])
+      rIm[k] = a * (g * A.im[k] + q * B.im[k])
+    }
+    A.re[k] *= a
+    A.im[k] *= a
   }
-  const tailIr = trimImpulse(spectrumToIr({ re: tRe, im: tIm }, nT, fs, preDelay), preDelay + 64)
+  const tailIr = trimImpulse(spectrumToIr(A, nT, fs, preDelay), preDelay + 64)
+  const tailRightIr = rRe && rIm ? trimImpulse(spectrumToIr({ re: rRe, im: rIm }, nT, fs, preDelay), preDelay + 64) : null
   const tailMs = now() - tt
 
   // ---- 합치기 ----
   progress({ stage: 'mix', fraction: W_LO + W_EARLY + W_TAIL })
-  const total = Math.max(lo.ir.length, early.ir.length, tailIr.length)
-  const sum = new Float64Array(total)
-  for (const part of [lo.ir, early.ir, tailIr]) for (let i = 0; i < part.length; i++) sum[i] += part[i]
-  const ir = trimImpulse(sum, preDelay + 64)
+  const mix = (tail: Float64Array) => {
+    const total = Math.max(lo.ir.length, early.ir.length, tail.length)
+    const sum = new Float64Array(total)
+    for (const part of [lo.ir, early.ir, tail]) for (let i = 0; i < part.length; i++) sum[i] += part[i]
+    return trimImpulse(sum, preDelay + 64)
+  }
+  const ir = mix(tailIr)
+  const irRight = tailRightIr ? mix(tailRightIr) : null
   progress({ stage: 'mix', fraction: 1 })
 
   return {
@@ -557,7 +602,10 @@ export function roomImpulse(solveAt: SolveAt, room: RoomSpec, listener: Vec3, op
     maxOrder,
     seed,
     ms: now() - t0,
-    ...(options.keepParts ? { parts: { lo: lo.ir, early: early.ir, tail: tailIr } } : {}),
+    ...(irRight ? { irRight } : {}),
+    ...(options.keepParts
+      ? { parts: { lo: lo.ir, early: early.ir, tail: tailIr, ...(tailRightIr ? { tailRight: tailRightIr } : {}) } }
+      : {}),
   }
 }
 
@@ -585,5 +633,6 @@ export function sceneRoomImpulse(
   const r = roomImpulse((f) => solveScene(scene, f, STANDARD_AIR), scene.room, options.listener ?? scene.listening.position, options)
   const vg = scene.drive.voltage
   const ir = r.ir.map((v) => v / vg)
-  return { ...r, ir, passbandPa: passbandLevel(ir, r.fs) }
+  const irRight = r.irRight?.map((v) => v / vg)
+  return { ...r, ir, ...(irRight ? { irRight } : {}), passbandPa: passbandLevel(ir, r.fs) }
 }
