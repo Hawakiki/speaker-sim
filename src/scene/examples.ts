@@ -243,24 +243,29 @@ export const XO_CAP_ESR = 0.02
  * 목표: 기본 청취점 (트위터 축, 1 m) 에서 음향 교차 ≈ 2 kHz, 교차점에서 두 웨이가 각각 −6 dB·같은 위상
  * (음향 Linkwitz-Riley 2차처럼 합이 평탄). 전기 필터만 LR2 로 맞추면 안 되는 이유:
  *   - 우퍼 음향 = 전기 로우패스 × 보이스코일 Le 극 (Re/(2π·Le) = 5.6/(2π·0.45 mH) ≈ 1.98 kHz, 1차)
- *     × 종이 콘 브레이크업 (≈ 2.1 kHz, 감쇠가 커서 봉우리 대신 바깥 절반이 서서히 분리 → 위로 ≈ −5 dB, 위상 지연)
+ *     × 종이 콘 브레이크업 (동심 링 모델: ≈ 2.3 kHz 에 +3.9 dB 혹, 그 위로 가파른 하락 (10 kHz −16 dB), 위상 지연)
  *   - 트위터 음향 = 전기 하이패스 × 자기 2차 고역 (Fs 650 Hz, Qts 0.55 → 교차 부근 위상 앞섬)
  *   - 경로차: 우퍼 음향 중심이 3.7 cm 멀다 (108 µs, 2 kHz 에서 약 −78°)
  * 그래서 전기 차단은 음향 목표에 맞춰 비대칭으로 둔다 (드라이버 자체 롤오프 포함, 1/12 oct 격자 탐색으로 고름):
- *   우퍼: Linkwitz-Riley 2차 로우패스 2.7 kHz (R = 우퍼 Re) + Zobel (Rz = Re, Cz = Le/Re² → 필터가 보는 부하 = Re)
- *   트위터: Butterworth 2차 하이패스 2.5 kHz (R = 트위터 Re) + L-pad 6 dB
- *     (L-pad = 맨몸 감도 차: 2.83 V 에서 트위터 고원 ≈ 95 dB, 우퍼 ≈ 89 dB)
+ *   우퍼: Linkwitz-Riley 2차 로우패스 2.0 kHz (R = 우퍼 Re) + Zobel (Rz = Re, Cz = Le/Re² → 필터가 보는 부하 = Re)
+ *   트위터: Butterworth 2차 하이패스 2.3 kHz (R = 트위터 Re) + L-pad 5.5 dB
+ *     (L-pad ≈ 맨몸 감도 차: 2.83 V 에서 트위터 고원 ≈ 95 dB, 우퍼 ≈ 89 dB; 우퍼 브레이크업 혹을 감안해 0.5 dB 덜 깎음)
  *   극성: 둘 다 정상 (+). 트위터를 반전하면 교차점에 깊은 노치가 생긴다.
  * 재질 도입 전 설계 (우퍼 BW2 2.7 kHz, 트위터 BW2 3.3 kHz, 교차 ≈ 2.47 kHz) 는 강체 피스톤에서 ±0.5 dB 였지만
  *   종이 콘 브레이크업이 교차 바로 아래에 오자 폭 ≈ 3.5 dB (교차 위상차 ≈ +40°, 3.2 kHz 골) 로 무너졌다
  *   → 교차를 브레이크업 아래쪽으로 내리고 우퍼를 LR2 로 바꿔 다시 맞춤 (트위터 편심 ≈ 0.017 mm ≪ Xmax 0.3 mm).
- * 결과 (halfSpace, physics.test 가 고정): 200 Hz–15 kHz 최대−최소 ≈ 1.3 dB (≈ ±0.7 dB),
- *   음향 교차 ≈ 1.99 kHz 에서 두 웨이 위상차 ≈ −6°, 트위터 반전 시 ≈ 28 dB 노치.
- *   freeSpace + 배플 회절: 배플 스텝 (저역 최대 −6 dB) 때문에 같은 범위 폭 ≈ 7.0 dB — 배플 스텝 보정은 넣지 않았다.
+ * 브레이크업이 2질량 → 동심 링 모델로 바뀌자 (종이 콘 2.3 kHz 혹 + 가파른 하락) 같은 설계가 폭 ≈ 4.2 dB, 교차 2.34 kHz
+ *   로 밀려 다시 탐색 (우퍼 fc 1.5–2.6 kHz, 트위터 fc 1.8–3.0 kHz, L-pad 5–7.5 dB, 100 Hz·0.5 dB 격자, 우퍼 RLC 노치도
+ *   시도): 교차 1.85–2.15 kHz 안에서 최소 폭 ≈ 3.0–3.2 dB — 2차 수동망으로는 혹 (2 kHz +2 dB) 과 그 위 골 (3.3 kHz) 이 남는다.
+ *   고른 값: 우퍼 fc 는 실제 교차와 거의 같고 트위터 fc 만 1/4 옥타브 위 (두 직렬 LC 공진을 떼어 둬서 에디터의
+ *   앰프 부하 원인 진단이 한 후보로 나옴. 같은 fc 2.3/2.3 kHz 는 폭 3.14 dB 로 비슷하지만 두 공진이 겹친다).
+ * 결과 (halfSpace, physics.test 가 고정): 200 Hz–15 kHz 최대−최소 ≈ 3.17 dB (≈ ±1.6 dB),
+ *   음향 교차 ≈ 1.93 kHz 에서 두 웨이 위상차 ≈ +2°, 트위터 반전 시 ≈ 39 dB 노치.
+ *   freeSpace + 배플 회절: 배플 스텝 (저역 최대 −6 dB) 때문에 같은 범위 폭 ≈ 8.0 dB — 배플 스텝 보정은 넣지 않았다.
  */
 export const TWO_WAY_DESIGN = {
-  woofer: { alignment: 'linkwitz-riley', order: 2, fc: 2700, zobel: true },
-  tweeter: { alignment: 'butterworth', order: 2, fc: 2500, lpadDb: 6 },
+  woofer: { alignment: 'linkwitz-riley', order: 2, fc: 2000, zobel: true },
+  tweeter: { alignment: 'butterworth', order: 2, fc: 2300, lpadDb: 5.5 },
 } as const
 
 /** TWO_WAY_DESIGN → 크로스오버 소자 (노드: 우퍼 w+, Zobel 중간 wz, 트위터 하이패스 출력 t1, L-pad 뒤 t+) */
