@@ -215,6 +215,7 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
   const sel = p.selected ? p.colors.select : null
   let body: ReactNode = null
   let outline = 0.05
+  let rectOutline: readonly [number, number] | null = null
   if (c.kind === 'driver') {
     const m = p.models.find((x) => x.id === c.modelId)
     if (m) {
@@ -223,10 +224,8 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
     }
   } else if (c.kind === 'port') {
     body = <PortBody connector={c} colors={p.colors} glow={sel} />
-    outline =
-      c.crossSection.shape === 'round'
-        ? c.crossSection.diameter / 2
-        : Math.hypot(c.crossSection.width, c.crossSection.height) / 2
+    if (c.crossSection.shape === 'round') outline = c.crossSection.diameter / 2
+    else rectOutline = [c.crossSection.width / 2 + 0.008, c.crossSection.height / 2 + 0.008]
   } else {
     body = <PrBody Sd={c.Sd} frameDiameter={c.frameDiameter} colors={p.colors} glow={sel} />
     outline = c.frameDiameter / 2
@@ -247,7 +246,8 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
       }}
     >
       {body}
-      {p.selected && (
+      {p.selected && rectOutline && <RectOutline hu={rectOutline[0]} hv={rectOutline[1]} color={p.colors.select} />}
+      {p.selected && !rectOutline && (
         <mesh position={[0, 0, 0.004]} raycast={noRaycast}>
           <ringGeometry args={[outline * 1.04, outline * 1.04 + 0.004, 64]} />
           <meshBasicMaterial color={p.colors.select} side={DoubleSide} depthTest={false} transparent />
@@ -256,6 +256,27 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
     </group>
   )
 })
+
+/** 사각 포트 선택 윤곽 (u = 폭, v = 높이 — geometry.footprint 와 같은 축) */
+function RectOutline(p: { hu: number; hv: number; color: string }) {
+  const w = 0.004
+  const bars: [number, number, number, number][] = [
+    [0, p.hv + w / 2, 2 * p.hu + 2 * w, w],
+    [0, -p.hv - w / 2, 2 * p.hu + 2 * w, w],
+    [p.hu + w / 2, 0, w, 2 * p.hv],
+    [-p.hu - w / 2, 0, w, 2 * p.hv],
+  ]
+  return (
+    <group position={[0, 0, 0.004]}>
+      {bars.map(([x, y, bw, bh], i) => (
+        <mesh key={i} position={[x, y, 0]} raycast={noRaycast}>
+          <planeGeometry args={[bw, bh]} />
+          <meshBasicMaterial color={p.color} side={DoubleSide} depthTest={false} transparent />
+        </mesh>
+      ))}
+    </group>
+  )
+}
 
 const ROT_X_NEG = [-Math.PI / 2, 0, 0] as const
 const ROT_X_POS = [Math.PI / 2, 0, 0] as const
@@ -284,6 +305,8 @@ function DriverBody(p: { model: DriverModel; reversed: boolean; colors: EditorCo
   const magLen = depth * (isDome ? 0.7 : 0.38)
   const basketLen = Math.max(0.002, depth - magLen)
   const coneDepth = isDome ? 0 : Math.min(depth * 0.45, rC * 0.55)
+  // 동축 HF 돔 반경 (진동판 Sd 로), LF 콘 반경의 45 % 를 넘지 않게
+  const hfR = p.model.coaxial ? Math.min(Math.sqrt(p.model.coaxial.ts.Sd / Math.PI), rC * 0.45) : 0
   const c = p.colors
   return (
     <group>
@@ -314,10 +337,24 @@ function DriverBody(p: { model: DriverModel; reversed: boolean; colors: EditorCo
               <ringGeometry args={[rC * 0.55, rC * 0.6, 48]} />
               <Mat color={c.frame} glow={p.glow} rough={0.7} />
             </mesh>
-            <mesh position={[0, 0, 0.0018]} rotation={ROT_X_POS} scale={[1, 0.35, 1]}>
-              <sphereGeometry args={[rC * 0.28, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
-              <Mat color={c.cone} glow={p.glow} rough={0.5} />
-            </mesh>
+            {hfR > 0 ? (
+              <>
+                {/* 동축 HF: LF 콘 중심의 돔 + 둘레 링 (웨이브가이드 목) */}
+                <mesh position={[0, 0, 0.0018]}>
+                  <ringGeometry args={[hfR, hfR * 1.35, 40]} />
+                  <Mat color={c.frame} glow={p.glow} metal={0.5} rough={0.4} side />
+                </mesh>
+                <mesh position={[0, 0, 0.002]} rotation={ROT_X_POS} scale={[1, 0.6, 1]}>
+                  <sphereGeometry args={[hfR, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
+                  <Mat color={c.dome} glow={p.glow} metal={0.3} rough={0.35} />
+                </mesh>
+              </>
+            ) : (
+              <mesh position={[0, 0, 0.0018]} rotation={ROT_X_POS} scale={[1, 0.35, 1]}>
+                <sphereGeometry args={[rC * 0.28, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+                <Mat color={c.cone} glow={p.glow} rough={0.5} />
+              </mesh>
+            )}
             <mesh position={[0, 0, -coneDepth / 2]} rotation={ROT_X_NEG}>
               <coneGeometry args={[rC, coneDepth, 48, 1, true]} />
               <Mat color={c.cone} glow={p.glow} rough={0.8} side />

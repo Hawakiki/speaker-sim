@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXAMPLE_SCENES, TWO_WAY_SEALED } from '../../scene/examples'
+import { EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../../scene/examples'
 import { simulateScene } from '../../scene/physics'
 import type { SpeakerScene } from '../../scene/types'
 import { STANDARD_AIR } from '../../sim/air'
@@ -114,6 +114,56 @@ describe('차트 시리즈', () => {
     expect(v.excursion.find((x) => x.key === 'other')?.label).toBe('기타 1개 (최대)')
   })
 })
+
+describe('동축 · 액티브 시리즈 (숨은 우퍼 예제)', () => {
+  const f = responseFreqs()
+  const s = HIDDEN_WOOFER_COAX
+  const r = simulateScene(s, f, STANDARD_AIR)
+  const slots = assignSlots(new Map(), colorIds(s))
+  const v = buildView(s, r, slots)
+
+  it('색 엔티티: 연결체 + 동축 HF (LF 바로 뒤) + 채널, 8칸 안', () => {
+    expect(colorIds(s)).toEqual(['coax', 'coax#hf', 'woofer1', 'woofer2', 'slotPort', 'chW', 'chL', 'chH'])
+    expect(new Set(colorIds(s).map((id) => slots.get(id))).size).toBe(8)
+  })
+
+  it('SPL: 합계 + 동축 LF·HF (같은 연결체·같은 면이라도 key 가 다름) + 슬롯 (숨은 우퍼는 슬롯으로만 방사)', () => {
+    expect(v.spl.map((x) => x.label)).toEqual(['합계', '동축 유닛 LF', '동축 유닛 HF', '슬롯'])
+    // 편심은 웨이 4개 (동축 LF, 동축 HF, 우퍼 2)
+    expect(v.excursion.map((x) => x.label)).toEqual(['동축 유닛 LF', '동축 유닛 HF', '숨은 우퍼 1', '숨은 우퍼 2'])
+    expect(new Set(v.spl.map((x) => x.key)).size).toBe(v.spl.length)
+    expect(v.spl[2].color).toBe(slotColor(1))
+    expect(v.spl[2].values).toBe(r.radiators.find((x) => x.wayId === 'coax#hf')?.splDb)
+  })
+
+  it('편심: HF 는 자기 Xmax (0.2 mm) 기준, 채널: 임피던스·전달 (dB = 20·log10(V/Vg))', () => {
+    const hf = v.excursion.find((x) => x.key === 'coax#hf')
+    expect(hf?.label).toBe('동축 유닛 HF')
+    expect(hf?.values[100]).toBeCloseTo((100 * r.drivers['coax#hf'].excursionPeak[100]) / 0.0002, 9)
+    expect(v.channelImpedance.map((x) => [x.label, x.color])).toEqual([
+      ['우퍼', slotColor(5)],
+      ['동축 LF', slotColor(6)],
+      ['동축 HF', slotColor(7)],
+    ])
+    expect(v.channelImpedance[2].values).toBe(r.channels.chH.impedanceMag)
+    expect(v.channelGain[1].values[50]).toBeCloseTo(20 * Math.log10(r.channels.chL.outputVoltage[50] / 2.83), 12)
+    // 패시브 장면은 채널 시리즈 없음
+    expect(view2way().channelImpedance).toEqual([])
+  })
+
+  it('작업 스레드로 넘길 버퍼에 채널 배열 포함', () => {
+    const rep = computeResponse({ id: 9, scene: s, space: 'halfSpace' })
+    expect(rep.ok).toBe(true)
+    if (!rep.ok) return
+    const t = replyTransfer(rep)
+    for (const c of Object.values(rep.response.channels)) expect(t).toContain(c.outputVoltage.buffer)
+    expect(new Set(t).size).toBe(t.length)
+  })
+})
+
+function view2way() {
+  return buildView(TWO_WAY_SEALED, simulateScene(TWO_WAY_SEALED, responseFreqs(), STANDARD_AIR), new Map())
+}
 
 describe('청취 위치 극좌표', () => {
   it('왕복 + 0° = 정면 (+z), 90° = 오른쪽 (+x)', () => {

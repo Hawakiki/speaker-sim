@@ -9,7 +9,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useLatest } from '../useLatest'
 import { Box3, Raycaster, Vector2, Vector3, type Group } from 'three'
-import { chamberVolume, faceFrame, footprintRadius, localToWorld, mountFrame, mountPose } from '../../scene/geometry'
+import { chamberVolume, faceFrame, footprint, footprintHalfSpan, localToWorld, mountFrame, mountPose } from '../../scene/geometry'
 import type { Connector, FaceId, SpeakerScene, Vec3 } from '../../scene/types'
 import { FACE_LABEL, FINE_SNAP, SNAP, type Selection } from '../model'
 import { moveConnector, moveEnclosure, remountConnector, resizeFace, setEnclosureYaw, snap } from '../ops'
@@ -470,7 +470,8 @@ function labelPos(scene: SpeakerScene, c: Connector): Vec3 {
   const pose = mountPose(scene, c)
   let r = 0.05
   try {
-    r = footprintRadius(scene, c)
+    // 라벨은 v (위) 방향으로 차지 영역 바로 위 — 사각 포트는 높이/2
+    r = footprintHalfSpan(footprint(scene, c))[1]
   } catch {
     // 모델 없음
   }
@@ -499,13 +500,14 @@ function selectionBox(scene: SpeakerScene, sel: Selection): Box3 | null {
   const c = scene.connectors.find((x) => x.id === sel.id)
   if (!c) return null
   const pose = mountPose(scene, c)
-  let r = 0.05
+  let span: readonly [number, number] = [0.05, 0.05]
   try {
-    r = footprintRadius(scene, c)
+    span = footprintHalfSpan(footprint(scene, c))
   } catch {
     // 모델 없음
   }
   const center = new Vector3(...pose.position)
+  const r = Math.max(span[0], span[1])
   return new Box3().setFromCenterAndSize(center, new Vector3(r * 3, r * 3, r * 3))
 }
 

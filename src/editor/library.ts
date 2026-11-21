@@ -26,8 +26,10 @@ export const LIBRARY: readonly LibraryItem[] = [
     (m): LibraryItem => ({
       id: `driver:${m.id}`,
       label: m.name,
-      detail: `프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · Sd ${Math.round(m.ts.Sd * 1e4)} cm²`,
-      help: 'libDriver',
+      detail: m.coaxial
+        ? `동축 LF+HF · 프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · 뒤 밀폐`
+        : `프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · Sd ${Math.round(m.ts.Sd * 1e4)} cm²${m.sealedRear ? ' · 뒤 밀폐' : ''}`,
+      help: m.coaxial ? 'libCoax' : 'libDriver',
       kind: 'connector',
       template: { kind: 'driver', modelId: m.id },
     }),

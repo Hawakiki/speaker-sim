@@ -8,17 +8,22 @@
 import { DRIVER_LIBRARY } from '../scene/examples'
 import {
   add,
+  cellBounds,
   dividerFrame,
   dot,
   faceFrame,
-  footprintRadius,
+  footprint,
+  footprintHalfSpan,
+  footprintsOverlap,
   innerSize,
+  localToWorld,
   mountFrame,
   mountPose,
   rotateYaw,
   scale,
   worldToLocal,
   type Box3,
+  type Footprint,
   type Frame,
 } from '../scene/geometry'
 import type {
@@ -54,7 +59,7 @@ export const WALL_RANGE = [0.003, 0.05] as const
 // id · 작은 유틸
 // ---------------------------------------------------------------------------
 
-/** 장면 안 모든 id (상자·칸막이·챔버·연결체·크로스오버 소자) */
+/** 장면 안 모든 id (상자·칸막이·챔버·연결체·크로스오버 소자·앰프 채널) */
 export function allIds(scene: SpeakerScene): Set<string> {
   const ids = new Set<string>()
   for (const e of scene.enclosures) {
@@ -64,6 +69,7 @@ export function allIds(scene: SpeakerScene): Set<string> {
   for (const c of scene.chambers) ids.add(c.id)
   for (const c of scene.connectors) ids.add(c.id)
   for (const p of scene.network.parts) ids.add(p.id)
+  for (const ch of scene.network.channels ?? []) ids.add(ch.id)
   return ids
 }
 
@@ -270,18 +276,25 @@ export function rebuildChambers(before: SpeakerScene, after: SpeakerScene, enclo
 // 배치 clamp · 빈 자리 찾기
 // ---------------------------------------------------------------------------
 
-function radiusOf(scene: SpeakerScene, c: Connector): number {
+/** 장착면 위 차지 영역 (사각 포트는 사각형). 모델이 없으면 반경 0 원 */
+export function footprintOf(scene: SpeakerScene, c: Connector): Footprint {
   try {
-    return footprintRadius(scene, c)
+    return footprint(scene, c)
   } catch {
-    return 0
+    return { kind: 'circle', r: 0 }
   }
 }
 
-/** uv 를 면 범위 안으로 (차지 반경 포함). 면보다 크면 0 */
-export function clampUv(frame: Frame, r: number, uv: UV): [number, number] {
-  const hu = Math.max(0, frame.halfExtents[0] - r)
-  const hv = Math.max(0, frame.halfExtents[1] - r)
+/** 차지 영역 지정: 반경 (원) 또는 Footprint */
+export type Extent = number | Footprint
+
+const toFootprint = (x: Extent): Footprint => (typeof x === 'number' ? { kind: 'circle', r: x } : x)
+
+/** uv 를 면 범위 안으로 (차지 영역 u·v 반폭 포함). 면보다 크면 0 */
+export function clampUv(frame: Frame, extent: Extent, uv: UV): [number, number] {
+  const [su, sv] = footprintHalfSpan(toFootprint(extent))
+  const hu = Math.max(0, frame.halfExtents[0] - su)
+  const hv = Math.max(0, frame.halfExtents[1] - sv)
   return [clamp(uv[0], -hu, hu), clamp(uv[1], -hv, hv)]
 }
 
@@ -302,37 +315,44 @@ function dividerBands(e: Enclosure, t: MountTarget): { ku: number; kv: number; c
   return e.dividers.map((d) => ({ ku, kv, c: -L / 2 + d.at * L, half: d.thickness / 2 }))
 }
 
-/** 같은 자리의 다른 연결체와 겹치지 않는 가장 가까운 uv (격자 step 위). 없으면 null */
+/**
+ * 같은 자리의 다른 연결체와 겹치지 않는 가장 가까운 uv (격자 step 위). 없으면 null.
+ * 겹침은 geometry.footprintsOverlap (사각 포트는 사각형) 과 같은 판정, 칸막이 띠는 그 방향 반폭으로 피한다.
+ */
 export function findFreeSpot(
   scene: SpeakerScene,
   target: MountTarget,
-  r: number,
+  extent: Extent,
   uv: UV,
   excludeId?: string,
   step = 0.01,
 ): [number, number] | null {
+  const fp = toFootprint(extent)
+  const [su, sv] = footprintHalfSpan(fp)
   const f = targetFrame(scene, target)
   const key = targetKey(target)
   const others = scene.connectors
     .filter((c) => c.id !== excludeId && targetKey(targetOf(c.mount)) === key)
-    .map((c) => ({ uv: c.mount.uv, r: radiusOf(scene, c) }))
-  const hu = f.halfExtents[0] - r
-  const hv = f.halfExtents[1] - r
+    .map((c) => ({ uv: c.mount.uv, fp: footprintOf(scene, c) }))
+  const hu = f.halfExtents[0] - su
+  const hv = f.halfExtents[1] - sv
   if (hu < -1e-9 || hv < -1e-9) return null
   const bands = dividerBands(findEnclosure(scene, target.enclosureId), target)
+  // 띠 방향 반폭: ku, kv 는 축 성분 (0 또는 ±1) 이라 한쪽만 0 이 아님
+  const span = (b: { ku: number; kv: number }) => Math.abs(b.ku) * su + Math.abs(b.kv) * sv
   const free = (p: UV) =>
     Math.abs(p[0]) <= hu + 1e-9 &&
     Math.abs(p[1]) <= hv + 1e-9 &&
-    others.every((o) => Math.hypot(o.uv[0] - p[0], o.uv[1] - p[1]) >= o.r + r - 1e-9) &&
-    bands.every((b) => Math.abs(b.ku * p[0] + b.kv * p[1] - b.c) >= b.half + r - 1e-9)
-  const start = clampUv(f, r, uv)
+    others.every((o) => !footprintsOverlap(o.fp, fp, o.uv[0] - p[0], o.uv[1] - p[1])) &&
+    bands.every((b) => Math.abs(b.ku * p[0] + b.kv * p[1] - b.c) >= b.half + span(b) - 1e-9)
+  const start = clampUv(f, fp, uv)
   if (free(start)) return start
   const rings = Math.ceil((2 * Math.max(hu, hv)) / step) + 1
   for (let k = 1; k <= rings; k++) {
     const cand: [number, number][] = []
     for (let i = -k; i <= k; i++)
       for (const j of Math.abs(i) === k ? Array.from({ length: 2 * k + 1 }, (_, n) => n - k) : [-k, k])
-        cand.push(clampUv(f, r, [snap(start[0] + i * step, 1e-6), snap(start[1] + j * step, 1e-6)]))
+        cand.push(clampUv(f, fp, [snap(start[0] + i * step, 1e-6), snap(start[1] + j * step, 1e-6)]))
     cand.sort((a, b) => Math.hypot(a[0] - start[0], a[1] - start[1]) - Math.hypot(b[0] - start[0], b[1] - start[1]))
     const hit = cand.find(free)
     if (hit) return hit
@@ -345,7 +365,7 @@ function reclampConnectors(scene: SpeakerScene, enclosureId: string): SpeakerSce
   let changed = false
   const connectors = scene.connectors.map((c) => {
     if (c.mount.enclosureId !== enclosureId) return c
-    const uv = clampUv(mountFrame(scene, c), radiusOf(scene, c), c.mount.uv)
+    const uv = clampUv(mountFrame(scene, c), footprintOf(scene, c), c.mount.uv)
     if (uv[0] === c.mount.uv[0] && uv[1] === c.mount.uv[1]) return c
     changed = true
     return { ...c, mount: { ...c.mount, uv } }
@@ -443,7 +463,8 @@ export function minOuterSize(e: Enclosure, axis: Axis): number {
 
 /**
  * 상자 한 축 크기 변경. anchor: 'center' = 중심 고정, '+'/'-' = 그 쪽 면 고정 (반대 면을 끈 것).
- * 연결체는 월드 위치를 최대한 유지하도록 uv 를 다시 투영하고 면 안으로 clamp. 칸막이는 at 비율 유지.
+ * 연결체는 월드 위치를 최대한 유지하도록 uv 를 다시 투영하고 면 안으로 clamp. 칸막이는 at 비율 유지
+ * (칸막이 축으로 늘리면 바깥면 부품은 자기 칸 안 비율 위치 유지).
  */
 export function resizeEnclosure(
   scene: SpeakerScene,
@@ -466,13 +487,32 @@ export function resizeEnclosure(
   const ne: Enclosure = { ...e, size, position: add(e.position, dw) }
   let next = replaceEnclosure(scene, ne)
 
-  // 연결체 월드 위치 유지 → 새 평면에 투영
+  // 연결체 월드 위치 유지 → 새 평면에 투영.
+  // 단, 칸막이 축으로 늘리면 칸막이도 비율대로 움직이므로 바깥면 부품은 "자기 칸 안의 비율 위치" 를 유지한다
+  // (얇은 칸 앞 슬롯이 칸막이에 걸리거나 옆 칸으로 넘어가지 않게)
+  const inCell = axisOf(e) === axis
   const connectors = next.connectors.map((c) => {
     if (c.mount.enclosureId !== id) return c
-    const p = mountPose(scene, c).position
+    let p = mountPose(scene, c).position
+    if (inCell && c.mount.kind === 'face') {
+      const pl = [...worldToLocal(e, p)] as [number, number, number]
+      try {
+        const cell = cellOfPoint(e, pl)
+        const ob = cellBounds(e, cell)
+        const nb = cellBounds(ne, cell)
+        const span = ob.max[axis] - ob.min[axis]
+        if (span > 0) {
+          const frac = (pl[axis] - ob.min[axis]) / span
+          if (frac >= 0 && frac <= 1) pl[axis] = nb.min[axis] + frac * (nb.max[axis] - nb.min[axis])
+          p = localToWorld(ne, pl)
+        }
+      } catch {
+        // 칸 계산 불가 (칸막이 겹침 등) → 월드 위치 유지
+      }
+    }
     const f = mountFrame(next, c)
     const d: Vec3 = [p[0] - f.center[0], p[1] - f.center[1], p[2] - f.center[2]]
-    const uv = clampUv(f, radiusOf(next, c), [Number(dot(d, f.u).toFixed(9)), Number(dot(d, f.v).toFixed(9))])
+    const uv = clampUv(f, footprintOf(next, c), [Number(dot(d, f.u).toFixed(9)), Number(dot(d, f.v).toFixed(9))])
     return uv[0] === c.mount.uv[0] && uv[1] === c.mount.uv[1] ? c : { ...c, mount: { ...c.mount, uv } }
   })
   next = { ...next, connectors }
@@ -689,10 +729,21 @@ function pruneModels(scene: SpeakerScene): SpeakerScene {
   return models.length === scene.driverModels.length ? scene : { ...scene, driverModels: models }
 }
 
-function nameWithNumber(scene: SpeakerScene, base: string): string {
+/**
+ * 장면 안에서 겹치지 않는 이름. 끝의 " 번호" 는 떼고 같은 줄기의 다음 번호를 붙인다
+ * ("우퍼 2" 복제 → "우퍼 3", "우퍼 2 2" 처럼 쌓이지 않음). 줄기 그대로가 비어 있으면 그대로.
+ */
+export function nameWithNumber(scene: SpeakerScene, base: string): string {
   const names = new Set(scene.connectors.map((c) => c.name))
   if (!names.has(base)) return base
-  for (let k = 2; ; k++) if (!names.has(`${base} ${k}`)) return `${base} ${k}`
+  const stem = base.replace(/(?:\s+\d+)+$/, '') || base
+  let max = 1
+  const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+(\\d+))?$`)
+  for (const n of names) {
+    const m = re.exec(n)
+    if (m) max = Math.max(max, m[1] ? Number(m[1]) : 1)
+  }
+  for (let k = max + 1; ; k++) if (!names.has(`${stem} ${k}`)) return `${stem} ${k}`
 }
 
 export interface AddConnectorArgs {
@@ -708,8 +759,42 @@ export interface AddConnectorArgs {
   readonly avoidOverlap?: boolean
 }
 
+/** 드라이버 단자 쌍 전부 (동축이면 LF, HF) */
+export function terminalPairs(c: Connector): { readonly plus: string; readonly minus: string }[] {
+  return c.kind === 'driver' ? [c.terminals, ...(c.hfTerminals ? [c.hfTerminals] : [])] : []
+}
+
 /**
- * 연결체 추가. 양면은 기하에서 자동 결정, 드라이버는 앰프에 병렬 (+ = ampNode, − = gnd).
+ * 새 드라이버 웨이 n개를 이을 + 노드.
+ *   패시브: 모두 앰프 노드 (병렬)
+ *   액티브: 아직 아무 단자도 안 단 채널 노드 (채널 순서) 부터, 모자라면 첫 채널 노드 (나중에 고를 수 있음)
+ */
+export function defaultDriveNodes(scene: SpeakerScene, n: number): string[] {
+  const channels = scene.network.channels ?? []
+  if (channels.length === 0) return Array.from({ length: n }, () => scene.network.ampNode)
+  const used = new Set(scene.connectors.flatMap((c) => terminalPairs(c).flatMap((t) => [t.plus, t.minus])))
+  const free = channels.map((ch) => ch.node).filter((x) => !used.has(x))
+  return Array.from({ length: n }, (_, i) => free[i] ?? channels[0].node)
+}
+
+/** 모델이 동축이면 HF 단자를 넣고, 아니면 뺀 드라이버 */
+function withHfTerminals(
+  scene: SpeakerScene,
+  c: Extract<Connector, { kind: 'driver' }>,
+  hfPlus: string,
+): Extract<Connector, { kind: 'driver' }> {
+  const coax = scene.driverModels.find((m) => m.id === c.modelId)?.coaxial !== undefined
+  if (coax) return c.hfTerminals ? c : { ...c, hfTerminals: { plus: hfPlus, minus: 'gnd' } }
+  if (!c.hfTerminals) return c
+  const rest: { -readonly [K in keyof typeof c]: (typeof c)[K] } = { ...c }
+  delete rest.hfTerminals
+  return rest
+}
+
+/**
+ * 연결체 추가. 양면은 기하에서 자동 결정.
+ * 드라이버 단자: 패시브면 앰프에 병렬 (+ = ampNode, − = gnd), 액티브면 빈 채널 노드 (defaultDriveNodes).
+ * 동축 모델이면 HF 단자(hfTerminals)도 같은 규칙으로 만든다.
  */
 export function addConnector(scene: SpeakerScene, args: AddConnectorArgs): SpeakerScene {
   const ids = allIds(scene)
@@ -726,8 +811,9 @@ export function addConnector(scene: SpeakerScene, args: AddConnectorArgs): Speak
   const mount0 = mountAt(args.target, uv0)
   const sides0 = { sideA: { kind: 'outside' } as Side, sideB: { kind: 'outside' } as Side }
   let c: Connector
-  if (t.kind === 'driver')
-    c = {
+  if (t.kind === 'driver') {
+    const [lf, hf] = defaultDriveNodes(next, 2)
+    c = withHfTerminals(next, {
       id,
       name,
       kind: 'driver',
@@ -735,11 +821,11 @@ export function addConnector(scene: SpeakerScene, args: AddConnectorArgs): Speak
       mount: mount0,
       ...sides0,
       reversed: false,
-      terminals: { plus: next.network.ampNode, minus: 'gnd' },
-    }
-  else if (t.kind === 'port') c = { id, name, kind: 'port', mount: mount0, ...sides0, crossSection: t.crossSection, length: t.length }
+      terminals: { plus: lf, minus: 'gnd' },
+    }, hf)
+  } else if (t.kind === 'port') c = { id, name, kind: 'port', mount: mount0, ...sides0, crossSection: t.crossSection, length: t.length }
   else c = { id, name, ...t, kind: 'pr', mount: mount0, ...sides0 }
-  const r = radiusOf(next, c)
+  const r = footprintOf(next, c)
   const uv =
     args.avoidOverlap === false
       ? clampUv(frame, r, uv0)
@@ -760,7 +846,7 @@ export function deleteConnector(scene: SpeakerScene, id: string): SpeakerScene {
 export function moveConnector(scene: SpeakerScene, id: string, uv: UV, step = 0): SpeakerScene {
   const c = findConnector(scene, id)
   if (!uv.every(Number.isFinite)) throw new Error('위치가 숫자가 아닙니다')
-  const p = clampUv(mountFrame(scene, c), radiusOf(scene, c), [snap(uv[0], step), snap(uv[1], step)])
+  const p = clampUv(mountFrame(scene, c), footprintOf(scene, c), [snap(uv[0], step), snap(uv[1], step)])
   const mount: Mount = { ...c.mount, uv: p }
   if (sameMount(mount, c.mount)) return scene
   return replaceConnector(scene, { ...c, mount, ...resolveSides(scene, mount) })
@@ -770,7 +856,7 @@ export function moveConnector(scene: SpeakerScene, id: string, uv: UV, step = 0)
 export function remountConnector(scene: SpeakerScene, id: string, target: MountTarget, uv?: UV, step = 0): SpeakerScene {
   const c = findConnector(scene, id)
   const f = targetFrame(scene, target)
-  const r = radiusOf(scene, c)
+  const r = footprintOf(scene, c)
   const want: UV = uv ? [snap(uv[0], step), snap(uv[1], step)] : c.mount.uv
   const p = findFreeSpot(scene, target, r, want, id, step > 0 ? Math.max(step, 0.005) : 0.01) ?? clampUv(f, r, want)
   const mount = mountAt(target, p)
@@ -791,8 +877,8 @@ export function duplicateConnector(scene: SpeakerScene, id: string, newId?: stri
   const nid = newId ?? uniqueId(ids, c.id)
   if (ids.has(nid)) throw new Error(`id ${nid} 가 이미 있습니다`)
   const target = targetOf(c.mount)
-  const r = radiusOf(scene, c)
-  const want: UV = [c.mount.uv[0] + 2 * r + 0.01, c.mount.uv[1]]
+  const r = footprintOf(scene, c)
+  const want: UV = [c.mount.uv[0] + 2 * footprintHalfSpan(r)[0] + 0.01, c.mount.uv[1]]
   const uv = findFreeSpot(scene, target, r, want) ?? clampUv(targetFrame(scene, target), r, want)
   const mount = mountAt(target, uv)
   const copy: Connector = { ...c, id: nid, name: nameWithNumber(scene, c.name), mount, ...resolveSides(scene, mount) }
@@ -827,7 +913,8 @@ export function updateConnector(scene: SpeakerScene, id: string, patch: Connecto
   if (nc.kind === 'driver') {
     if (patch.modelId !== undefined && patch.modelId !== nc.modelId) {
       next = ensureModel(next, patch.modelId)
-      nc = { ...nc, modelId: patch.modelId }
+      // 동축 ↔ 일반: HF 단자를 만들거나 뺀다 (새 HF 는 앰프 병렬 / 빈 채널)
+      nc = withHfTerminals(next, { ...nc, modelId: patch.modelId }, defaultDriveNodes(next, 1)[0])
     }
     if (patch.reversed !== undefined && patch.reversed !== nc.reversed) nc = { ...nc, reversed: patch.reversed }
   } else if (nc.kind === 'port') {
@@ -857,7 +944,7 @@ export function updateConnector(scene: SpeakerScene, id: string, patch: Connecto
   if (nc === c && next === scene) return scene
   next = replaceConnector(next, nc)
   // 차지 반경이 바뀌었을 수 있음 → 면 안으로
-  const uv = clampUv(mountFrame(next, nc), radiusOf(next, nc), nc.mount.uv)
+  const uv = clampUv(mountFrame(next, nc), footprintOf(next, nc), nc.mount.uv)
   if (uv[0] !== nc.mount.uv[0] || uv[1] !== nc.mount.uv[1]) {
     const mount = { ...nc.mount, uv }
     next = replaceConnector(next, { ...nc, mount, ...resolveSides(next, mount) })
@@ -919,16 +1006,26 @@ export function renameScene(scene: SpeakerScene, name: string): SpeakerScene {
 /** 노드 이름 최대 길이 */
 export const MAX_NODE_NAME = 40
 
-/** 망의 모든 노드 (앰프 노드, gnd, 소자 양 끝) — 앰프·gnd 먼저, 나머지는 이름순 */
+/** 앰프가 구동하는 노드: 패시브면 [ampNode], 액티브면 채널 노드들 (채널 순서) */
+export function sourceNodes(scene: SpeakerScene): string[] {
+  const ch = scene.network.channels ?? []
+  return ch.length > 0 ? ch.map((c) => c.node) : [scene.network.ampNode]
+}
+
+/**
+ * 망의 모든 노드 (validateSceneRefs 와 같은 집합): 앰프 노드 (액티브면 채널 노드들), gnd, 소자 양 끝.
+ * 앰프·채널 노드와 gnd 먼저, 나머지는 이름순. 액티브면 ampNode 는 망에 없음 (쓰지 않음)
+ */
 export function networkNodes(scene: SpeakerScene): string[] {
+  const src = sourceNodes(scene)
   const rest = new Set<string>()
   for (const p of scene.network.parts) {
     rest.add(p.a)
     rest.add(p.b)
   }
-  rest.delete(scene.network.ampNode)
+  for (const n of src) rest.delete(n)
   rest.delete('gnd')
-  return [scene.network.ampNode, 'gnd', ...[...rest].sort()]
+  return [...new Set(src), 'gnd', ...[...rest].sort()]
 }
 
 /** 노드 이름 정리·검사 (앞뒤 공백 제거, 비어 있거나 너무 길면 Error) */
@@ -946,11 +1043,10 @@ export function freshNode(scene: SpeakerScene, base = 'n'): string {
 }
 
 /** 망이 바뀐 뒤 드라이버 단자 노드가 망에 남아 있는지 (validateSceneRefs 의 "네트워크에 없는 단자 노드" 를 미리 막음) */
-function checkTerminalsKept(next: SpeakerScene): SpeakerScene {
+export function checkTerminalsKept(next: SpeakerScene): SpeakerScene {
   const nodes = new Set(networkNodes(next))
   for (const c of next.connectors) {
-    if (c.kind !== 'driver') continue
-    for (const t of [c.terminals.plus, c.terminals.minus])
+    for (const t of terminalPairs(c).flatMap((x) => [x.plus, x.minus]))
       if (!nodes.has(t))
         throw new Error(`${c.name} 단자가 연결된 노드 ${t} 가 망에서 사라집니다. 먼저 단자를 다른 노드로 옮기세요`)
   }
@@ -984,7 +1080,7 @@ export function addPart(scene: SpeakerScene, args: AddPartArgs): SpeakerScene {
   const ids = allIds(scene)
   const id = args.id ?? uniqueId(ids, `${args.kind}1`)
   if (ids.has(id)) throw new Error(`id ${id} 가 이미 있습니다`)
-  const a = cleanNodeName(args.a ?? scene.network.ampNode)
+  const a = cleanNodeName(args.a ?? sourceNodes(scene)[0])
   const b = cleanNodeName(args.b ?? freshNode(scene))
   if (a === b) throw new Error('소자 양 끝이 같은 노드입니다')
   const p: CrossoverPart =
@@ -1048,28 +1144,48 @@ export function deletePart(scene: SpeakerScene, id: string): SpeakerScene {
   return checkTerminalsKept({ ...scene, network: { ...scene.network, parts } })
 }
 
-/** 드라이버 단자 노드 변경 (망에 있는 노드만) */
+/** 드라이버 웨이: 저역 (보통 단자 terminals) 또는 동축 고역 (hfTerminals) */
+export type DriverWay = 'lf' | 'hf'
+
+function wayTerminals(c: Extract<Connector, { kind: 'driver' }>, way: DriverWay) {
+  if (way === 'lf') return c.terminals
+  if (!c.hfTerminals) throw new Error(`${c.name} 은(는) 동축 유닛이 아닙니다 (HF 단자 없음)`)
+  return c.hfTerminals
+}
+
+function withWayTerminals(
+  c: Extract<Connector, { kind: 'driver' }>,
+  way: DriverWay,
+  t: { readonly plus: string; readonly minus: string },
+): Connector {
+  return way === 'lf' ? { ...c, terminals: t } : { ...c, hfTerminals: t }
+}
+
+/** 드라이버 단자 노드 변경 (망에 있는 노드만). way = 'hf' 면 동축 HF 단자 */
 export function setTerminals(
   scene: SpeakerScene,
   connectorId: string,
   terminals: { readonly plus?: string; readonly minus?: string },
+  way: DriverWay = 'lf',
 ): SpeakerScene {
   const c = findConnector(scene, connectorId)
   if (c.kind !== 'driver') throw new Error(`${c.name} 은(는) 드라이버가 아닙니다`)
-  const plus = terminals.plus !== undefined ? cleanNodeName(terminals.plus) : c.terminals.plus
-  const minus = terminals.minus !== undefined ? cleanNodeName(terminals.minus) : c.terminals.minus
+  const cur = wayTerminals(c, way)
+  const plus = terminals.plus !== undefined ? cleanNodeName(terminals.plus) : cur.plus
+  const minus = terminals.minus !== undefined ? cleanNodeName(terminals.minus) : cur.minus
   if (plus === minus) throw new Error('+ 와 − 단자가 같은 노드입니다')
   const nodes = new Set(networkNodes(scene))
   for (const t of [plus, minus]) if (!nodes.has(t)) throw new Error(`노드 ${t} 가 망에 없습니다`)
-  if (plus === c.terminals.plus && minus === c.terminals.minus) return scene
-  return replaceConnector(scene, { ...c, terminals: { plus, minus } })
+  if (plus === cur.plus && minus === cur.minus) return scene
+  return replaceConnector(scene, withWayTerminals(c, way, { plus, minus }))
 }
 
-/** 극성 반전: + 와 − 단자를 맞바꾼다 (음압 부호 반전) */
-export function invertPolarity(scene: SpeakerScene, connectorId: string): SpeakerScene {
+/** 극성 반전: + 와 − 단자를 맞바꾼다 (음압 부호 반전). way = 'hf' 면 동축 HF 만 */
+export function invertPolarity(scene: SpeakerScene, connectorId: string, way: DriverWay = 'lf'): SpeakerScene {
   const c = findConnector(scene, connectorId)
   if (c.kind !== 'driver') throw new Error(`${c.name} 은(는) 드라이버가 아닙니다`)
-  return replaceConnector(scene, { ...c, terminals: { plus: c.terminals.minus, minus: c.terminals.plus } })
+  const cur = wayTerminals(c, way)
+  return replaceConnector(scene, withWayTerminals(c, way, { plus: cur.minus, minus: cur.plus }))
 }
 
 // ---------------------------------------------------------------------------

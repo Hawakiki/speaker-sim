@@ -24,6 +24,7 @@ import {
   updateDivider,
 } from './ops'
 import { createDraftStore } from './draft'
+import { followListener, type ListenTarget } from './listenOps'
 import { CrossoverPanel } from './panels/CrossoverPanel'
 import { InfoBar } from './panels/InfoBar'
 import { Inspector } from './panels/Inspector'
@@ -34,10 +35,22 @@ import { exportScene, importSceneJson, loadAutosave, saveAutosave } from './pers
 import type { PickHit } from './pick'
 import { useLatest } from './useLatest'
 import type { SpaceMode } from './response/compute'
-import { ResponsePanel } from './response/ResponsePanel'
+import { CrossoverCharts } from './response/CrossoverCharts'
+import { ResponseDetail, ResponsePanel } from './response/ResponsePanel'
+import { createResponseStore } from './response/responseStore'
+import { FloatingWindow } from './panels/FloatingWindow'
+import { presetRect, type Rect } from './panels/windowRect'
 import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
 
 type Status = { readonly text: string; readonly error: boolean } | null
+
+interface DetailWindow {
+  readonly id: number
+  readonly kind: 'response' | 'crossover'
+  readonly opener: HTMLElement | null
+  readonly z: number
+  readonly rect: Rect
+}
 
 /** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
 const SPACE_KEY = 'speaker-sim:editor:space:v1'
@@ -87,8 +100,37 @@ export default function Editor() {
   const [fitAllToken, setFitAllToken] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const [draftStore] = useState(createDraftStore)
+  const [respStore] = useState(createResponseStore)
+  // 떠 있는 '자세히' 창들 (연 버튼으로 포커스 복귀)
+  const [windows, setWindows] = useState<readonly DetailWindow[]>([])
+  const winSeq = useRef(0)
+  const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement) => {
+    const id = ++winSeq.current
+    const { vw, vh } = { vw: window.innerWidth, vh: window.innerHeight }
+    const base = presetRect(kind === 'response' ? 'right' : 'center', vw, vh)
+    const off = (windows.length % 4) * 28
+    setWindows((ws) => [...ws.slice(-3), { id, kind, opener, z: id, rect: { ...base, x: base.x - off, y: base.y + off } }])
+  }
+  const closeWindow = (id: number) => {
+    const w = windows.find((x) => x.id === id)
+    setWindows((ws) => ws.filter((x) => x.id !== id))
+    if (w?.opener?.isConnected) w.opener.focus()
+  }
+  const raiseWindow = (id: number) =>
+    setWindows((ws) => {
+      const top = Math.max(0, ...ws.map((x) => x.z))
+      return ws.map((x) => (x.id === id && x.z !== top ? { ...x, z: top + 1 } : x))
+    })
   const [space, setSpaceState] = useState<SpaceMode>(initialSpace)
   const [tab, setTab] = useState<Tab>('selection')
+  // 청취점 맞춤 기준·따라가기 (장면 데이터가 아닌 편집 설정)
+  const [listenTarget, setListenTarget] = useState<ListenTarget>({ kind: 'auto' })
+  const [follow, setFollow] = useState(false)
+  /** 따라가기가 켜져 있으면 편집 결과에 청취점 맞춤을 묶는다 (히스토리 1건) */
+  const withFollow = useCallback(
+    (before: SpeakerScene, after: SpeakerScene) => (follow && after !== before ? followListener(before, after, listenTarget) : after),
+    [follow, listenTarget],
+  )
   const [cameraView, setCameraView] = useState<{ name: CameraViewName; token: number }>({ name: 'iso', token: 0 })
   const setSpace = (v: SpaceMode) => {
     setSpaceState(v)
@@ -104,7 +146,7 @@ export default function Editor() {
     (fn: (s: SpeakerScene) => SpeakerScene, label: string, mergeKey?: string) => {
       let next: SpeakerScene
       try {
-        next = fn(hist.present)
+        next = withFollow(hist.present, fn(hist.present))
       } catch (e) {
         setStatus({ text: (e as Error).message, error: true })
         throw e
@@ -113,13 +155,17 @@ export default function Editor() {
       setHist((h) => commit(h, next, mergeKey ?? null))
       setStatus({ text: label, error: false })
     },
-    [hist.present],
+    [hist.present, withFollow],
   )
 
-  const commitScene = useCallback((next: SpeakerScene, label: string) => {
-    setHist((h) => commit(h, next))
-    setStatus({ text: label, error: false })
-  }, [])
+  const followRef = useLatest(withFollow)
+  const commitScene = useCallback(
+    (next: SpeakerScene, label: string) => {
+      setHist((h) => commit(h, followRef.current(h.present, next)))
+      setStatus({ text: label, error: false })
+    },
+    [followRef],
+  )
 
   // 무언가를 고르면 선택 탭으로 (인스펙터가 보이게)
   const select = useCallback((sel: Selection) => {
@@ -474,7 +520,7 @@ export default function Editor() {
           onCommit={commitScene}
           onDropItem={onDropItem}
           dragMime={DRAG_MIME}
-          onDraft={draftStore.set}
+          onDraft={(s) => draftStore.set(s ? withFollow(scene, s) : s)}
           cameraView={cameraView}
         />
         <p className="ed-keys" id="ed-keys">
@@ -513,7 +559,16 @@ export default function Editor() {
           {tab === 'listening' && (
             <section className="ed-panel">
               <h2>청취 · 공간</h2>
-              <ListeningPanel scene={scene} apply={apply} space={space} onSpace={setSpace} />
+              <ListeningPanel
+                scene={scene}
+                apply={apply}
+                space={space}
+                onSpace={setSpace}
+                target={listenTarget}
+                onTarget={setListenTarget}
+                follow={follow}
+                onFollow={setFollow}
+              />
             </section>
           )}
           {tab === 'drive' && (
@@ -525,7 +580,7 @@ export default function Editor() {
           {tab === 'crossover' && (
             <section className="ed-panel">
               <h2>크로스오버</h2>
-              <CrossoverPanel scene={scene} apply={apply} />
+              <CrossoverPanel scene={scene} apply={apply} store={respStore} onOpenDetail={(el) => openWindow('crossover', el)} />
             </section>
           )}
         </div>
@@ -545,12 +600,25 @@ export default function Editor() {
       </aside>
 
       <aside className="ed-resp">
-        <ResponsePanel scene={scene} draft={draftStore} space={space} />
+        <ResponsePanel scene={scene} draft={draftStore} space={space} store={respStore} onOpenDetail={(el) => openWindow('response', el)} />
       </aside>
 
       <footer className="ed-bottom">
-        <InfoBar scene={scene} onSelect={select} />
+        <InfoBar scene={scene} onSelect={select} store={respStore} />
       </footer>
+
+      {windows.map((w) => (
+        <FloatingWindow
+          key={w.id}
+          title={w.kind === 'response' ? '응답 자세히' : '크로스오버 자세히'}
+          initial={w.rect}
+          z={100 + w.z}
+          onClose={() => closeWindow(w.id)}
+          onRaise={() => raiseWindow(w.id)}
+        >
+          {w.kind === 'response' ? <ResponseDetail store={respStore} /> : <CrossoverCharts store={respStore} size="large" />}
+        </FloatingWindow>
+      ))}
     </div>
   )
 }

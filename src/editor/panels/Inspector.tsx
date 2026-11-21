@@ -1,10 +1,10 @@
 /**
  * 오른쪽 인스펙터: 선택 대상의 모든 속성을 숫자로 편집 (끌기의 대안, WCAG 2.5.7).
  */
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { DRIVER_LIBRARY } from '../../scene/examples'
 import { innerSize } from '../../scene/geometry'
-import type { Chamber, Connector, Enclosure, FaceId, SpeakerScene } from '../../scene/types'
+import type { Chamber, Connector, DriverConnector, Enclosure, FaceId, SpeakerScene } from '../../scene/types'
 import type { FillMaterial } from '../../sim/boxFill'
 import { FACE_LABEL, FACES, type MountTarget, type Selection } from '../model'
 import {
@@ -28,9 +28,11 @@ import {
   updateEnclosure,
   WALL_RANGE,
 } from '../ops'
+import { connectorRealism } from '../realism'
 import { CheckField, FieldGroup, NumberField, ReadoutField, SelectField, TextField } from './fields'
+import { RealismSection } from './realismView'
 import { sideText, volumeText } from './text'
-import { CM2, DEG, GRAM, KG_M3, LITER, MM, MM_PER_N, NONE, PERCENT } from './units'
+import { CM2, DEG, formatNumber, GRAM, KG_M3, LITER, MM, MM_PER_N, NONE, PERCENT } from './units'
 
 export interface InspectorProps {
   readonly scene: SpeakerScene
@@ -342,14 +344,22 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
             checked={c.reversed}
             onChange={() => ap((s) => flipConnector(s, id), c.reversed ? '바로 장착으로 돌렸습니다' : '뒤집어 장착했습니다')}
           />
-          <ReadoutField label="배선" help="terminals">
+          <DriverModelInfo scene={p.scene} connector={c} />
+          <ReadoutField label={c.hfTerminals ? 'LF 배선' : '배선'} help="terminals">
             + → {c.terminals.plus}, − → {c.terminals.minus}
           </ReadoutField>
+          {c.hfTerminals && (
+            <ReadoutField label="HF 배선" help="hfTerminals">
+              + → {c.hfTerminals.plus}, − → {c.hfTerminals.minus}
+            </ReadoutField>
+          )}
         </>
       )}
 
       {c.kind === 'port' && <PortFields {...p} connector={c} />}
       {c.kind === 'pr' && <PrFields {...p} connector={c} />}
+
+      <ConnectorRealism scene={p.scene} connector={c} />
 
       <Actions
         onDuplicate={() => {
@@ -364,6 +374,32 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
       />
     </>
   )
+}
+
+/** 드라이버 모델 정보: 뒤 밀폐, 동축 LF/HF */
+function DriverModelInfo(p: { scene: SpeakerScene; connector: DriverConnector }) {
+  const m = p.scene.driverModels.find((x) => x.id === p.connector.modelId)
+  if (!m) return null
+  const hz = (f: number) => `${formatNumber(f, 0)} Hz`
+  return (
+    <>
+      <ReadoutField label="뒤 밀폐" help="driverSealedRear">
+        {m.sealedRear ? '예 — 뒤가 자체 캔으로 막혀 상자 공기와 분리' : '아니오 — 진동판 뒤가 상자 공기와 이어짐'}
+      </ReadoutField>
+      {m.coaxial && (
+        <ReadoutField label="동축 LF / HF" help="coaxInfo">
+          LF: {m.geometry.diaphragm === 'cone' ? '콘' : '돔'} · Fs {hz(m.ts.Fs)} · Sd {formatNumber(m.ts.Sd * 1e4, 1)} cm² · Xmax {formatNumber(m.ts.Xmax * 1e3, 1)} mm
+          <br />
+          HF: {m.coaxial.name} · Fs {hz(m.coaxial.ts.Fs)} · Sd {formatNumber(m.coaxial.ts.Sd * 1e4, 1)} cm² · 뒤 밀폐
+        </ReadoutField>
+      )}
+    </>
+  )
+}
+
+function ConnectorRealism(p: { scene: SpeakerScene; connector: Connector }) {
+  const items = useMemo(() => connectorRealism(p.scene, p.connector), [p.scene, p.connector])
+  return <RealismSection items={items} />
 }
 
 function PortFields(p: InspectorProps & { connector: Extract<Connector, { kind: 'port' }> }) {
@@ -398,8 +434,8 @@ function PortFields(p: InspectorProps & { connector: Extract<Connector, { kind: 
         <NumberField label="지름" help="portDiameter" value={x.diameter} unit={MM} min={5} max={500} step={1} digits={1} onCommit={(v) => set({ ...x, diameter: v })} />
       ) : (
         <FieldGroup legend="단면 크기" help="portRectSize">
-          <NumberField label="폭" value={x.width} unit={MM} min={5} max={1000} step={5} digits={1} onCommit={(v) => set({ ...x, width: v })} />
-          <NumberField label="높이" value={x.height} unit={MM} min={2} max={1000} step={1} digits={1} onCommit={(v) => set({ ...x, height: v })} />
+          <NumberField label="폭 (u, 가로)" value={x.width} unit={MM} min={5} max={1000} step={5} digits={1} onCommit={(v) => set({ ...x, width: v })} />
+          <NumberField label="높이 (v, 세로)" value={x.height} unit={MM} min={2} max={1000} step={1} digits={1} onCommit={(v) => set({ ...x, height: v })} />
         </FieldGroup>
       )}
       <NumberField

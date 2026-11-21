@@ -1,22 +1,55 @@
 /**
- * 크로스오버 편집: 드라이버 단자(극성) · 소자 목록(R / L+DCR / C+ESR, 노드 a·b) · 웨이 자동 설계.
- * 모든 편집은 ops.ts / xover.ts 순수 연산 → apply (히스토리 1건, 실패하면 상태 줄·입력칸이 이유를 알림).
+ * 크로스오버 탭 (초보자 중심):
+ *   1) 패시브 / 액티브 전환
+ *   2) 크로스오버 그래프 (작게) + '자세히' 창
+ *   3) 웨이 카드: 웨이마다 필터·교차·기울기·레벨·극성·(액티브) 지연. 바꾸면 소자망 / DSP 블록을 바로 다시 만든다 (wayCards.ts)
+ *   4) 고급 (접힘): 드라이버 단자, 소자 R/L/C 와 노드, 앰프 채널과 DSP 블록, 액티브 한 번에 설계
+ * 모든 편집은 순수 연산 → apply (히스토리 1건, 실패하면 상태 줄·입력칸이 이유를 알림).
  */
-import { useId, useState } from 'react'
-import type { CrossoverPart, DriverConnector, SpeakerScene } from '../../scene/types'
-import type { Alignment } from '../../sim/crossover'
+import { useId, useMemo, useState } from 'react'
+import type { AmpChannel, CrossoverPart, DriverConnector, DspBlock, SpeakerScene } from '../../scene/types'
+import { StatusIcon } from '../../ui/RealismBadge'
+import {
+  addChannel,
+  addDspBlock,
+  channelNodeOptions,
+  channelWays,
+  defaultActiveWays,
+  defaultCrossovers,
+  defaultDspBlock,
+  deleteChannel,
+  deleteDspBlock,
+  designActive,
+  DSP_ORDERS,
+  isActive,
+  listWays,
+  moveDspBlock,
+  setDspBlockKind,
+  setNetworkMode,
+  updateChannel,
+  updateDspBlock,
+  type DspAlignment,
+  type DspKind,
+  type WayRef,
+} from '../dspOps'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { EDITOR_HELP, type EditorHelpKey } from '../help/editorHelpText'
-import { addPart, deletePart, invertPolarity, networkNodes, setTerminals, uniqueId, updatePart } from '../ops'
-import { defaultWayDesign, designWay, FC_RANGE, LPAD_RANGE, ORDERS, type WayDesign, type WayFilter } from '../xover'
-import { CheckField, NumberField, SelectField } from './fields'
-import { DB, HZ, MICROFARAD, MILLIHENRY, OHM } from './units'
+import { addPart, deletePart, invertPolarity, networkNodes, setTerminals, uniqueId, updatePart, type DriverWay } from '../ops'
+import { CrossoverCharts } from '../response/CrossoverCharts'
+import type { ResponseStore } from '../response/responseStore'
+import { applyCard, PASSIVE_LEVEL_RANGE, wayCards, type CardSettings, type WayCard } from '../wayCards'
+import { FC_RANGE, ORDERS, type WayFilter } from '../xover'
+import { CircuitDiagram } from './CircuitDiagram'
+import { CheckField, NumberField, SelectField, TextField } from './fields'
+import { DB, HZ, MICROFARAD, MILLIHENRY, MS, NONE, OHM } from './units'
 
 type Apply = (fn: (s: SpeakerScene) => SpeakerScene, label: string, mergeKey?: string) => void
 
 interface Props {
   readonly scene: SpeakerScene
   readonly apply: Apply
+  readonly store: ResponseStore
+  readonly onOpenDetail: (opener: HTMLElement) => void
 }
 
 /** 버튼 동작: 실패는 apply 가 상태 줄에 알림 */
@@ -30,7 +63,243 @@ function act(f: () => void) {
 
 const KIND_NAME: Readonly<Record<CrossoverPart['kind'], string>> = { R: '저항', L: '코일', C: '콘덴서' }
 
+const FILTER_LABEL: Readonly<Record<WayFilter, string>> = {
+  none: '없음 (모든 소리)',
+  lowpass: '로우패스 (낮은 소리)',
+  bandpass: '밴드패스 (가운데)',
+  highpass: '하이패스 (높은 소리)',
+}
+
+const ROLE_TEXT: Readonly<Record<WayFilter, string>> = { none: '전대역', lowpass: '저역', bandpass: '중역', highpass: '고역' }
+
+const ALIGN_LABEL: Readonly<Record<DspAlignment, string>> = {
+  butterworth: '버터워스 (BW)',
+  'linkwitz-riley': '링크위츠-라일리 (LR)',
+  bessel: '베셀',
+}
+
 export function CrossoverPanel(p: Props) {
+  const active = isActive(p.scene)
+  const cards = useMemo(() => wayCards(p.scene), [p.scene])
+  return (
+    <>
+      <EditorHelpTip topic="networkMode">
+        {(h) => (
+          <div className="ed-tool ed-mode" role="group" aria-label="크로스오버 방식">
+            <button
+              type="button"
+              aria-pressed={!active}
+              onClick={() => act(() => p.apply((s) => setNetworkMode(s, 'passive'), '패시브로 바꿨습니다. 채널을 앰프 하나로 합쳤습니다'))}
+            >
+              패시브 (소자 회로)
+            </button>
+            <button
+              type="button"
+              aria-pressed={active}
+              onClick={() => act(() => p.apply((s) => setNetworkMode(s, 'active'), '액티브로 바꿨습니다. 지금 망을 채널 1이 구동합니다'))}
+            >
+              액티브 (DSP 채널)
+            </button>
+            {h.button}
+            {h.panel}
+          </div>
+        )}
+      </EditorHelpTip>
+
+      <div className="ed-resp-head">
+        <h3>크로스오버 그래프</h3>
+        <button type="button" onClick={(e) => p.onOpenDetail(e.currentTarget)}>
+          자세히 (큰 창)
+        </button>
+      </div>
+      <CrossoverCharts store={p.store} size="small" />
+
+      <EditorHelpTip topic="wayCards">
+        {(h) => (
+          <>
+            <h3>
+              웨이 카드 {cards.length}개 {h.button}
+            </h3>
+            {h.panel}
+          </>
+        )}
+      </EditorHelpTip>
+      {cards.length === 0 && <p className="ed-muted">드라이버가 없습니다.</p>}
+      <ul className="ed-cards">
+        {cards.map((c) => (
+          <WayCardView key={c.key} card={c} scene={p.scene} apply={p.apply} active={active} />
+        ))}
+      </ul>
+
+      <EditorHelpTip topic="xoAdvanced">
+        {(h) => (
+          <details className="ed-advanced">
+            <summary>
+              고급: 단자 · 소자 · {active ? '채널 · DSP 블록' : '노드'} {h.button}
+            </summary>
+            {h.panel}
+            <Advanced scene={p.scene} apply={p.apply} active={active} />
+          </details>
+        )}
+      </EditorHelpTip>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 웨이 카드
+// ---------------------------------------------------------------------------
+
+const STATUS_TEXT = {
+  auto: { icon: 'good', text: '카드 설정' },
+  manual: { icon: 'warning', text: '직접 편집됨' },
+  shared: { icon: 'neutral', text: '다른 웨이와 망 공유' },
+  unassigned: { icon: 'neutral', text: '채널 없음 — 바꾸면 새 채널' },
+} as const
+
+function WayCardView(p: { card: WayCard; scene: SpeakerScene; apply: Apply; active: boolean }) {
+  const c = p.card
+  const s = c.settings
+  const [confirm, setConfirm] = useState(false)
+  const editable = c.status === 'auto' || c.status === 'unassigned'
+  const set = (patch: Partial<CardSettings>, what: string) =>
+    p.apply((sc) => applyCard(sc, c, { ...s, ...patch }), `${c.label}: ${what}`, `card:${c.key}`)
+  const orders = p.active ? DSP_ORDERS[s.alignment] : (ORDERS[s.alignment] ?? [])
+  const alignments = (Object.keys(ALIGN_LABEL) as DspAlignment[]).filter((a) => (p.active ? DSP_ORDERS[a] : ORDERS[a]).length > 0)
+  const st = STATUS_TEXT[c.status]
+  const driver = p.scene.connectors.find((x) => x.id === c.ways[0].connectorId) as DriverConnector | undefined
+  const term = driver ? (c.ways[0].way === 'hf' ? driver.hfTerminals : driver.terminals) : undefined
+  const ch = c.channelId ? p.scene.network.channels?.find((x) => x.id === c.channelId) : undefined
+  return (
+    <li className={`ed-card ed-card-${c.status}`}>
+      <div className="ed-card-head">
+        <strong>{c.label}</strong>
+        <span className="ed-card-role">{ROLE_TEXT[s.filter]}</span>
+        <EditorHelpTip topic="cardStatus">
+          {(h) => (
+            <span className="ed-card-status">
+              <StatusIcon status={st.icon} /> {st.text}
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+      </div>
+      {c.reason && c.status !== 'unassigned' && <p className="ed-hint">{c.reason}</p>}
+      {c.status === 'manual' && (
+        <div className="ed-actions">
+          {!confirm ? (
+            <button type="button" onClick={() => setConfirm(true)}>
+              카드 값으로 덮어쓰기…
+            </button>
+          ) : (
+            <>
+              <span className="ed-field-error" role="alert">
+                손으로 고친 {p.active ? '필터 블록' : '소자'}가 사라집니다.
+              </span>
+              <button
+                type="button"
+                className="ed-danger"
+                onClick={() => act(() => p.apply((sc) => applyCard(sc, c, s), `${c.label}: 카드 값으로 덮어썼습니다`))}
+              >
+                덮어쓰기
+              </button>
+              <button type="button" onClick={() => setConfirm(false)}>
+                취소
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {c.status !== 'shared' && (
+        <fieldset className="ed-card-fields" disabled={!editable}>
+          <legend className="ed-visually-hidden">{c.label} 설정</legend>
+          <SelectField<WayFilter>
+            label="필터"
+            help="cardFilter"
+            value={s.filter}
+            options={(Object.keys(FILTER_LABEL) as WayFilter[]).map((f) => ({ value: f, label: FILTER_LABEL[f] }))}
+            onChange={(filter) => set({ filter }, FILTER_LABEL[filter])}
+          />
+          {s.filter !== 'none' && (
+            <>
+              <NumberField
+                label={s.filter === 'bandpass' ? '아래쪽 교차' : '교차 주파수'}
+                help="cardFc"
+                value={s.fc}
+                unit={HZ}
+                min={FC_RANGE[0]}
+                max={FC_RANGE[1]}
+                step={10}
+                digits={0}
+                onCommit={(fc) => set({ fc }, `교차 ${Math.round(fc)} Hz`)}
+              />
+              {s.filter === 'bandpass' && (
+                <NumberField label="위쪽 교차" help="cardFcHigh" value={s.fcHigh} unit={HZ} min={FC_RANGE[0]} max={FC_RANGE[1]} step={10} digits={0} onCommit={(fcHigh) => set({ fcHigh }, `위쪽 교차 ${Math.round(fcHigh)} Hz`)} />
+              )}
+              <SelectField
+                label="기울기"
+                help="cardOrder"
+                value={String(s.order)}
+                options={orders.map((o) => ({ value: String(o), label: `${o}차 · ${6 * o} dB/옥타브` }))}
+                onChange={(o) => set({ order: Number(o) }, `${o}차`)}
+              />
+              <SelectField<DspAlignment>
+                label="정렬"
+                help="cardAlignment"
+                value={s.alignment}
+                options={alignments.map((a) => ({ value: a, label: ALIGN_LABEL[a] }))}
+                onChange={(alignment) => {
+                  const os = p.active ? DSP_ORDERS[alignment] : ORDERS[alignment]
+                  set({ alignment, order: os.includes(s.order) ? s.order : os.reduce((b, o) => (Math.abs(o - s.order) < Math.abs(b - s.order) ? o : b), os[0]) }, ALIGN_LABEL[alignment])
+                }}
+              />
+            </>
+          )}
+          <NumberField
+            label={p.active ? '레벨 (채널 게인)' : '레벨 (L-pad)'}
+            help="cardLevel"
+            value={s.levelDb}
+            unit={DB}
+            min={p.active ? -60 : PASSIVE_LEVEL_RANGE[0]}
+            max={p.active ? 24 : 0}
+            step={0.5}
+            digits={2}
+            onCommit={(levelDb) => set({ levelDb }, `레벨 ${levelDb} dB`)}
+          />
+          <CheckField label="극성 반전" help="cardPolarity" checked={s.inverted} onChange={(inverted) => set({ inverted }, inverted ? '극성 반전' : '극성 정상')} />
+          {p.active && (
+            <NumberField label="지연" help="cardDelay" value={s.delay} unit={MS} min={0} max={20} step={0.01} digits={3} onCommit={(delay) => set({ delay }, `지연 ${(delay * 1e3).toFixed(3)} ms`)} />
+          )}
+        </fieldset>
+      )}
+      {!p.active && c.status !== 'shared' && term && (
+        <EditorHelpTip topic="circuitDiagram">
+          {(h) => (
+            <div className="ed-card-circuit">
+              <p className="ed-hint">
+                회로도 {h.button}
+              </p>
+              {h.panel}
+              <CircuitDiagram parts={c.parts} amp={p.scene.network.ampNode} terminals={term} label={c.label} />
+            </div>
+          )}
+        </EditorHelpTip>
+      )}
+      {p.active && ch && (
+        <p className="ed-hint">
+          채널 "{ch.name}" (노드 {ch.node}){c.eqCount > 0 ? ` · EQ 블록 ${c.eqCount}개는 그대로 둠` : ''}
+        </p>
+      )}
+    </li>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// 고급
+// ---------------------------------------------------------------------------
+
+function Advanced(p: { scene: SpeakerScene; apply: Apply; active: boolean }) {
   const drivers = p.scene.connectors.filter((c): c is DriverConnector => c.kind === 'driver')
   const nodes = networkNodes(p.scene)
   const listId = useId()
@@ -57,9 +326,10 @@ export function CrossoverPanel(p: Props) {
         {(h) => (
           <>
             <ul className="ed-terminals">
-              {drivers.map((d) => (
-                <TerminalRow key={d.id} driver={d} nodes={nodes} apply={p.apply} />
-              ))}
+              {drivers.flatMap((d) => [
+                <TerminalRow key={d.id} driver={d} way="lf" nodes={nodes} apply={p.apply} />,
+                ...(d.hfTerminals ? [<TerminalRow key={`${d.id}#hf`} driver={d} way="hf" nodes={nodes} apply={p.apply} />] : []),
+              ])}
             </ul>
             {drivers.length > 0 && (
               <p className="ed-hint">
@@ -70,6 +340,9 @@ export function CrossoverPanel(p: Props) {
           </>
         )}
       </EditorHelpTip>
+
+      {p.active && <ChannelList scene={p.scene} apply={p.apply} />}
+      {p.active && <ActiveDesignForm scene={p.scene} apply={p.apply} />}
 
       <EditorHelpTip topic="xoParts">
         {(h) => (
@@ -116,8 +389,6 @@ export function CrossoverPanel(p: Props) {
           </div>
         )}
       </EditorHelpTip>
-
-      {drivers.length > 0 && <AutoDesign scene={p.scene} apply={p.apply} drivers={drivers} />}
     </>
   )
 }
@@ -136,31 +407,34 @@ function HelpChip({ topic }: { topic: EditorHelpKey }) {
   )
 }
 
-function TerminalRow(p: { driver: DriverConnector; nodes: readonly string[]; apply: Apply }) {
+function TerminalRow(p: { driver: DriverConnector; way: DriverWay; nodes: readonly string[]; apply: Apply }) {
   const d = p.driver
+  const t = p.way === 'hf' ? d.hfTerminals : d.terminals
+  if (!t) return null
+  const name = d.hfTerminals ? `${d.name} ${p.way === 'hf' ? 'HF' : 'LF'}` : d.name
   const options = p.nodes.map((n) => ({ value: n, label: n }))
-  const inverted = d.terminals.plus === 'gnd'
+  const inverted = t.plus === 'gnd'
   return (
     <li className="ed-terminal">
-      <strong>{d.name}</strong>
+      <strong>{name}</strong>
       <NodeSelect
-        label={`${d.name} + 단자`}
+        label={`${name} + 단자`}
         short="+"
-        value={d.terminals.plus}
+        value={t.plus}
         options={options}
-        onChange={(plus) => p.apply((s) => setTerminals(s, d.id, { plus }), `${d.name} + 단자 → ${plus}`)}
+        onChange={(plus) => p.apply((s) => setTerminals(s, d.id, { plus }, p.way), `${name} + 단자 → ${plus}`)}
       />
       <NodeSelect
-        label={`${d.name} − 단자`}
+        label={`${name} − 단자`}
         short="−"
-        value={d.terminals.minus}
+        value={t.minus}
         options={options}
-        onChange={(minus) => p.apply((s) => setTerminals(s, d.id, { minus }), `${d.name} − 단자 → ${minus}`)}
+        onChange={(minus) => p.apply((s) => setTerminals(s, d.id, { minus }, p.way), `${name} − 단자 → ${minus}`)}
       />
       <button
         type="button"
         aria-pressed={inverted}
-        onClick={() => act(() => p.apply((s) => invertPolarity(s, d.id), `${d.name} 극성을 뒤집었습니다`))}
+        onClick={() => act(() => p.apply((s) => invertPolarity(s, d.id, p.way), `${name} 극성을 뒤집었습니다`))}
       >
         극성 반전
       </button>
@@ -281,83 +555,237 @@ function PartRow(p: { part: CrossoverPart; listId: string; apply: Apply }) {
   )
 }
 
-const FILTER_NAME: Readonly<Record<WayFilter, string>> = { lowpass: '로우패스', highpass: '하이패스', bandpass: '밴드패스' }
+// ---------------------------------------------------------------------------
+// 채널 · DSP 블록
+// ---------------------------------------------------------------------------
 
-const ALIGN_LABEL: Readonly<Record<Alignment, string>> = {
-  butterworth: '버터워스 (BW)',
-  'linkwitz-riley': '링크위츠-라일리 (LR)',
-  bessel: '베셀',
+const DSP_KIND_LABEL: Readonly<Record<DspKind, string>> = {
+  highpass: '하이패스',
+  lowpass: '로우패스',
+  peak: '피크 EQ',
+  lowshelf: '로우 셸프',
+  highshelf: '하이 셸프',
+  allpass: '올패스 (위상)',
 }
 
-function AutoDesign(p: { scene: SpeakerScene; apply: Apply; drivers: readonly DriverConnector[] }) {
-  const [form, setForm] = useState<WayDesign>(() => defaultWayDesign(p.scene, p.drivers[0].id))
-  // 고른 드라이버가 사라지면 첫 드라이버로
-  const target = p.drivers.some((d) => d.id === form.connectorId) ? form : defaultWayDesign(p.scene, p.drivers[0].id)
-  const set = (patch: Partial<WayDesign>) => setForm({ ...target, ...patch })
-  const name = p.drivers.find((d) => d.id === target.connectorId)?.name ?? target.connectorId
+function ChannelList(p: { scene: SpeakerScene; apply: Apply }) {
+  const channels = p.scene.network.channels ?? []
   return (
-    <EditorHelpTip topic="autoDesign">
+    <EditorHelpTip topic="channels">
       {(h) => (
-        <section className="ed-auto" aria-labelledby="ed-auto-title">
-          <h3 id="ed-auto-title">
-            자동 설계 {h.button}
+        <section aria-labelledby="ed-channels-title">
+          <h3 id="ed-channels-title">
+            앰프 채널 {channels.length}개 {h.button}
           </h3>
           {h.panel}
-          <SelectField
-            label="드라이버"
-            help="autoWay"
-            value={target.connectorId}
-            options={p.drivers.map((d) => ({ value: d.id, label: d.name }))}
-            onChange={(id) => setForm(defaultWayDesign(p.scene, id))}
-          />
-          <SelectField<WayFilter>
-            label="필터 종류"
-            help="autoFilter"
-            value={target.filter}
-            options={[
-              { value: 'lowpass', label: '로우패스 (낮은 소리)' },
-              { value: 'highpass', label: '하이패스 (높은 소리)' },
-              { value: 'bandpass', label: '밴드패스 (가운데, 3웨이 미드)' },
-            ]}
-            onChange={(filter) => set({ filter })}
-          />
-          <SelectField<Alignment>
-            label="정렬"
-            help="autoAlignment"
-            value={target.alignment}
-            options={(Object.keys(ALIGN_LABEL) as Alignment[]).map((a) => ({ value: a, label: ALIGN_LABEL[a] }))}
-            onChange={(alignment) =>
-              set({ alignment, order: ORDERS[alignment].includes(target.order) ? target.order : ORDERS[alignment][0] })
-            }
-          />
-          <SelectField
-            label="차수"
-            help="autoOrder"
-            value={String(target.order)}
-            options={ORDERS[target.alignment].map((o) => ({ value: String(o), label: `${o}차 (${6 * o} dB/옥타브)` }))}
-            onChange={(o) => set({ order: Number(o) })}
-          />
-          <NumberField label={target.filter === 'bandpass' ? '아래쪽 차단' : '차단 주파수'} help="autoFc" value={target.fc} unit={HZ} min={FC_RANGE[0]} max={FC_RANGE[1]} step={100} digits={0} onCommit={(fc) => set({ fc })} />
-          {target.filter === 'bandpass' && (
-            <NumberField label="위쪽 차단" help="autoFcHigh" value={target.fcHigh} unit={HZ} min={FC_RANGE[0]} max={FC_RANGE[1]} step={100} digits={0} onCommit={(fcHigh) => set({ fcHigh })} />
+          <ul className="ed-channels">
+            {channels.map((ch) => (
+              <ChannelRow key={ch.id} ch={ch} scene={p.scene} apply={p.apply} />
+            ))}
+          </ul>
+          <div className="ed-actions">
+            <button type="button" onClick={() => act(() => p.apply((s) => addChannel(s), '채널을 추가했습니다'))}>
+              + 채널
+            </button>
+          </div>
+        </section>
+      )}
+    </EditorHelpTip>
+  )
+}
+
+function ChannelRow(p: { ch: AmpChannel; scene: SpeakerScene; apply: Apply }) {
+  const ch = p.ch
+  const up = (patch: Parameters<typeof updateChannel>[2], what: string) =>
+    p.apply((s) => updateChannel(s, ch.id, patch), `${ch.name}: ${what}`, `ch:${ch.id}`)
+  const ways = channelWays(p.scene, ch)
+  const [kind, setKind] = useState<DspKind>('peak')
+  return (
+    <li className="ed-channel">
+      <fieldset className="ed-group">
+        <legend>
+          {ch.name} <span className="ed-muted">({ways.length ? ways.join(', ') : '단 웨이 없음'})</span>
+        </legend>
+        <TextField label="이름" help="channelName" value={ch.name} onCommit={(name) => up({ name }, '이름')} />
+        <SelectField
+          label="출력 노드"
+          help="channelNode"
+          value={ch.node}
+          options={channelNodeOptions(p.scene, ch).map((n) => ({ value: n, label: n }))}
+          onChange={(node) => up({ node }, `노드 → ${node}`)}
+        />
+        <NumberField label="게인" help="channelGain" value={ch.gainDb} unit={DB} min={-60} max={24} step={0.5} digits={2} onCommit={(gainDb) => up({ gainDb }, `게인 ${gainDb} dB`)} />
+        <NumberField label="지연" help="channelDelay" value={ch.delay} unit={MS} min={0} max={20} step={0.01} digits={3} onCommit={(delay) => up({ delay }, `지연 ${(delay * 1e3).toFixed(3)} ms`)} />
+        <CheckField label="극성 반전" help="channelInvert" checked={ch.invert} onChange={(invert) => up({ invert }, invert ? '극성 반전' : '극성 정상')} />
+
+        <EditorHelpTip topic="dspBlocks">
+          {(h) => (
+            <>
+              <h4>
+                DSP 블록 {ch.dsp.length}개 {h.button}
+              </h4>
+              {h.panel}
+            </>
           )}
-          <NumberField label="공칭 임피던스" help="autoR" value={target.R} unit={OHM} min={0.1} max={100} step={0.1} digits={2} onCommit={(R) => set({ R })} />
-          <NumberField label="L-pad" help="autoLpad" value={target.lpadDb} unit={DB} min={LPAD_RANGE[0]} max={LPAD_RANGE[1]} step={0.5} digits={2} onCommit={(lpadDb) => set({ lpadDb })} />
-          <CheckField label="Zobel 넣기" help="autoZobel" checked={target.zobel} onChange={(zobel) => set({ zobel })} />
-          <CheckField label="반전해서 잇기" help="autoInvert" checked={target.inverted} onChange={(inverted) => set({ inverted })} />
+        </EditorHelpTip>
+        <ol className="ed-dsp">
+          {ch.dsp.map((b, i) => (
+            <DspRow key={i} ch={ch} index={i} block={b} apply={p.apply} />
+          ))}
+        </ol>
+        <div className="ed-actions">
+          <SelectField<DspKind>
+            label="추가할 블록"
+            help="dspKind"
+            value={kind}
+            options={(Object.keys(DSP_KIND_LABEL) as DspKind[]).map((k) => ({ value: k, label: DSP_KIND_LABEL[k] }))}
+            onChange={setKind}
+          />
+          <button type="button" onClick={() => act(() => p.apply((s) => addDspBlock(s, ch.id, defaultDspBlock(kind)), `${ch.name}: ${DSP_KIND_LABEL[kind]} 추가`))}>
+            + 블록
+          </button>
+          <button type="button" className="ed-danger" onClick={() => act(() => p.apply((s) => deleteChannel(s, ch.id), `${ch.name} 채널을 지웠습니다`))}>
+            채널 삭제
+          </button>
+        </div>
+      </fieldset>
+    </li>
+  )
+}
+
+function DspRow(p: { ch: AmpChannel; index: number; block: DspBlock; apply: Apply }) {
+  const { ch, index: i, block: b } = p
+  const key = `dsp:${ch.id}:${i}`
+  const up = (patch: Parameters<typeof updateDspBlock>[3], what: string) =>
+    p.apply((s) => updateDspBlock(s, ch.id, i, patch), `${ch.name} 블록 ${i + 1}: ${what}`, key)
+  return (
+    <li className="ed-dsp-row">
+      <SelectField<DspKind>
+        label={`${i + 1}. 종류`}
+        help="dspKind"
+        value={b.kind}
+        options={(Object.keys(DSP_KIND_LABEL) as DspKind[]).map((k) => ({ value: k, label: DSP_KIND_LABEL[k] }))}
+        onChange={(k) => p.apply((s) => setDspBlockKind(s, ch.id, i, k), `${ch.name} 블록 ${i + 1}: ${DSP_KIND_LABEL[k]}`)}
+      />
+      <NumberField label="주파수" help="dspFreq" value={b.freq} unit={HZ} min={10} max={40000} step={10} digits={1} onCommit={(freq) => up({ freq }, `${freq} Hz`)} />
+      {(b.kind === 'highpass' || b.kind === 'lowpass') && (
+        <>
+          <SelectField<DspAlignment>
+            label="정렬"
+            help="cardAlignment"
+            value={b.alignment}
+            options={(Object.keys(ALIGN_LABEL) as DspAlignment[]).map((a) => ({ value: a, label: ALIGN_LABEL[a] }))}
+            onChange={(alignment) => up({ alignment }, ALIGN_LABEL[alignment])}
+          />
+          <SelectField
+            label="기울기"
+            help="cardOrder"
+            value={String(b.order)}
+            options={DSP_ORDERS[b.alignment].map((o) => ({ value: String(o), label: `${o}차 · ${6 * o} dB/옥타브` }))}
+            onChange={(o) => up({ order: Number(o) }, `${o}차`)}
+          />
+        </>
+      )}
+      {(b.kind === 'peak' || b.kind === 'lowshelf' || b.kind === 'highshelf') && (
+        <NumberField label="게인" help="dspGain" value={b.gainDb} unit={DB} min={-24} max={24} step={0.5} digits={2} onCommit={(gainDb) => up({ gainDb }, `${gainDb} dB`)} />
+      )}
+      {'q' in b && (
+        <NumberField label="Q" help="dspQ" value={b.q} unit={NONE} min={0.1} max={20} step={0.1} digits={3} onCommit={(q) => up({ q }, `Q ${q}`)} />
+      )}
+      <div className="ed-actions" role="group" aria-label={`블록 ${i + 1} 순서·삭제`}>
+        <button type="button" disabled={i === 0} onClick={() => act(() => p.apply((s) => moveDspBlock(s, ch.id, i, -1), `블록 ${i + 1} 위로`))}>
+          ↑ 위로
+        </button>
+        <button type="button" disabled={i === ch.dsp.length - 1} onClick={() => act(() => p.apply((s) => moveDspBlock(s, ch.id, i, 1), `블록 ${i + 1} 아래로`))}>
+          ↓ 아래로
+        </button>
+        <button type="button" className="ed-danger" onClick={() => act(() => p.apply((s) => deleteDspBlock(s, ch.id, i), `블록 ${i + 1} 삭제`))}>
+          삭제
+        </button>
+      </div>
+    </li>
+  )
+}
+
+/** 액티브 한 번에 설계: 웨이 고르기 (낮은 웨이부터) + 교차 주파수들 + 정렬·차수 */
+function ActiveDesignForm(p: { scene: SpeakerScene; apply: Apply }) {
+  const all = listWays(p.scene)
+  const [picked, setPicked] = useState<WayRef[] | null>(null)
+  const ways = (picked ?? defaultActiveWays(p.scene)).filter((w) => all.some((a) => a.connectorId === w.connectorId && a.way === w.way))
+  const [xo, setXo] = useState<string | null>(null)
+  const xoText = xo ?? defaultCrossovers(ways.length).join(', ')
+  const [alignment, setAlignment] = useState<DspAlignment>('linkwitz-riley')
+  const [order, setOrder] = useState(4)
+  const key = (w: WayRef) => `${w.connectorId}:${w.way}`
+  const ordered = [...all].sort((a, b) => a.rank - b.rank)
+  return (
+    <EditorHelpTip topic="activeDesign">
+      {(h) => (
+        <section className="ed-auto" aria-labelledby="ed-active-title">
+          <h3 id="ed-active-title">
+            액티브 한 번에 설계 {h.button}
+          </h3>
+          {h.panel}
+          <EditorHelpTip topic="activeWays">
+            {(hw) => (
+              <fieldset className="ed-group">
+                <legend>
+                  웨이 (낮은 소리부터) {hw.button}
+                </legend>
+                {hw.panel}
+                {ordered.map((w) => {
+                  const on = ways.some((x) => key(x) === key(w))
+                  return (
+                    <label key={key(w)} className="ed-field-check">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={(e) => {
+                          const next = e.target.checked ? [...ways, w] : ways.filter((x) => key(x) !== key(w))
+                          next.sort((a, b) => ordered.findIndex((x) => key(x) === key(a)) - ordered.findIndex((x) => key(x) === key(b)))
+                          setPicked(next.map((x) => ({ connectorId: x.connectorId, way: x.way })))
+                          setXo(null)
+                        }}
+                      />{' '}
+                      {w.label}
+                    </label>
+                  )
+                })}
+              </fieldset>
+            )}
+          </EditorHelpTip>
+          <TextField label="교차 주파수들 (Hz, 쉼표)" help="activeCrossovers" value={xoText} onCommit={setXo} />
+          <SelectField<DspAlignment>
+            label="정렬"
+            help="cardAlignment"
+            value={alignment}
+            options={(Object.keys(ALIGN_LABEL) as DspAlignment[]).map((a) => ({ value: a, label: ALIGN_LABEL[a] }))}
+            onChange={(a) => {
+              setAlignment(a)
+              if (!DSP_ORDERS[a].includes(order)) setOrder(DSP_ORDERS[a][0])
+            }}
+          />
+          <SelectField
+            label="기울기"
+            help="cardOrder"
+            value={String(order)}
+            options={DSP_ORDERS[alignment].map((o) => ({ value: String(o), label: `${o}차 · ${6 * o} dB/옥타브` }))}
+            onChange={(o) => setOrder(Number(o))}
+          />
           <div className="ed-actions">
             <button
               type="button"
               onClick={() =>
-                act(() =>
-                  p.apply(
-                    (s) => designWay(s, target),
-                    `${name}: ${ALIGN_LABEL[target.alignment]} ${target.order}차 ${FILTER_NAME[target.filter]} ${target.filter === 'bandpass' ? `${target.fc}–${target.fcHigh}` : target.fc} Hz 로 설계했습니다`,
-                  ),
-                )
+                act(() => {
+                  const crossovers = xoText
+                    .split(/[,\s]+/)
+                    .filter((x) => x.length > 0)
+                    .map(Number)
+                  p.apply((s) => designActive(s, { ways, crossovers, alignment, order }), `액티브 설계: 웨이 ${ways.length}개, 교차 ${crossovers.join(' / ')} Hz`)
+                })
               }
             >
-              {name} 에 적용
+              채널·필터 만들기
             </button>
           </div>
         </section>
