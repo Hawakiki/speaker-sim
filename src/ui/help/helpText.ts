@@ -1,6 +1,6 @@
 /**
  * 초보자용 옵션 설명 (WCAG 3.1.5 읽기 수준, 3.1.4 약어 풀이).
- * 식은 src/sim/driver.ts, src/ui/design.ts 의 계산과 일치해야 한다.
+ * 식은 src/sim/** (driver, vented, passiveRadiator, boxFill, cable) 와 src/ui/design.ts 의 계산과 일치해야 한다.
  */
 export interface HelpEntry {
   /** 화면 라벨 */
@@ -89,6 +89,20 @@ export const HELP_TEXT = {
     effect: '공진이 Fs 에서 fc 로 오릅니다. fc 아래에서는 소리가 옥타브마다 12 dB 씩 줄어듭니다.',
     typical: '가정용 스피커와 서브우퍼에 흔합니다. 뒤로 나온 소리는 상자 안에 갇힙니다.',
   },
+  vented: {
+    term: '벤트형',
+    full: '벤트형 박스, 베이스 리플렉스 (Vented box, bass reflex)',
+    plain: '상자에 공기 구멍(포트)을 뚫은 형식입니다. 포트 속 공기가 상자 공기와 함께 울려 저음을 보탭니다.',
+    effect: '튜닝 fb 근처에서 포트가 소리를 내 저음이 늘어납니다. fb 아래에서는 옥타브마다 24 dB 씩 줄어듭니다.',
+    typical: '가정용 스피커에 가장 흔합니다. fb 보다 낮은 소리에서는 진동판이 크게 흔들립니다.',
+  },
+  pr: {
+    term: 'PR',
+    full: '패시브 라디에이터 (Passive radiator)',
+    plain: '포트 대신 자석 없는 진동판을 단 형식입니다. 상자 속 공기가 그 진동판을 밀어 저음을 보탭니다.',
+    effect: '튜닝 fp 근처에서 저음이 늘어납니다. PR 자체 공진 fs,pr 에서는 소리가 크게 패입니다.',
+    typical: '긴 포트를 넣기 힘든 작은 스피커에 흔합니다. 포트 바람 소리가 없습니다.',
+  },
   ib: {
     term: '무한 배플',
     full: '무한 배플 (Infinite baffle)',
@@ -100,8 +114,154 @@ export const HELP_TEXT = {
     term: 'Vb',
     full: '박스 내부 부피 (Box volume)',
     plain: '상자 속 공기의 부피입니다. 유닛과 보강재가 차지한 부피는 뺀 값입니다.',
-    effect: '작게 하면 공기 스프링이 단단해집니다. 그래서 α 가 커지고 fc 와 Qtc 가 함께 오릅니다.',
-    typical: '6.5인치 우퍼 밀폐형은 흔히 8~20 L 입니다.',
+    effect: '작게 하면 공기 스프링이 단단해집니다. 밀폐형은 fc 와 Qtc 가, 벤트형·PR 은 튜닝 주파수가 오릅니다.',
+    typical: '6.5인치 우퍼는 밀폐형 8~20 L, 벤트형 12~30 L 가 흔합니다.',
+  },
+
+  // ---- 벤트형 포트 ----
+  portShape: {
+    term: '포트 모양',
+    full: '포트 단면 모양 (Port shape)',
+    plain: '포트를 둥근 관으로 할지 네모난 통로로 할지 고릅니다.',
+    effect: '넓이가 같으면 튜닝은 거의 같습니다. 네모는 넓이가 같은 원으로 바꿔 계산합니다.',
+    typical: '둥근 관이 흔합니다. 아주 납작한 네모(슬롯)는 이 계산이 조금 어긋납니다.',
+  },
+  portDiameter: {
+    term: '포트 지름',
+    full: '포트 안지름 (Port diameter)',
+    plain: '둥근 포트 관 안쪽의 지름(mm)입니다.',
+    effect: '굵게 하면 같은 fb 에 더 긴 관이 필요합니다. 대신 바람이 느려져 바람 소리가 줄어듭니다.',
+    typical: '6.5인치 우퍼는 보통 40~70 mm 입니다.',
+  },
+  portWidth: {
+    term: '포트 폭',
+    full: '포트 안쪽 폭 (Port width)',
+    plain: '네모난 포트 안쪽의 가로 길이(mm)입니다.',
+    effect: '폭 × 높이가 넓이입니다. 넓이가 크면 같은 fb 에 더 긴 포트가 필요합니다.',
+    typical: '슬롯 포트는 보통 폭이 높이의 3~10배입니다.',
+  },
+  portHeight: {
+    term: '포트 높이',
+    full: '포트 안쪽 높이 (Port height)',
+    plain: '네모난 포트 안쪽의 세로 길이(mm)입니다.',
+    effect: '폭과 곱한 넓이가 튜닝과 바람 속도를 정합니다. 넓을수록 바람이 느립니다.',
+    typical: '보통 10~50 mm 입니다.',
+  },
+  portCount: {
+    term: '포트 개수',
+    full: '포트 개수 (Number of ports)',
+    plain: '같은 포트를 몇 개 뚫을지입니다. 모두 함께 하나의 큰 포트처럼 움직입니다.',
+    effect: '늘리면 넓이가 늘어난 것과 같습니다. 같은 fb 를 내려면 포트마다 더 길어야 합니다.',
+    typical: '보통 1~2개입니다.',
+  },
+  portLength: {
+    term: '포트 길이',
+    full: '포트 관 길이 (Port length)',
+    plain: '포트 관의 실제 길이(cm)입니다. 계산은 양 끝에서 함께 움직이는 공기만큼 더 길게 칩니다.',
+    effect: '길게 하면 포트 속 공기가 무거워져 튜닝 fb 가 내려갑니다.',
+    typical: '보통 5~30 cm 입니다. 벽에 뚫은 구멍뿐이면 벽 두께가 길이입니다.',
+  },
+  portInnerEnd: {
+    term: '안쪽 끝',
+    full: '포트 안쪽 끝 모양 (Inner end)',
+    plain: '박스 안쪽 포트 끝이 관처럼 튀어나왔는지, 벽에 붙은 구멍인지 고릅니다.',
+    effect: '벽에 붙으면 끝에서 함께 움직이는 공기가 조금 많아 fb 가 살짝 내려갑니다.',
+    typical: '관이 튀어나온 경우가 흔합니다. 더하는 길이는 반지름의 0.61배와 0.85배입니다.',
+  },
+  QL: {
+    term: 'QL',
+    full: '누설 손실 Q (Leakage Q)',
+    plain: '상자 틈으로 공기가 얼마나 덜 새는지 나타냅니다. 클수록 덜 샙니다.',
+    effect: '작을수록 튜닝 근처의 저음과 임피던스 봉우리가 낮아집니다.',
+    typical: '보통 5~20 입니다. 잘 모르면 7 을 씁니다.',
+  },
+  targetFb: {
+    term: '목표 fb',
+    full: '목표 튜닝 주파수로 길이 계산 (Target tuning frequency)',
+    plain: '원하는 fb 를 넣고 버튼을 누르면 그 fb 가 나오는 포트 길이를 채웁니다.',
+    effect: '지금의 박스 부피, 포트 굵기, 개수는 그대로 두고 길이만 바꿉니다.',
+    typical: '흔히 Fs 근처나 조금 아래로 맞춥니다. 길이가 음수로 나오면 fb 를 낮추거나 포트를 굵게 합니다.',
+  },
+
+  // ---- 패시브 라디에이터 ----
+  prPreset: {
+    term: 'PR 프리셋',
+    full: '패시브 라디에이터 프리셋 (Preset)',
+    plain: '패시브 라디에이터 값을 한꺼번에 채웁니다. 목록의 제품은 모두 가상입니다.',
+    effect: '고르면 아래 PR 값이 바뀌고 개수는 그대로입니다. 값을 고치면 "직접 입력"이 됩니다.',
+    typical: '6.5·8·10인치 크기가 있습니다.',
+  },
+  prSd: {
+    term: 'PR Sd',
+    full: 'PR 유효 진동판 면적 (Effective diaphragm area)',
+    plain: 'PR 진동판이 공기를 미는 넓이(cm²)입니다.',
+    effect: '넓을수록 같은 소리에 덜 움직입니다. 그래서 보통 유닛보다 큰 PR 을 씁니다.',
+    typical: '유닛 Sd 의 1~2배가 흔합니다.',
+  },
+  prMmd: {
+    term: 'PR Mmd',
+    full: 'PR 진동 질량, 공기 제외 (Moving mass without air)',
+    plain: 'PR 진동판의 무게(g)입니다. 함께 움직이는 공기 무게는 뺀 값입니다.',
+    effect: '무거울수록 fs,pr 과 fp 가 함께 내려갑니다.',
+    typical: '보통 수십~수백 g 입니다. 공기 무게는 계산이 따로 더합니다.',
+  },
+  prCms: {
+    term: 'PR Cms',
+    full: 'PR 서스펜션 컴플라이언스 (Suspension compliance)',
+    plain: 'PR 테두리 고무가 1 N 의 힘에 몇 mm 휘는지입니다.',
+    effect: '클수록(말랑할수록) fs,pr 과 fp 가 함께 내려갑니다.',
+    typical: '보통 0.1~1 mm/N 입니다.',
+  },
+  prQms: {
+    term: 'PR Qms',
+    full: 'PR 기계적 Q 값 (Mechanical Q factor)',
+    plain: 'PR 테두리가 떨림을 얼마나 덜 막는지입니다. 박스 없이 허공에서 잰 값입니다.',
+    effect: '클수록 손실이 적어 fs,pr 의 패임이 깊어집니다.',
+    typical: '보통 3~15 입니다.',
+  },
+  prAddedMass: {
+    term: '추가 질량',
+    full: 'PR 추가 질량 (Added mass)',
+    plain: 'PR 진동판에 붙이는 추의 무게(g)입니다. 튜닝을 맞출 때 씁니다.',
+    effect: '늘리면 fs,pr 과 fp 가 함께 내려갑니다.',
+    typical: '보통 0~수백 g 입니다. 무거워서 진동판이 처지는 것은 계산하지 않습니다.',
+  },
+  prCount: {
+    term: 'PR 개수',
+    full: 'PR 개수 (Number of passive radiators)',
+    plain: '같은 PR 을 몇 개 달지입니다. 모두 함께 하나처럼 움직입니다.',
+    effect: '늘리면 PR 하나가 덜 움직이고 fp 가 오릅니다.',
+    typical: '보통 1~2개입니다.',
+  },
+  prXmax: {
+    term: 'PR Xmax',
+    full: 'PR 최대 편심 (Maximum excursion)',
+    plain: 'PR 진동판이 한쪽으로 움직일 수 있는 거리(mm)입니다.',
+    effect: '그래프의 PR Xmax 선만 바뀝니다. 계산 결과에는 영향이 없습니다.',
+    typical: '유닛 Xmax 의 2~3배가 흔합니다.',
+  },
+
+  // ---- 흡음재 ----
+  fillMaterial: {
+    term: '흡음재',
+    full: '박스 흡음재 (Box fill)',
+    plain: '상자 속에 채우는 솜 같은 재료입니다. 섬유가 공기의 열을 받아 공기 스프링을 말랑하게 합니다.',
+    effect: '넣으면 상자가 조금 커진 것처럼 동작해 공진이 내려갑니다. 일부 주파수의 소리를 흡수합니다.',
+    typical: '폴리에스터 솜이 흔합니다. 유리섬유는 섬유가 가늘어 더 높은 소리까지 효과가 갑니다.',
+  },
+  fillDensity: {
+    term: '충전 밀도',
+    full: '흡음재 충전 밀도 (Packing density)',
+    plain: '흡음재를 채운 곳 1 m³ 에 섬유가 몇 kg 들었는지입니다.',
+    effect: '빽빽할수록 섬유 사이가 좁아 열이 빨리 옮겨집니다. 그래서 더 높은 소리까지 효과가 갑니다.',
+    typical: '보통 5~25 kg/m³ 입니다.',
+  },
+  fillFraction: {
+    term: '충전 비율',
+    full: '흡음재 충전 비율 (Fill fraction)',
+    plain: '상자 속 공간 중 흡음재를 채운 부분의 비율(%)입니다.',
+    effect: '많이 채울수록 상자가 커진 효과가 커집니다. 다 채워도 낮은 소리에서 최대 1.4배입니다.',
+    typical: '밀폐형은 흔히 50~100 % 입니다. 벤트형은 포트를 막지 않게 덜 채웁니다.',
   },
 
   // ---- 앰프 · 케이블 ----
@@ -112,12 +272,68 @@ export const HELP_TEXT = {
     effect: '2배로 올리면 소리는 6 dB 커지고, 진동판 편심도 2배가 됩니다.',
     typical: '측정 관례는 2.83 V 입니다. 8 Ω 저항에 1 W 를 주는 전압입니다.',
   },
-  Rg: {
-    term: 'Rg',
-    full: '앰프 출력 저항 + 케이블 저항 (Source resistance)',
-    plain: '앰프와 스피커 사이에 끼어 있는 저항입니다. 앰프 내부 저항과 전선 저항을 더한 값입니다.',
-    effect: '클수록 Qes 가 커진 것처럼 (Qes·(Re+Rg)/Re) 동작해 공진이 더 울립니다. 소리도 조금 작아집니다.',
-    typical: '좋은 앰프와 굵은 전선은 0.1 Ω 미만입니다. 이 값이 같으면 케이블 가격은 결과를 바꾸지 않습니다.',
+  dampingFactor: {
+    term: 'DF',
+    full: '앰프 댐핑 팩터 (Damping factor)',
+    plain: '8 Ω 을 앰프 출력 저항으로 나눈 값입니다. 클수록 앰프 속 저항이 작습니다.',
+    effect: '출력 저항은 8 Ω ÷ DF 입니다. 이 저항이 Re 에 더해져 Qes 가 조금 커진 것처럼 동작합니다.',
+    typical: '요즘 트랜지스터 앰프는 보통 100~1000 이고, 진공관 앰프는 1~20 입니다.',
+  },
+  cableMaterial: {
+    term: '재질',
+    full: '케이블 도체 재질 (Conductor material)',
+    plain: '전선 속 금속입니다. 구리, 무산소동(OFC), 은, 금, 알루미늄 중에 고릅니다.',
+    effect: '전기가 덜 통하는 금속일수록 저항이 커집니다. 은은 구리보다 약 8 % 잘 통합니다.',
+    typical: '보통 구리입니다. 금은 구리보다 약 28 %, 알루미늄은 약 54 % 덜 통합니다.',
+  },
+  cablePurity: {
+    term: '순도',
+    full: '도체 순도 등급, 나인 수 (Purity grade)',
+    plain: '금속에 섞인 불순물이 얼마나 적은지입니다. 4N 은 99.99 %, 7N 은 99.99999 % 순수합니다.',
+    effect: '상온 저항은 대부분 금속 원자의 떨림이 정합니다. 불순물은 아주 차가울 때만 크게 중요합니다.',
+    typical: '표준은 재질의 일반 값입니다. 4N 과 7N 의 저항 차이는 1 % 미만입니다.',
+  },
+  cableCryo: {
+    term: '동결 처리',
+    full: '극저온 처리 (Cryogenic treatment)',
+    plain: '전선을 아주 차갑게 얼렸다가 다시 녹이는 처리입니다.',
+    effect: '켜도 계산 결과는 그대로입니다. 바뀐다는 저항 차이가 측정 오차보다 작기 때문입니다.',
+    typical: '오디오 케이블 광고에 자주 나오는 처리입니다.',
+  },
+  cableArea: {
+    term: '단면적',
+    full: '도체 단면적, 한쪽 선 (Conductor cross-section)',
+    plain: '+ 선이나 − 선 한쪽에 든 금속의 넓이(mm²)입니다.',
+    effect: '2배 굵게 하면 직류 저항이 절반이 됩니다.',
+    typical: '스피커 선은 보통 0.75~4 mm² 입니다. 2.5 mm² 는 약 13 AWG 입니다.',
+  },
+  cableLength: {
+    term: '선 길이',
+    full: '케이블 길이, 한쪽 (Cable length)',
+    plain: '앰프에서 스피커까지의 길이(m)입니다. 전기는 갔다가 돌아오므로 계산은 2배로 합니다.',
+    effect: '길이에 비례해 저항과 인덕턴스가 커집니다.',
+    typical: '집에서는 보통 2~10 m 입니다.',
+  },
+  cableStranding: {
+    term: '구조',
+    full: '도체 구조, 단선·연선·리츠선 (Stranding)',
+    plain: '굵은 한 가닥(단선), 맨 가닥 여러 개(연선), 따로 절연한 가닥(리츠선) 중에 고릅니다.',
+    effect: '리츠선은 높은 소리에서 전류가 겉으로 몰리는 표피 효과를 줄입니다. 연선은 단선과 같게 계산합니다.',
+    typical: '20 kHz 에서 구리의 표피 깊이는 약 0.47 mm 입니다.',
+  },
+  cableStrands: {
+    term: '가닥 수',
+    full: '가닥 수 (Number of strands)',
+    plain: '연선이나 리츠선 안의 가는 가닥 개수입니다. 전체 금속 넓이는 그대로입니다.',
+    effect: '리츠선은 가닥이 많을수록 가닥이 가늘어져 표피 효과가 줄어듭니다. 연선은 결과가 같습니다.',
+    typical: '보통 수십~수백 가닥입니다.',
+  },
+  cableSpacing: {
+    term: '선간 거리',
+    full: '두 도체 중심 사이 거리 (Conductor spacing)',
+    plain: '+ 선과 − 선의 한가운데끼리 떨어진 거리(mm)입니다.',
+    effect: '멀수록 인덕턴스가 커집니다. 도체 지름보다는 커야 합니다.',
+    typical: '보통 3~10 mm 입니다. 두 선 사이의 정전 용량은 계산에 넣지 않습니다.',
   },
 
   // ---- 계산값 ----
@@ -126,7 +342,7 @@ export const HELP_TEXT = {
     full: '전체 Q 값 (Total Q factor)',
     plain: '기계와 전기 제동을 합친 값입니다. Qts = Qms·Qes / (Qms + Qes) 로 구합니다.',
     effect: '클수록 공진에서 소리가 부풀고, 작을수록 저음이 일찍 줄어듭니다. 밀폐형의 Qtc 를 정합니다.',
-    typical: '밀폐형 우퍼는 흔히 0.3~0.5 입니다. Rg 는 넣지 않은 값입니다.',
+    typical: '밀폐형 우퍼는 흔히 0.3~0.5 입니다. 앰프·케이블 저항은 넣지 않은 값입니다.',
   },
   eta0: {
     term: 'η₀',
@@ -166,16 +382,65 @@ export const HELP_TEXT = {
   fc: {
     term: 'fc',
     full: '박스 공진 주파수 (Closed-box resonance frequency)',
-    plain: '박스에 넣었을 때의 공진 주파수입니다. fc = Fs·√(1+α) 입니다.',
+    plain: '빈 박스에 넣었을 때의 공진 주파수입니다. fc = Fs·√(1+α) 입니다.',
     effect: '낮을수록 저음이 더 낮게 내려갑니다. fc 아래에서는 옥타브마다 12 dB 씩 줄어듭니다.',
-    typical: '가정용 밀폐형 우퍼는 흔히 40~80 Hz 입니다.',
+    typical: '가정용 밀폐형 우퍼는 흔히 40~80 Hz 입니다. 흡음재를 넣으면 실제 공진은 더 낮아집니다.',
   },
   Qtc: {
     term: 'Qtc',
     full: '박스 전체 Q 값 (Total Q of the closed box)',
-    plain: '박스에 넣은 뒤의 전체 Q 로, Qtc = Qts·√(1+α) 입니다. 박스 손실과 Rg 는 뺀 값입니다.',
+    plain: '박스에 넣은 뒤의 전체 Q 로, Qtc = Qts·√(1+α) 입니다. 손실, 흡음재, 앰프·케이블은 뺀 값입니다.',
     effect: '0.707 이면 가장 평평합니다. 그보다 크면 fc 근처가 부풉니다. 0.5 쯤이면 일찍 줄지만 울림이 적습니다.',
     typical: '흔히 0.6~1.0 입니다.',
+  },
+  fb: {
+    term: 'fb',
+    full: '포트 튜닝 주파수 (Port tuning frequency)',
+    plain: '포트 속 공기와 상자 공기가 함께 울리는 주파수입니다. fb = 1 / (2π·√(Map·Cab)) 입니다.',
+    effect: 'Map 은 포트 공기의 무게, Cab 는 상자 공기의 말랑함입니다. 이 근처에서 진동판이 가장 덜 움직입니다.',
+    typical: '흔히 30~60 Hz 입니다. 임피던스 골은 손실 때문에 fb 와 몇 % 어긋날 수 있습니다.',
+  },
+  fsPr: {
+    term: 'fs,pr',
+    full: 'PR 자체 공진 주파수 (Passive radiator resonance)',
+    plain: 'PR 혼자 허공에서 가장 잘 흔들리는 주파수입니다. fs,pr = 1 / (2π·√(Mmp·Cms)) 입니다.',
+    effect: 'Mmp 는 공기까지 합친 PR 무게입니다. 이 주파수에서 소리가 크게 패입니다.',
+    typical: '항상 fp 보다 낮습니다.',
+  },
+  fp: {
+    term: 'fp',
+    full: 'PR 시스템 튜닝 주파수 (System tuning frequency)',
+    plain: 'PR 과 상자 공기가 함께 울리는 주파수입니다. fp = fs,pr·√(1 + n·Vap/Vb) 입니다.',
+    effect: 'n 은 PR 개수, Vap 는 PR 고무와 똑같이 말랑한 공기의 부피입니다.',
+    typical: '벤트형의 fb 와 같은 역할입니다. 흔히 Fs 근처로 맞춥니다.',
+  },
+  ampRout: {
+    term: '앰프 저항',
+    full: '앰프 출력 저항 (Amplifier output resistance)',
+    plain: '앰프 속에 숨은 저항입니다. 8 Ω ÷ DF 로 구합니다.',
+    effect: '이 값과 케이블 저항이 Re 에 더해집니다. 클수록 공진이 조금 더 울립니다.',
+    typical: 'DF 100 이면 0.08 Ω 입니다.',
+  },
+  cableRdc: {
+    term: '루프 저항',
+    full: '케이블 왕복 직류 저항 (Loop DC resistance)',
+    plain: '가는 선과 오는 선을 합친 직류 저항입니다. R = 2·l·ρ / A 입니다.',
+    effect: 'l 은 한쪽 길이, ρ 는 금속의 비저항, A 는 단면적입니다. 앰프 저항과 함께 Re 에 더해집니다.',
+    typical: '3 m, 2.5 mm² 구리는 약 0.04 Ω 입니다.',
+  },
+  cableVsIdeal: {
+    term: '0 Ω 대비',
+    full: '이상적인 소스 대비 SPL 차이 (SPL change vs. ideal source)',
+    plain: '저항이 0 Ω 인 꿈의 앰프와 선에 비해 소리 크기가 몇 dB 달라지는지입니다.',
+    effect: '앰프 저항, 케이블 저항과 인덕턴스를 모두 넣은 값입니다. 음수면 소리가 작아집니다.',
+    typical: '사람 귀가 겨우 알아채는 크기 차이는 약 0.2~1 dB 입니다.',
+  },
+  cableVsCopper: {
+    term: '구리 대비',
+    full: '표준 구리 단선 대비 SPL 차이 (SPL change vs. standard copper)',
+    plain: '굵기·길이·간격이 같은 평범한 구리 단선과 비교한 소리 크기 차이입니다.',
+    effect: '재질, 순도, 동결 처리, 구조를 바꾼 효과만 남습니다. 양수면 소리가 커집니다.',
+    typical: '3 m 에서는 대개 0.03 dB 보다 작습니다. 사람 귀는 약 0.2 dB 부터 겨우 알아챕니다.',
   },
 
   // ---- 그래프 ----
@@ -191,7 +456,7 @@ export const HELP_TEXT = {
     full: '전기 임피던스 크기 |Z| (Impedance magnitude)',
     plain: '앰프가 보는 스피커의 저항을 주파수별로 그립니다. 임피던스는 "교류에 대한 저항"입니다.',
     effect: '공진(무한 배플은 Fs, 밀폐형은 fc)에서 봉우리가 생깁니다. 고음에서는 Le 때문에 다시 오릅니다.',
-    typical: '가장 낮은 곳은 Re 근처입니다. 봉우리는 수십 Ω 까지 오릅니다.',
+    typical: '가장 낮은 곳은 Re 근처입니다. 벤트형·PR 은 봉우리가 둘이고 그 사이에 골이 있습니다.',
   },
   excursion: {
     term: '진동판 편심',
@@ -199,6 +464,20 @@ export const HELP_TEXT = {
     plain: '진동판이 제자리에서 한쪽으로 가장 멀리 간 거리입니다. 지금 입력 전압 기준입니다.',
     effect: '공진 아래에서는 거의 일정하고, 위로 갈수록 빠르게 줄어듭니다. 전압을 2배로 하면 2배가 됩니다.',
     typical: '가로선은 Xmax 입니다. 곡선이 선을 넘으면 실제 스피커는 소리가 일그러집니다.',
+  },
+  excursionPr: {
+    term: '진동판·PR 편심',
+    full: '진동판과 PR 편심, 최댓값 (Cone and PR excursion, peak)',
+    plain: '유닛 진동판과 PR 하나가 한쪽으로 가장 멀리 간 거리를 함께 그립니다.',
+    effect: 'fp 근처에서는 PR 이 크게 움직이고 유닛은 덜 움직입니다. 가로선은 각각의 Xmax 입니다.',
+    typical: '선이 자기 Xmax 를 넘으면 실제 스피커는 소리가 일그러집니다.',
+  },
+  portVelocity: {
+    term: '포트 공기 속도',
+    full: '포트 속 공기 속도, 최댓값 (Port air velocity, peak)',
+    plain: '포트 안을 드나드는 바람의 가장 빠른 속도(m/s)입니다. 지금 입력 전압 기준입니다.',
+    effect: '보통 fb 근처나 조금 아래에서 가장 빠릅니다. 가로선 17 m/s 를 넘으면 바람 소리가 날 수 있습니다.',
+    typical: '17 m/s 는 음속의 약 5 % 로, 대략적인 경험칙입니다. 포트 끝 모양에 따라 다릅니다.',
   },
   readoutFreq: {
     term: '주파수',
@@ -228,6 +507,20 @@ export const HELP_TEXT = {
     effect: 'Xmax 보다 크면 실제 스피커는 일그러집니다. 입력을 줄이거나 Sd 가 큰 유닛을 씁니다.',
     typical: '공진보다 낮은 저음에서 가장 큽니다.',
   },
+  readoutPrExcursion: {
+    term: 'PR 편심',
+    full: '고른 주파수의 PR 편심, 최댓값 (PR peak excursion)',
+    plain: '고른 주파수에서 PR 하나가 한쪽으로 움직인 최대 거리(mm)입니다.',
+    effect: 'PR Xmax 보다 크면 PR 을 넓게 하거나 개수를 늘립니다.',
+    typical: 'fp 근처와 그 아래 저음에서 큽니다.',
+  },
+  readoutPortVelocity: {
+    term: '포트 속도',
+    full: '고른 주파수의 포트 공기 속도 (Port air velocity)',
+    plain: '고른 주파수에서 포트 속 바람의 가장 빠른 속도(m/s)입니다.',
+    effect: '17 m/s 를 넘으면 포트를 굵게 하거나 개수를 늘립니다.',
+    typical: '굵게 하면 같은 fb 를 위해 포트가 길어집니다.',
+  },
 } as const satisfies Record<string, HelpEntry>
 
 export type HelpKey = keyof typeof HELP_TEXT
@@ -237,10 +530,14 @@ export const GRAPH_KEYS = [
   'spl',
   'impedance',
   'excursion',
+  'excursionPr',
+  'portVelocity',
   'readoutFreq',
   'readoutSpl',
   'readoutImpedance',
   'readoutExcursion',
+  'readoutPrExcursion',
+  'readoutPortVelocity',
 ] as const satisfies readonly HelpKey[]
 
 /** `full` 을 우리말 부분과 끝 괄호의 원어로 나눈다 (원어에 lang="en" 붙이기용). */

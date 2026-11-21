@@ -4,7 +4,7 @@ import { DEFAULT_DESIGN } from '../presets'
 import { GRAPH_KEYS, HELP_TEXT, splitFull, type HelpEntry, type HelpKey } from './helpText'
 
 // 설명 버튼을 붙이는 화면 소스 (topic="..." / helpTopic="..." / topics={[...]} 를 긁는다)
-const SOURCES = import.meta.glob<string>(['../ParamPanel.tsx', '../ResponsePanel.tsx', '../FrequencyChart.tsx'], {
+const SOURCES = import.meta.glob<string>('../*.tsx', {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -24,10 +24,16 @@ function usedTopics(): Set<string> {
 // 작업 지시서의 대상 목록 (빠짐없이)
 const REQUIRED: readonly HelpKey[] = [
   'preset', 'Fs', 'Qms', 'Qes', 'Vas', 'Re', 'Le', 'Sd', 'Xmax',
-  'sealed', 'ib', 'Vb',
-  'Vg', 'Rg',
-  'Qts', 'eta0', 'sensitivity', 'Bl', 'Mms', 'alpha', 'fc', 'Qtc',
-  'spl', 'impedance', 'excursion', 'readoutFreq', 'readoutSpl', 'readoutImpedance', 'readoutExcursion',
+  'sealed', 'vented', 'pr', 'ib', 'Vb',
+  'portShape', 'portDiameter', 'portWidth', 'portHeight', 'portCount', 'portLength', 'portInnerEnd', 'QL', 'targetFb',
+  'prPreset', 'prSd', 'prMmd', 'prCms', 'prQms', 'prAddedMass', 'prCount', 'prXmax',
+  'fillMaterial', 'fillDensity', 'fillFraction',
+  'Vg', 'dampingFactor', 'cableMaterial', 'cablePurity', 'cableCryo', 'cableArea', 'cableLength', 'cableStranding',
+  'cableStrands', 'cableSpacing',
+  'Qts', 'eta0', 'sensitivity', 'Bl', 'Mms', 'alpha', 'fc', 'Qtc', 'fb', 'fsPr', 'fp', 'ampRout', 'cableRdc',
+  'cableVsIdeal', 'cableVsCopper',
+  'spl', 'impedance', 'excursion', 'excursionPr', 'portVelocity',
+  'readoutFreq', 'readoutSpl', 'readoutImpedance', 'readoutExcursion', 'readoutPrExcursion', 'readoutPortVelocity',
 ]
 
 const FIELDS = ['term', 'full', 'plain', 'effect', 'typical'] as const
@@ -37,7 +43,7 @@ const sentences = (s: string) => s.split(/(?<=[.!?])\s+/).filter((x) => x.length
 describe('helpText 범위', () => {
   it('화면 소스에서 찾은 설명 키가 있음', () => {
     // 정규식이 아무것도 못 찾으면 검사가 헛돌므로 개수도 확인
-    expect(Object.keys(SOURCES)).toHaveLength(3)
+    expect(Object.keys(SOURCES).length).toBeGreaterThanOrEqual(6)
     const used = usedTopics()
     expect(used.size).toBeGreaterThanOrEqual(REQUIRED.length)
     for (const k of used) expect(HELP_TEXT, `없는 키: ${k}`).toHaveProperty(k)
@@ -90,9 +96,30 @@ describe('helpText 의 식이 sim 계산과 일치', () => {
     expect(HELP_TEXT.Qtc.plain).toContain('Qtc = Qts·√(1+α)')
     expect(HELP_TEXT.eta0.effect).toContain('η₀ = 4π²·Fs³·Vas / (c³·Qes)')
     expect(HELP_TEXT.sensitivity.plain).toMatch(/2\.83 V.*1 m.*반공간/)
+    expect(HELP_TEXT.fb.plain).toContain('fb = 1 / (2π·√(Map·Cab))')
+    expect(HELP_TEXT.fsPr.plain).toContain('fs,pr = 1 / (2π·√(Mmp·Cms))')
+    expect(HELP_TEXT.fp.plain).toContain('fp = fs,pr·√(1 + n·Vap/Vb)')
+    expect(HELP_TEXT.cableRdc.plain).toContain('R = 2·l·ρ / A')
+    expect(HELP_TEXT.dampingFactor.effect).toContain('8 Ω ÷ DF')
+    expect(HELP_TEXT.ampRout.plain).toContain('8 Ω ÷ DF')
+    expect(HELP_TEXT.portVelocity.typical).toContain('경험칙')
   })
 
-  const base: DesignParams = { ...DEFAULT_DESIGN, box: 'ib', LeMH: 0, Rg: 0, Vg: 2.83 }
+  it('지시서 금지 문구: 임피던스 최소점을 튜닝이라 부르지 않음', () => {
+    for (const [k, e] of entries) {
+      for (const f of FIELDS) expect(e[f], `${k}.${f}`).not.toMatch(/임피던스 (최소|골)[^.]*(=|이 곧|가 곧)/)
+    }
+  })
+
+  // 이상 소스(DF 매우 큼 + 거의 0 길이 선) → 예전 Rg = 0 과 같은 조건
+  const base: DesignParams = {
+    ...DEFAULT_DESIGN,
+    box: 'ib',
+    LeMH: 0,
+    Vg: 2.83,
+    dampingFactor: 1e12,
+    cableLengthM: 1e-9,
+  }
 
   it('계산값 표시 식 = sim 결과 (Qts, α, fc, Qtc)', () => {
     const e = evaluate({ ...base, box: 'sealed' })

@@ -77,3 +77,10 @@ export function formatTick(v: number, step: number): string {
   const decimals = Math.max(0, Math.min(3, -Math.floor(Math.log10(step) + 1e-9)))
   return v.toFixed(decimals)
 }
+
+/** 부호 붙인 dB (소수 6자리). 반올림해 0 이면 부호 없이 */
+export function formatDbDelta(v: number): string {
+  const s = Math.abs(v).toFixed(6)
+  if (Number(s) === 0) return `${s} dB`
+  return `${v > 0 ? '+' : '−'}${s} dB`
+}

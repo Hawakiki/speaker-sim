@@ -8,32 +8,43 @@ export interface ChartReference {
   readonly label: string
 }
 
+export interface ChartSeries {
+  /** 범례·끝 라벨 이름 (시리즈가 2개 이상일 때 표시) */
+  readonly label: string
+  readonly values: Float64Array
+}
+
 interface Props {
   title: string
   unit: string
   freqs: Float64Array
-  values: Float64Array
+  /** 같은 단위의 시리즈들 (축 하나). 색은 고정 순서 series-1, series-2 */
+  series: readonly ChartSeries[]
   domain: readonly [number, number]
   hoverIndex: number | null
   onHover: (i: number | null) => void
-  reference?: ChartReference
+  references?: readonly ChartReference[]
   height?: number
   /** 제목 옆 설명 버튼 (카드는 제목 아래에 펼침) */
   helpTopic?: HelpKey
 }
 
 const M = { l: 44, r: 14, t: 10, b: 24 }
+/** 시리즈 2개 이상일 때 끝 직접 라벨 자리 */
+const END_LABEL_W = 58
+/** 끝 라벨끼리 최소 세로 간격 [px] */
+const LABEL_GAP = 13
 
-/** 로그 주파수 x축 + 선형 y축 단일 시리즈 라인 차트 (SVG). */
+/** 로그 주파수 x축 + 선형 y축 라인 차트 (SVG). 여러 시리즈는 같은 단위·같은 축만. */
 export function FrequencyChart({
   title,
   unit,
   freqs,
-  values,
+  series,
   domain,
   hoverIndex,
   onHover,
-  reference,
+  references = [],
   height = 190,
   helpTopic,
 }: Props) {
@@ -49,24 +60,41 @@ export function FrequencyChart({
     return () => ro.disconnect()
   }, [])
 
+  const multi = series.length > 1
+  const mr = M.r + (multi ? END_LABEL_W : 0)
   const fMin = freqs[0]
   const fMax = freqs[freqs.length - 1]
-  const pw = Math.max(10, width - M.l - M.r)
+  const pw = Math.max(10, width - M.l - mr)
   const ph = height - M.t - M.b
   const [d0, d1] = domain
   const x = (f: number) => M.l + (Math.log(f / fMin) / Math.log(fMax / fMin)) * pw
   const y = (v: number) => M.t + (1 - (v - d0) / (d1 - d0)) * ph
 
-  const path = useMemo(() => {
+  const paths = useMemo(() => {
     const lx = Math.log(fMax / fMin)
-    let s = ''
-    for (let i = 0; i < freqs.length; i++) {
-      const px = M.l + (Math.log(freqs[i] / fMin) / lx) * pw
-      const py = M.t + (1 - (values[i] - d0) / (d1 - d0)) * ph
-      s += `${i === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`
-    }
-    return s
-  }, [freqs, values, fMin, fMax, pw, ph, d0, d1])
+    return series.map(({ values }) => {
+      let s = ''
+      for (let i = 0; i < freqs.length; i++) {
+        const px = M.l + (Math.log(freqs[i] / fMin) / lx) * pw
+        const py = M.t + (1 - (values[i] - d0) / (d1 - d0)) * ph
+        s += `${i === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`
+      }
+      return s
+    })
+  }, [freqs, series, fMin, fMax, pw, ph, d0, d1])
+
+  // 끝 직접 라벨: 마지막 값 위치, 겹치면 아래로 밀고 플롯 안으로 끼움
+  const endLabels = useMemo(() => {
+    if (!multi) return []
+    const clamp = (v: number) => Math.min(M.t + ph, Math.max(M.t, v))
+    const items = series
+      .map((s, i) => ({ i, label: s.label, y: clamp(M.t + (1 - (s.values[s.values.length - 1] - d0) / (d1 - d0)) * ph) }))
+      .sort((a, b) => a.y - b.y)
+    for (let k = 1; k < items.length; k++) items[k].y = Math.max(items[k].y, items[k - 1].y + LABEL_GAP)
+    const over = items.length ? items[items.length - 1].y - (M.t + ph) : 0
+    if (over > 0) for (const it of items) it.y -= over
+    return items
+  }, [multi, series, d0, d1, ph])
 
   const yTicks = niceTicks(d0, d1, 5)
   const yStep = yTicks.length > 1 ? yTicks[1] - yTicks[0] : 1
@@ -108,8 +136,7 @@ export function FrequencyChart({
     </figcaption>
   )
 
-  const hv = hoverIndex !== null ? values[hoverIndex] : null
-  const hoverInDomain = hv !== null && hv >= d0 && hv <= d1
+  const names = multi ? `: ${series.map((s) => s.label).join(', ')}` : ''
 
   return (
     <figure className="chart">
@@ -125,12 +152,24 @@ export function FrequencyChart({
       ) : (
         caption(null)
       )}
+      {multi && (
+        <ul className="chart-legend" aria-hidden="true">
+          {series.map((s, i) => (
+            <li key={s.label}>
+              <svg width="16" height="8" className={`swatch series-${i + 1}`}>
+                <line x1="1" x2="15" y1="4" y2="4" />
+              </svg>
+              {s.label}
+            </li>
+          ))}
+        </ul>
+      )}
       <div ref={boxRef} className="chart-box">
         <svg
           width={width}
           height={height}
           role="img"
-          aria-label={`${title} (${unit}), ${formatHz(fMin)}–${formatHz(fMax)} Hz. 방향키로 주파수 이동`}
+          aria-label={`${title} (${unit})${names}, ${formatHz(fMin)}–${formatHz(fMax)} Hz. 방향키로 주파수 이동`}
           tabIndex={0}
           onPointerMove={onPointerMove}
           onPointerLeave={() => onHover(null)}
@@ -161,21 +200,45 @@ export function FrequencyChart({
           ))}
           <line className="axis" x1={M.l} x2={M.l + pw} y1={M.t + ph} y2={M.t + ph} />
 
-          {reference && reference.value >= d0 && reference.value <= d1 && (
-            <g>
-              <line className="reference" x1={M.l} x2={M.l + pw} y1={y(reference.value)} y2={y(reference.value)} />
-              <text className="reference-label" x={M.l + pw - 4} y={y(reference.value) - 5} textAnchor="end">
-                {reference.label}
-              </text>
-            </g>
+          {references.map((ref, k) =>
+            ref.value >= d0 && ref.value <= d1 ? (
+              <g key={ref.label}>
+                <line className="reference" x1={M.l} x2={M.l + pw} y1={y(ref.value)} y2={y(ref.value)} />
+                {/* 기준선이 둘이면 라벨을 오른쪽/왼쪽으로 나눠 겹치지 않게 */}
+                <text
+                  className="reference-label"
+                  x={k % 2 === 0 ? M.l + pw - 4 : M.l + 4}
+                  y={y(ref.value) - 5}
+                  textAnchor={k % 2 === 0 ? 'end' : 'start'}
+                >
+                  {ref.label}
+                </text>
+              </g>
+            ) : null,
           )}
 
-          <path className="series" d={path} clipPath={`url(#${clipId})`} />
+          {paths.map((d, i) => (
+            <path key={series[i].label} className={`series series-${i + 1}`} d={d} clipPath={`url(#${clipId})`} />
+          ))}
+
+          {endLabels.map((l) => (
+            <g key={l.label} className="end-label">
+              <line className={`series series-${l.i + 1}`} x1={M.l + pw + 4} x2={M.l + pw + 12} y1={l.y} y2={l.y} />
+              <text className="end-label-text" x={M.l + pw + 15} y={l.y} dy="0.32em">
+                {l.label}
+              </text>
+            </g>
+          ))}
 
           {hoverIndex !== null && (
             <g pointerEvents="none">
               <line className="crosshair" x1={x(freqs[hoverIndex])} x2={x(freqs[hoverIndex])} y1={M.t} y2={M.t + ph} />
-              {hoverInDomain && <circle className="marker" cx={x(freqs[hoverIndex])} cy={y(hv)} r={4} />}
+              {series.map((s, i) => {
+                const v = s.values[hoverIndex]
+                return v >= d0 && v <= d1 ? (
+                  <circle key={s.label} className={`marker series-${i + 1}`} cx={x(freqs[hoverIndex])} cy={y(v)} r={4} />
+                ) : null
+              })}
             </g>
           )}
 
