@@ -87,8 +87,10 @@ export type Side = { readonly kind: 'chamber'; readonly chamberId: string } | { 
  * 연결체가 붙는 자리.
  *   face: 상자 바깥면 → 연결체의 "앞(A면)" 이 바깥을 향함 (법선 = 면 법선)
  *   divider: 칸막이 → A면이 칸막이 축의 + 방향을 향함
- * uv: 면 위 2D 위치 [m], 면 중심 기준. 면을 바깥에서 볼 때 u = 오른쪽, v = 위
- *     (±y 면은 바깥에서 볼 때 u = +x, v = −z(아랫면)/+z(윗면) 로 정의 — 계산 모듈에서 고정).
+ * uv: 면 위 2D 위치 [m], 면 중심 기준. 면을 바깥에서 볼 때 u = 오른쪽, v = 위. 항상 u × v = 바깥 법선.
+ *     (상자 로컬) +z: u=+x v=+y,  −z: u=−x v=+y,  +x: u=−z v=+y,  −x: u=+z v=+y,
+ *                 +y(윗면): u=+x v=−z,  −y(아랫면): u=+x v=+z.   칸막이는 + 축 면과 같은 u, v.
+ *     정의는 geometry.ts 의 faceFrame 이 기준.
  */
 export type Mount =
   | { readonly kind: 'face'; readonly enclosureId: string; readonly face: FaceId; readonly uv: readonly [number, number] }
