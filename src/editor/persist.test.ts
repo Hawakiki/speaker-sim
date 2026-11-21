@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../scene/examples'
-import { moveConnector, updateChamber } from './ops'
+import type { SpeakerScene } from '../scene/types'
+import { moveConnector, setRoom, updateChamber } from './ops'
+import { ROOM_PRESETS } from './room/presets'
+import { applyRoomPreset } from './room/roomOps'
 import {
   AUTOSAVE_KEY,
   exportScene,
@@ -10,6 +13,9 @@ import {
   saveAutosave,
   type KeyValueStore,
 } from './persist'
+
+/** 방을 스피커에서 멀리 (스피커가 방 밖) */
+const placeRoomFar = (s: SpeakerScene) => setRoom(s, { ...s.room!, origin: [10, 0, 10] })
 
 const fail = (text: string, strict = true) => {
   const r = importSceneJson(text, strict)
@@ -85,6 +91,27 @@ describe('내보내기/가져오기', () => {
     const text = exportScene(s)
     expect(fail(text).some((m) => m.includes('겹침'))).toBe(true)
     expect(importSceneJson(text, false).ok).toBe(true)
+  })
+
+  it('방: 왕복 동일, 크기 1.5–30 m 밖·모르는 재질·면 빠짐은 거부, 없으면 room 키 없음', () => {
+    const s = applyRoomPreset(TWO_WAY_SEALED, ROOM_PRESETS[0])
+    expect(s.room).toBeDefined()
+    expect(importSceneJson(exportScene(s))).toEqual({ ok: true, scene: s })
+    const r0 = importSceneJson(exportScene(TWO_WAY_SEALED))
+    expect(r0.ok && 'room' in r0.scene).toBe(false)
+    const at = (mutate: (j: { room: { size: number[]; origin: number[]; surfaces: Record<string, unknown> } }) => void) => {
+      const j = JSON.parse(exportScene(s))
+      mutate(j)
+      return fail(JSON.stringify(j))[0]
+    }
+    expect(at((j) => (j.room.size[0] = 1.4))).toMatch(/room\.size\[0\]: 1\.5 ~ 30/)
+    expect(at((j) => (j.room.size[2] = 31))).toMatch(/room\.size\[2\]/)
+    expect(at((j) => (j.room.surfaces['-y'] = 'lava'))).toMatch(/room\.surfaces\.-y/)
+    expect(at((j) => delete j.room.surfaces['+z'])).toMatch(/room\.surfaces\.\+z/)
+    expect(at((j) => (j.room.origin = [0, 0]))).toMatch(/room\.origin/)
+    // 방 밖 상자는 모양 문제가 아니라 (정보줄의) 배치 문제 → 가져오기는 됨
+    const out = placeRoomFar(s)
+    expect(importSceneJson(exportScene(out)).ok).toBe(true)
   })
 
   it('알 수 없는 필드는 버리고, __proto__ 키로 프로토타입을 바꾸지 못함', () => {

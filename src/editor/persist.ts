@@ -19,11 +19,14 @@ import type {
   Enclosure,
   FaceId,
   Mount,
+  RoomSpec,
   Side,
   SpeakerScene,
   Vec3,
 } from '../scene/types'
 import { validateSceneRefs } from '../scene/validate'
+import { ROOM_MATERIAL_IDS } from '../room/materials'
+import { ROOM_ORIGIN_LIMIT, ROOM_SIZE_RANGE } from './ops'
 import type { BoxFill, FillMaterial } from '../sim/boxFill'
 import { DIAPHRAGM_MATERIALS } from '../sim/materials'
 import type { CableSpec, Stranding } from '../sim/cable'
@@ -346,6 +349,18 @@ function cable(v: unknown, p: string): CableSpec | null {
   return spec
 }
 
+/** 방: 안쪽 치수 1.5–30 m (ops.ROOM_SIZE_RANGE), 원점 ±100 m, 면 6개 재질은 흡음률 표의 id */
+function room(v: unknown, p: string): RoomSpec {
+  const o = obj(v, p)
+  const s = obj(o.surfaces, `${p}.surfaces`)
+  const m = (f: FaceId) => oneOf(s[f], `${p}.surfaces.${f}`, ROOM_MATERIAL_IDS)
+  return {
+    size: vec3(o.size, `${p}.size`, ROOM_SIZE_RANGE[0], ROOM_SIZE_RANGE[1]),
+    origin: vec3(o.origin, `${p}.origin`, -ROOM_ORIGIN_LIMIT, ROOM_ORIGIN_LIMIT),
+    surfaces: { '-x': m('-x'), '+x': m('+x'), '-y': m('-y'), '+y': m('+y'), '-z': m('-z'), '+z': m('+z') },
+  }
+}
+
 /** 모양 검사 + 다시 만들기. 실패하면 첫 문제를 던진다 */
 function sceneShape(v: unknown): SpeakerScene {
   const o = obj(v, '장면')
@@ -374,6 +389,7 @@ function sceneShape(v: unknown): SpeakerScene {
     },
     listening: { position: vec3(listening.position, 'listening.position') },
     driverModels: arr(o.driverModels, 'driverModels').map((x, i) => driverModel(x, `driverModels[${i}]`)),
+    ...(o.room !== undefined && o.room !== null ? { room: room(o.room, 'room') } : {}),
   }
 }
 
