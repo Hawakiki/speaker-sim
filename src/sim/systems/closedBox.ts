@@ -5,7 +5,7 @@ import { coneRadius, type Driver } from '../driver'
 import { Circuit, GND } from '../mna'
 import { pistonAirMassAcoustic, pistonRadiationImpedance } from '../radiation'
 import { addDriver } from './driverCircuit'
-import { computeResponse, DEFAULT_DRIVE, type DriveConditions, type FrequencyResponse, type Probes } from './response'
+import { addAmplifier, computeResponse, DEFAULT_DRIVE, type DriveConditions, type FrequencyResponse, type Probes } from './response'
 
 export interface ClosedBoxDesign {
   readonly driver: Driver
@@ -31,8 +31,7 @@ export function buildClosedBox(
 ): { circuit: Circuit; probes: Probes } {
   const d = design.driver
   const c = new Circuit()
-  const source = c.voltageSource('amp', GND, drive.Vg, 'Vg')
-  c.resistor('amp', 'spk+', drive.Rg, 'Rg')
+  const source = addAmplifier(c, drive)
   const { coneVelocity } = addDriver(c, d, air, { elecPlus: 'spk+', front: 'front', rear: 'rear' }, 'drv')
 
   const a = coneRadius(d)

@@ -1,10 +1,11 @@
 import { STANDARD_AIR, type Air } from '../air'
+import { filledBoxImpedance, type BoxFill } from '../boxFill'
 import { Complex } from '../complex'
 import { coneRadius, type Driver } from '../driver'
-import { Circuit, GND, type Branch } from '../mna'
+import { Circuit, GND, type Branch, type ImpedanceFn } from '../mna'
 import { pistonAirMassAcoustic, pistonRadiationImpedance } from '../radiation'
 import { addDriver } from './driverCircuit'
-import { computeResponse, DEFAULT_DRIVE, type DriveConditions, type FrequencyResponse, type Probes } from './response'
+import { addAmplifier, computeResponse, DEFAULT_DRIVE, type DriveConditions, type FrequencyResponse, type Probes } from './response'
 
 /**
  * 포트 안쪽 끝 보정 계수 (Δ = k·a).
@@ -42,6 +43,8 @@ export interface VentedBoxDesign {
   readonly Qa?: number
   /** 포트 손실 Q. 기본 Infinity (없음) */
   readonly Qp?: number
+  /** 흡음재 (없으면 빈 박스). 튜닝 fb 와 Q 기준은 빈 박스 값 그대로 — 충전하면 실제 튜닝이 조금 내려간다 */
+  readonly fill?: BoxFill
 }
 
 /** 벤트형 응답: 공통 응답 + 포트 공기 속도 */
@@ -109,6 +112,7 @@ export function portLengthForTuning(
  *   QL = ωb·Cab·RaL       (누설, Cab 와 병렬 저항)  → RaL = QL / (ωb·Cab)
  *   QA = 1 / (ωb·Cab·RaB)  (흡음, Cab 와 직렬 저항)  → RaB = 1 / (ωb·Cab·QA)
  * Q = ∞ 는 소자를 빼거나 (누설) 저항 0 (흡음) 으로 처리해 특이 행렬을 피한다.
+ * airZ 를 주면 (흡음재 boxFill 복소 컴플라이언스) 1/(jωCab) 대신 쓴다. Q→R 변환은 빈 박스 Cab 기준 그대로.
  */
 export function addBoxAir(
   c: Circuit,
@@ -118,10 +122,12 @@ export function addBoxAir(
   QL: number,
   Qa: number,
   prefix: string,
+  airZ?: ImpedanceFn,
 ): void {
   if (!(QL > 0) || !(Qa > 0)) throw new Error(`QL, Qa 는 양수 (Infinity 허용): QL=${QL}, Qa=${Qa}`)
   const RaB = Number.isFinite(Qa) ? 1 / (wb * Cab * Qa) : 0
-  c.impedance(node, GND, (w) => new Complex(RaB, -1 / (w * Cab)), `${prefix}.Cab`)
+  const zAir: ImpedanceFn = airZ ?? ((w) => new Complex(0, -1 / (w * Cab)))
+  c.impedance(node, GND, (w) => zAir(w).add(RaB), `${prefix}.Cab`)
   if (Number.isFinite(QL)) c.resistor(node, GND, QL / (wb * Cab), `${prefix}.RaL`)
 }
 
@@ -163,8 +169,7 @@ export function buildVented(
   if (!(Qp > 0)) throw new Error(`Qp 는 양수 (Infinity 허용): ${Qp}`)
 
   const c = new Circuit()
-  const source = c.voltageSource('amp', GND, drive.Vg, 'Vg')
-  c.resistor('amp', 'spk+', drive.Rg, 'Rg')
+  const source = addAmplifier(c, drive)
   const { coneVelocity } = addDriver(c, d, air, { elecPlus: 'spk+', front: 'front', rear: 'rear' }, 'drv')
 
   const a = coneRadius(d)
@@ -173,7 +178,8 @@ export function buildVented(
 
   const Cab = boxCompliance(design.Vb, air)
   const wb = 2 * Math.PI * portTuningFrequency(design.Vb, port, air)
-  addBoxAir(c, 'box', Cab, wb, QL, Qa, 'box')
+  const airZ = design.fill ? filledBoxImpedance(design.Vb, design.fill, air) : undefined
+  addBoxAir(c, 'box', Cab, wb, QL, Qa, 'box', airZ)
 
   const n = portCount(port)
   const Sp = portArea(port)

@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { STANDARD_AIR as air } from './air'
 import { filledBoxCompliance, filledBoxImpedance, fillRelaxationTime, type BoxFill } from './boxFill'
+import { sourceImpedance } from './cable'
+import { Complex } from './complex'
 import { driverFromTS, thieleSmall } from './driver'
 import { logFrequencies } from './sweep'
 import { simulateClosedBox } from './systems/closedBox'
+import { simulatePassiveRadiator } from './systems/passiveRadiator'
+import { portTuningFrequency, simulateVented } from './systems/vented'
 
 const Vb = 0.01
 const C0 = Vb / (air.rho * air.c * air.c)
@@ -77,5 +81,58 @@ describe('흡음재를 넣은 밀폐형', () => {
     const fc = thieleSmall(drv, air).Fs * Math.sqrt(1 + TS.Vas / (air.gamma * Vb))
     const pk = peakOf(f, simulateClosedBox({ driver: drv, Vb, fill: glass }, f).impedanceMag)
     expect(pk.f / fc).toBeCloseTo(1, 2)
+  })
+})
+
+describe('M2 통합: 흡음재·소스 임피던스를 모든 박스에', () => {
+  const drv = driverFromTS({ Re: 5.6, Fs: 40, Qms: 4, Qes: 0.45, Vas: 0.02, Sd: 0.0132 }, air)
+  const port = { shape: 'round', diameter: 0.05, length: 0.15 } as const
+
+  function minOf(f: Float64Array, y: Float64Array, lo: number, hi: number): number {
+    let k = -1
+    for (let i = 0; i < f.length; i++) if (f[i] >= lo && f[i] <= hi && (k < 0 || y[i] < y[k])) k = i
+    return f[k]
+  }
+
+  it('벤트형에 흡음재를 넣으면 임피던스 최소점(실제 튜닝)이 내려간다', () => {
+    const f = logFrequencies(15, 80, 400)
+    const fb = portTuningFrequency(Vb, port, air)
+    const empty = minOf(f, simulateVented({ driver: drv, Vb, port }, f).impedanceMag, fb * 0.6, fb * 1.4)
+    const filled = minOf(f, simulateVented({ driver: drv, Vb, port, fill: poly }, f).impedanceMag, fb * 0.6, fb * 1.4)
+    expect(filled).toBeLessThan(empty)
+  })
+
+  it('PR 에도 흡음재가 연결된다 (응답이 달라짐)', () => {
+    const f = new Float64Array([30, 60, 200])
+    const pr = { Sd: 0.0132, Mmd: 0.05, Cms: 5e-4, Qms: 10 }
+    const a = simulatePassiveRadiator({ driver: drv, Vb, pr }, f).impedanceMag
+    const b = simulatePassiveRadiator({ driver: drv, Vb, pr, fill: poly }, f).impedanceMag
+    expect(Math.abs(a[1] - b[1])).toBeGreaterThan(1e-3)
+  })
+
+  it('상수 sourceImpedance = 같은 값의 Rg', () => {
+    const f = logFrequencies(20, 20000, 6)
+    const r1 = simulateClosedBox({ driver: drv, Vb }, f, air, { Vg: 2.83, Rg: 0.5, distance: 1 })
+    const r2 = simulateClosedBox({ driver: drv, Vb }, f, air, {
+      Vg: 2.83,
+      Rg: 0,
+      sourceImpedance: () => new Complex(0.5, 0),
+      distance: 1,
+    })
+    for (let i = 0; i < f.length; i++) expect(r2.splDb[i]).toBeCloseTo(r1.splDb[i], 12)
+  })
+
+  it('케이블 + 앰프 소스 임피던스는 이상 소스보다 아주 조금 작은 소리', () => {
+    const f = new Float64Array([1000])
+    const cable = { material: 'ofc', purity: '7N', length: 3, area: 2.5e-6, spacing: 3.4e-3, stranding: { kind: 'solid' } } as const
+    const ideal = simulateClosedBox({ driver: drv, Vb }, f).splDb[0]
+    const real = simulateClosedBox({ driver: drv, Vb }, f, air, {
+      Vg: 2.83,
+      Rg: 0,
+      sourceImpedance: sourceImpedance(cable, { dampingFactor: 200 }, air),
+      distance: 1,
+    }).splDb[0]
+    expect(real).toBeLessThan(ideal)
+    expect(ideal - real).toBeLessThan(0.2)
   })
 })
