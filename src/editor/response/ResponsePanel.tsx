@@ -2,6 +2,7 @@
  * 응답 패널: 장면(끌기 중이면 draft) → Web Worker 계산 → 작은 차트 (합계 중심) + '자세히' 창 (차트 그리드).
  *   SPL: 합계는 굵게, 웨이별 곡선은 얇고 흐리게 (하나 강조·나머지 배경). 범례 버튼으로 웨이 하나 강조, 보이기 켜고 끄기,
  *        '합계만 / 웨이 포함' 전환. 끝 라벨은 합계와 강조된 웨이만.
+ *   방 모드면 무향 (자유 공간 + 회절) 합계를 회색 점선으로 겹친다 (토글, 읽기값·표에도 같이).
  *   크로스헤어는 모든 차트가 같은 주파수 인덱스를 공유. 읽기값은 값 먼저·라벨 다음, 모든 시리즈.
  * 결과는 responseStore 로 크로스오버 탭·'자세히' 창과 나눈다.
  */
@@ -61,7 +62,7 @@ export function ResponsePanel(p: Props) {
   }, [store, st.last, p.scene, slotState.slots, stale])
 
   const view = useMemo(
-    () => (st.last ? buildView(p.scene, st.last.response, slotState.slots) : null),
+    () => (st.last ? buildView(p.scene, st.last.response, slotState.slots, st.last.room?.anechoicSplDb) : null),
     [st.last, p.scene, slotState.slots],
   )
 
@@ -151,7 +152,7 @@ export function BandToggle(p: { band: FreqBand; onBand: (b: FreqBand) => void })
 export function ResponseDetail(p: { store: ResponseStore; band: FreqBand; onBand: (b: FreqBand) => void }) {
   const shared = useSharedResponse(p.store)
   const view = useMemo(
-    () => (shared?.reply ? buildView(shared.scene, shared.reply.response, shared.slots) : null),
+    () => (shared?.reply ? buildView(shared.scene, shared.reply.response, shared.slots, shared.reply.room?.anechoicSplDb) : null),
     [shared],
   )
   if (!view || !shared) return <p className="ed-muted">응답이 아직 없습니다.</p>
@@ -175,6 +176,10 @@ function splSeries(spl: readonly ViewSeries[], mode: SplMode, focus: string | nu
     })
 }
 
+/** 무향 비교 곡선: 합계 바로 아래 층의 점선 (normal 톤 — 웨이 muted 보다 진하고 합계 strong 보다 가늘게) */
+const anechoicSeries = (a: ViewSeries | null, shown: boolean): EdSeries[] =>
+  a && shown ? [{ key: a.key, label: a.label, color: a.color, values: a.values, tone: 'normal', dashed: true, endLabel: true }] : []
+
 const toSeries = (s: readonly ViewSeries[], tone: Tone = 'normal', labels = s.length <= 4): EdSeries[] =>
   s.map((x) => ({ key: x.key, label: x.label, color: x.color, values: x.values, tone: x.strong ? 'strong' : tone, endLabel: labels }))
 
@@ -191,12 +196,13 @@ const ResponseCharts = memo(function ResponseCharts(p: {
   const [mode, setMode] = useState<SplMode>('ways')
   const [focus, setFocus] = useState<string | null>(null)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
+  const [showAnechoic, setShowAnechoic] = useState(true)
   const h = hover !== null && hover < v.freqs.length ? hover : null
   const ways = v.spl.filter((s) => s.key !== 'total')
   const focusKey = focus && ways.some((s) => s.key === focus) && !hidden.has(focus) ? focus : null
 
   const d = useMemo(() => {
-    const splTop = Math.ceil((maxFinite(v.spl.map((s) => s.values)) + 2) / 5) * 5
+    const splTop = Math.ceil((maxFinite([...v.spl, ...(v.anechoic ? [v.anechoic] : [])].map((s) => s.values)) + 2) / 5) * 5
     // 축은 400 % 에서 자름 (트위터를 맨몸으로 물리면 저음에서 수천 % — 선은 잘려 보이고 표·읽기값에 실제 값)
     const excMax = Math.min(400, Math.max(100, maxFinite(v.excursion.map((s) => s.values))))
     const portMax = Math.max(PORT_NOISE_VELOCITY, maxFinite(v.ports.map((s) => s.values)))
@@ -233,12 +239,15 @@ const ResponseCharts = memo(function ResponseCharts(p: {
       onHidden={setHidden}
     />
   )
+  const anechoicToggle = v.anechoic && <AnechoicToggle s={v.anechoic} shown={showAnechoic} onShown={setShowAnechoic} />
+  const splMain = [...anechoicSeries(v.anechoic, showAnechoic), ...splSeries(v.spl, grid ? 'total' : mode, focusKey, hidden)]
 
   const charts: { key: string; node: ReactNode }[] = [
     {
       key: 'spl',
       node: (
-        <ChartBox topic="chartSpl" title={`SPL · ${p.voltage} V · 청취 위치`} unit="dB" series={splSeries(v.spl, grid ? 'total' : mode, focusKey, hidden)} domain={d.spl} legend="none" {...common} height={height}>
+        <ChartBox topic="chartSpl" title={`SPL · ${p.voltage} V · 청취 위치`} unit="dB" series={splMain} domain={d.spl} legend="none" {...common} height={height}>
+          {anechoicToggle}
           {!grid && splControls}
         </ChartBox>
       ),
@@ -305,6 +314,7 @@ const ResponseCharts = memo(function ResponseCharts(p: {
           {v.spl.map((s) => (
             <ReadItem key={s.key} s={s} value={at(s, db)} />
           ))}
+          {v.anechoic && <ReadItem s={v.anechoic} value={at(v.anechoic, db)} dashed />}
         </ReadGroup>
         <ReadGroup topic="readImpedance" title={active ? '채널 임피던스' : '임피던스'}>
           {active ? (
@@ -368,6 +378,27 @@ const ResponseCharts = memo(function ResponseCharts(p: {
 
 const EXC_REF = [{ value: 100, label: 'Xmax 100 %' }]
 const PORT_REF = [{ value: PORT_NOISE_VELOCITY, label: `${PORT_NOISE_VELOCITY} m/s 바람 소리 주의 (경험칙)` }]
+
+/** 방 모드: 무향 비교 곡선 범례 겸 보이기 토글 (점선 견본 + 이름) */
+function AnechoicToggle(p: { s: ViewSeries; shown: boolean; onShown: (v: boolean) => void }) {
+  return (
+    <EditorHelpTip topic="splAnechoic">
+      {(h) => (
+        <div className="ed-spl-anechoic">
+          <label className="ed-legend-show">
+            <input type="checkbox" checked={p.shown} onChange={(e) => p.onShown(e.target.checked)} />
+            <svg width="18" height="8" aria-hidden="true">
+              <line x1="1" x2="17" y1="4" y2="4" style={{ stroke: p.s.color }} strokeWidth={2} strokeDasharray="4 3" />
+            </svg>
+            <span>{p.s.label} 겹쳐 보기</span>
+          </label>
+          {h.button}
+          {h.panel}
+        </div>
+      )}
+    </EditorHelpTip>
+  )
+}
 
 /** SPL 범례 겸 조작: 합계만/웨이 포함, 웨이마다 강조 (누르면 그 웨이만 굵게) · 보이기 */
 function SplControls(p: {
@@ -504,12 +535,12 @@ function ReadGroup(p: { topic: EditorHelpKey; title: string; children: ReactNode
 }
 
 /** 값 먼저, 라벨 다음. 색은 옆 선 견본에만, 글자는 글자색 */
-function ReadItem({ s, value }: { s: ViewSeries; value: string }) {
+function ReadItem({ s, value, dashed }: { s: ViewSeries; value: string; dashed?: boolean }) {
   return (
     <li>
       <strong className="ed-read-value">{value}</strong>
       <svg width="14" height="8" aria-hidden="true" className="ed-swatch">
-        <line x1="1" x2="13" y1="4" y2="4" style={{ stroke: s.color }} strokeWidth={s.strong ? 3 : 2} />
+        <line x1="1" x2="13" y1="4" y2="4" style={{ stroke: s.color }} strokeWidth={s.strong ? 3 : 2} strokeDasharray={dashed ? '3 2' : undefined} />
       </svg>
       <span>{s.label}</span>
     </li>
@@ -519,6 +550,7 @@ function ReadItem({ s, value }: { s: ViewSeries; value: string }) {
 function ResponseTable({ view: v }: { view: ResponseView }) {
   const cols: { key: string; head: string; values: Float64Array; digits: number }[] = [
     ...v.spl.map((s) => ({ key: `spl:${s.key}`, head: `SPL ${s.label} (dB)`, values: s.values, digits: 1 })),
+    ...(v.anechoic ? [{ key: 'spl:anechoic', head: `SPL ${v.anechoic.label} (dB)`, values: v.anechoic.values, digits: 1 }] : []),
     { key: 'z', head: '|Z| (Ω)', values: v.impedance.values, digits: 2 },
     { key: 'zph', head: '위상 (°)', values: v.impedancePhaseDeg, digits: 0 },
     ...v.channelImpedance.map((s) => ({ key: `chz:${s.key}`, head: `채널 ${s.label} |Z| (Ω)`, values: s.values, digits: 2 })),
