@@ -5,7 +5,15 @@ import { driverFromTS } from '../sim/driver'
 import { logFrequencies } from '../sim/sweep'
 import { simulateClosedBox } from '../sim/systems/closedBox'
 import { prTuningFrequency, simulatePassiveRadiator } from '../sim/systems/passiveRadiator'
-import { PORT_END_CORRECTION, portArea, portTuningFrequency, simulateVented } from '../sim/systems/vented'
+import {
+  PORT_END_CORRECTION,
+  portArea,
+  portInnerEndCorrection,
+  portOuterEndCorrection,
+  portPipeFrequency,
+  portTuningFrequency,
+  simulateVented,
+} from '../sim/systems/vented'
 import {
   BANDPASS_4TH,
   DOWNFIRING_SUB,
@@ -476,17 +484,41 @@ describe('4차 밴드패스 (BANDPASS_4TH)', () => {
     expect(f[im]).toBeLessThan(f2)
   })
 
-  it('통과대역 아래·위 기울기 ≈ 12 dB/oct (±0.5)', () => {
+  it('통과대역 아래 기울기 ≈ 12 dB/oct (±0.5), 위는 집중 4차 해석 + 관 전송선 보정 (±0.3 dB)', () => {
     // 기울기는 끝 주파수에서 8~16 배 떨어진 옥타브. 다음 차수 보정 ~ (f/f1)², (f2/f)² ≈ 1/64 → 0.3 dB/oct 미만.
     const lo = Float64Array.of(f1 / 16, f1 / 8)
-    const hi = Float64Array.of(f2 * 8, f2 * 16)
     const sLo = simulateScene(noLe, lo, air, { leak: false })
-    const sHi = simulateScene(noLe, hi, air, { leak: false })
     expect(Math.abs(sLo.splDb[1] - sLo.splDb[0] - 12)).toBeLessThan(0.5)
-    expect(Math.abs(sHi.splDb[0] - sHi.splDb[1] - 12)).toBeLessThan(0.5)
+    // 위: 포트 관 공명 c/(2·Leff) ≈ 670 Hz 가 8~16·f2 (500~1000 Hz) 에 걸려 집중 12 dB/oct 는 성립하지 않는다
+    // (실제 밴드패스의 포트 공명 — 그 대역에서 집중 추세보다 10 dB 이상 솟음). 그래서 2~4·f2 에서 해석해와 비교:
+    //   집중 루프 (Le = 0, 손실 Bl²/Re + Rms 포함): U_d = p_g / (Ra + jωMa + 1/(jωCa) + 1/(jωCr) + Z_f), U_p = U_d / (1 − ω²MpCf)
+    //   × 입구 속도 보정 θ/sin θ (θ = k·Leff): 앞 챔버 압력이 거의 그대로일 때 열린 관 U = p/(jZ0·sin θ) vs 집중 p/(jZ0·θ).
+    // 남는 차이: 방사 저항, 끝단 집중 질량, 관 압축성의 챔버 반작용 → 실측 0.1 dB.
+    const Ra = (d.Bl * d.Bl) / (d.Re * d.Sd * d.Sd) + d.Rms / (d.Sd * d.Sd)
+    const Leff = portC.length + ends
+    const level = (f: number) => {
+      const w = 2 * Math.PI * f
+      const zf = new Complex(0, w * Mp).div(1 - w * w * Mp * Cf)
+      const ud = new Complex(1).div(new Complex(Ra, w * Ma - 1 / (w * Ca) - 1 / (w * Cr)).add(zf))
+      const th = (w * Leff) / air.c
+      return 20 * Math.log10((w * ud.abs() * (th / Math.sin(th))) / Math.abs(1 - w * w * Mp * Cf))
+    }
+    const hi = Float64Array.of(f2 * 2, f2 * 4)
+    const sHi = simulateScene(noLe, hi, air, { leak: false })
+    expect(Math.abs(sHi.splDb[0] - sHi.splDb[1] - (level(hi[0]) - level(hi[1])))).toBeLessThan(0.3)
     // 예제 그대로 (Le = 1.6 mH, QL = 7): 고역은 Re/(2πLe) ≈ 340 Hz 위로 전기 1차 저역통과가 겹쳐 더 가팔라진다
     const ex = simulateScene(BANDPASS_4TH, hi, air)
-    expect(ex.splDb[0] - ex.splDb[1]).toBeGreaterThan(14)
+    expect(ex.splDb[0] - ex.splDb[1]).toBeGreaterThan(sHi.splDb[0] - sHi.splDb[1] + 1)
+  })
+
+  it('포트 관 공명: 집중 추세 위로 c/(2·Leff) 부근 (±3 %) 봉우리 (밴드패스 포트 honk)', () => {
+    const fp = portPipeFrequency({ ...portC.crossSection, length: portC.length }, air)
+    const f = logFrequencies(0.7 * fp, 1.3 * fp, 400)
+    const s = simulateScene(noLe, f, air, { leak: false })
+    let im = 0
+    for (let i = 0; i < f.length; i++) if (s.splDb[i] > s.splDb[im]) im = i
+    expect(Math.abs(f[im] / fp - 1)).toBeLessThan(0.03)
+    expect(s.splDb[im] - s.splDb[0]).toBeGreaterThan(6)
   })
 
   it('방사체는 포트 하나 (드라이버는 완전히 갇힘)', () => {
@@ -1120,21 +1152,36 @@ describe('숨은 우퍼 동축 모니터 (HIDDEN_WOOFER_COAX)', () => {
     expect(Object.keys(r.channels)).toEqual(['chW', 'chL', 'chH'])
   })
 
-  it('슬롯 칸 + 슬롯 = 음향 로우패스: |U_slot / ΣU_cone| = 1/|1 − (f/fh)²| (fh = portTuningFrequency)', () => {
-    // 슬롯 칸 컴플라이언스 Ca 와 슬롯 질량 Ma (사각 피스톤 끝단 보정) 의 2차 로우패스.
-    // 남는 차이: 누설 QL 7·방사 저항 (공진 근처만), 바깥 끝 방사 리액턴스의 주파수 의존 → fh/2 이하 ±1%, 2–4 fh ±3%
-    const fh = portTuningFrequency(chamberVolume(S, 'slot'), { shape: 'rect', ...HIDDEN_WOOFER_DESIGN.slot, length: MDF }, air)
+  it('슬롯 칸 + 슬롯 = 음향 로우패스: |U_slot / ΣU_cone| = 1/|D − ωCa·Z0·b| (전송선 해석, 저역 → 1/|1 − (f/fh)²|)', () => {
+    // 슬롯 칸 컴플라이언스 Ca 와 슬롯 관의 로우패스. 관 = [안쪽 끝단 질량]·[전송선 L]·[바깥 끝단 질량], 입구 압력 0:
+    //   θ = kL, mᵢ = kΔin, mₒ = kΔout, Z0 = ρc/S 로 ABCD 를 곱하면 B = jZ0·b, b = mₒ(cos θ − mᵢ sin θ) + sin θ + mᵢ cos θ,
+    //   D = cos θ − mₒ sin θ → U_입구 = p/B, U_안쪽 = p·D/B, 칸 KCL U_cone = jωCa·p + U_안쪽.
+    // θ, m → 0 이면 b → k·Leff, D → 1 → 집중식 1/|1 − ω²·Ma·Ca| (fh = portTuningFrequency).
+    // 집중식으로는 4 fh 에서 관 압축성·(kL)² 로 9 % 차. 남는 차이: 누설 QL 7·방사 저항 (공진 근처만), 바깥 끝 방사
+    // 리액턴스의 ka 의존 (Δout 이 저주파 값보다 짧아짐) → fh/2 이하 ±1 %, 2–4 fh ±3 %
+    const Vs = chamberVolume(S, 'slot')
+    const slot = { shape: 'rect', ...HIDDEN_WOOFER_DESIGN.slot, length: MDF } as const
+    const fh = portTuningFrequency(Vs, slot, air)
     expect(fh).toBeGreaterThan(200)
     expect(fh).toBeLessThan(330)
+    const Ca = Vs / (air.rho * air.c * air.c)
+    const Z0 = (air.rho * air.c) / portArea(slot)
+    const dIn = portInnerEndCorrection(slot)
+    const dOut = portOuterEndCorrection(slot)
     // 강체 피스톤: 체적속도 = Sd·코일 속도 (브레이크업이 있으면 S1·u1 + S2·u2 라 1.9 kHz PP 분할 진동이 4·fh 에서 섞임)
     const { circuit, probes } = buildSceneCircuit(rigid(S), air)
     const Sd = model('lw130').ts.Sd
     for (const [x, tol] of [[0.1, 0.01], [0.2, 0.01], [0.5, 0.01], [2, 0.03], [3, 0.03], [4, 0.03]] as const) {
-      const sol = circuit.solve(2 * Math.PI * x * fh)
+      const w = 2 * Math.PI * x * fh
+      const sol = circuit.solve(w)
       let u = new Complex(0)
       for (const d of probes.drivers) if (d.id.startsWith('woofer')) u = u.add(sol.current(d.cone))
       const ratio = sol.current(probes.ports[0].branch).abs() / (u.abs() * Sd)
-      expect(Math.abs(ratio * Math.abs(1 - x * x) - 1)).toBeLessThan(tol)
+      const k = w / air.c
+      const [th, mi, mo] = [k * MDF, k * dIn, k * dOut]
+      const b = mo * (Math.cos(th) - mi * Math.sin(th)) + Math.sin(th) + mi * Math.cos(th)
+      const D = Math.cos(th) - mo * Math.sin(th)
+      expect(Math.abs(ratio * Math.abs(D - w * Ca * Z0 * b) - 1)).toBeLessThan(tol)
     }
   })
 

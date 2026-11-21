@@ -1,8 +1,18 @@
-import { STANDARD_AIR, type Air } from '../air'
+import { P_REF, STANDARD_AIR, type Air } from '../air'
 import { filledBoxImpedance, type BoxFill } from '../boxFill'
 import { Complex } from '../complex'
 import { coneRadius, type Driver } from '../driver'
-import { Circuit, GND, type Branch, type ImpedanceFn } from '../mna'
+import {
+  cascadeAbcd,
+  Circuit,
+  GND,
+  parallelCopiesAbcd,
+  seriesAbcd,
+  uniformLineAbcd,
+  type AbcdFn,
+  type Branch,
+  type ImpedanceFn,
+} from '../mna'
 import {
   pistonAirMassAcoustic,
   pistonRadiationImpedance,
@@ -58,10 +68,17 @@ export interface VentedBoxDesign {
   readonly fill?: BoxFill
 }
 
-/** 벤트형 응답: 공통 응답 + 포트 공기 속도 */
+/** 벤트형 응답: 공통 응답 + 포트 공기 속도 + 방사체별 음압 */
 export interface VentedResponse extends FrequencyResponse {
-  /** 포트 안 공기 속도 peak [m/s] = √2·|U_port| / (총 포트 면적) */
+  /**
+   * 포트 공기 속도 peak [m/s] = √2·max(|U_안쪽 끝|, |U_입구|) / (총 포트 면적).
+   * 관이 전송선이라 속도가 관을 따라 변한다 — 양 끝 중 큰 값 (관 공명에서 열린 끝은 속도 배).
+   */
   readonly portVelocityPeak: Float64Array
+  /** 진동판 앞면만의 음압 [dB SPL] (splDb 와 같은 원거리 식) */
+  readonly frontSplDb: Float64Array
+  /** 포트 입구만의 음압 [dB SPL] — 관 공명 봉우리 (≈ c/(2·Leff) 와 배수) 가 여기 보인다 */
+  readonly portSplDb: Float64Array
 }
 
 /**
@@ -153,6 +170,70 @@ export function portWallImpedance(port: PortGeometry, air: Air): ImpedanceFn {
   }
 }
 
+/** 공기 프란틀 수 Pr = μ·cp/κ (20 °C 근처 0.71, 온도 의존 작음) */
+export const AIR_PRANDTL = 0.71
+
+/**
+ * 포트 관 1개의 단위 길이 직렬 임피던스 z [Pa·s/m⁴] 와 분로 어드미턴스 y [m⁴/(Pa·s)] (균일 음향 전송선).
+ *   무손실: z = jωρ/S, y = jωS/(ρc²)  → Z0 = ρc/S, k = ω/c
+ *   wallLoss (Kirchhoff 넓은 관 근사, 경계층 δ ≪ 단면 치수):
+ *     z += (1 + j)·(P/S²)·√(ωρμ/2)                — 점성. portWallImpedance / L 과 같은 식 (저주파에서 L·z = J 의 벽 손실)
+ *     y += (1 + j)·(γ − 1)·(P/(ρc²))·√(ωμ/(2ρ·Pr))  — 열 경계층 (등온 벽 근처 압축성). 분로라 저주파 집중 결과엔 거의 무영향
+ *   감쇠 Re γ ≈ (P/(2S))·√(ων/2)/c·(1 + (γ−1)/√Pr)  (원형이면 P/(2S) = 1/a — Kirchhoff 관 감쇠식)
+ * 모서리 효과, 끝단 와류 (비선형, 속도 의존) 는 뺐다.
+ */
+export function portLineConstants(
+  port: PortCrossSection,
+  air: Air,
+  omega: number,
+  wallLoss: boolean,
+): { z: Complex; y: Complex } {
+  const S = portArea(port)
+  const rc2 = air.rho * air.c * air.c
+  if (!wallLoss) return { z: new Complex(0, (omega * air.rho) / S), y: new Complex(0, (omega * S) / rc2) }
+  const P = portPerimeter(port)
+  const mu = airViscosity(air)
+  const rv = (P / (S * S)) * Math.sqrt((omega * air.rho * mu) / 2)
+  const gt = (air.gamma - 1) * (P / rc2) * Math.sqrt((omega * mu) / (2 * air.rho * AIR_PRANDTL))
+  return { z: new Complex(rv, (omega * air.rho) / S + rv), y: new Complex(gt, (omega * S) / rc2 + gt) }
+}
+
+export interface PortTubeOptions {
+  /** 벽 경계층 손실 (portLineConstants). 기본 false = 무손실 선 */
+  readonly wallLoss?: boolean
+  /** 안쪽 끝단 보정을 붙일 끝 수: 1 = 챔버↔바깥 (포트1 쪽만), 2 = 챔버↔챔버 (양 끝). 기본 1 */
+  readonly innerEnds?: 1 | 2
+}
+
+/**
+ * 포트 관 1개의 ABCD (포트1 = 챔버 쪽, 포트2 = 입구 또는 반대 챔버). 바깥 끝 방사는 넣지 않는다 (입구 ↔ GND 에 따로).
+ *   [안쪽 끝단 질량 jωρΔin/S] · [균일 전송선 길이 L]  (innerEnds = 2 면 뒤에 안쪽 끝단 질량 하나 더)
+ * 안쪽 끝단 보정은 집중 질량으로 둔다: 끝단 보정은 불연속면 근처 비전파 고차 모드의 운동 에너지 (국소 질량) 이고,
+ * 같은 길이의 선 연장으로 두면 거기 없는 공기 압축성 S·Δ/(ρc²) 가 생긴다. 관 공명에서 둘의 차이는 (kΔ)³ 차수.
+ * 저주파 극한 (kL ≪ 1): B → jωρ(L + Δin)/S (+ L·z_wall) — 기존 집중 정수 관과 같다.
+ *   C → jω·S·L/(ρc²) (관 공기 압축성 = 관 부피만큼의 컴플라이언스). 이건 kL → 0 에서도 남아 실제 튜닝을
+ *   집중 정의보다 약 V_tube/(6Vb) 낮춘다 (portLineTuningFrequency) — 긴 포트에서 실제로 생기는 물리.
+ */
+export function portTubeAbcd(port: PortGeometry, air: Air, opts: PortTubeOptions = {}): AbcdFn {
+  const Min = (air.rho * portInnerEndCorrection(port)) / portArea(port)
+  const wallLoss = opts.wallLoss ?? false
+  const ends = opts.innerEnds ?? 1
+  return (w) => {
+    const { z, y } = portLineConstants(port, air, w, wallLoss)
+    const mass = seriesAbcd(new Complex(0, w * Min))
+    const line = uniformLineAbcd(z, y, port.length)
+    return ends === 2 ? cascadeAbcd(mass, line, mass) : cascadeAbcd(mass, line)
+  }
+}
+
+/**
+ * 포트 첫 관 공명 근사 [Hz] (양 끝 열린 관, 반파장): f1 ≈ c / (2·(L + Δin + Δout)), 배수 2f1, 3f1…
+ * 저주파 끝단 보정을 쓴 어림식. 회로의 실제 봉우리는 바깥 방사 리액턴스가 ka 따라 줄어 조금 위로 간다.
+ */
+export function portPipeFrequency(port: PortGeometry, air: Air = STANDARD_AIR): number {
+  return air.c / (2 * (port.length + portEndCorrection(port)))
+}
+
 /** 포트 전체 음향 질량 [kg/m⁴] (n개 병렬, 저주파): Map = ρ·(L + Δ) / (n·Sp) */
 export function portAcousticMass(port: PortGeometry, air: Air): number {
   return (air.rho * (port.length + portEndCorrection(port))) / (portCount(port) * portArea(port))
@@ -163,16 +244,22 @@ export function boxCompliance(Vb: number, air: Air): number {
   return Vb / (air.rho * air.c * air.c)
 }
 
-/** 포트 튜닝 주파수 [Hz]: fb = 1 / (2π·√(Map·Cab)), 끝단 보정 포함 */
+/**
+ * 포트 튜닝 주파수 [Hz]: fb = 1 / (2π·√(Map·Cab)), 끝단 보정 포함.
+ * 저주파 집중 정의 (Helmholtz, 관 공기는 비압축 질량) 를 유지한다. Small 의 Q 기준 ωb 와 portLengthForTuning 은 이 정의를 쓴다.
+ * 회로의 포트는 전송선이라 관 공기 압축성 때문에 실제 임피던스 최소가 약 −V_tube/(6Vb) 낮다 (V_tube = n·Sp·L,
+ * 예: 3 % → −0.5 %). 그 보정값은 portLineTuningFrequency.
+ */
 export function portTuningFrequency(Vb: number, port: PortGeometry, air: Air = STANDARD_AIR): number {
   return 1 / (2 * Math.PI * Math.sqrt(portAcousticMass(port, air) * boxCompliance(Vb, air)))
 }
 
 /**
- * 튜닝 fb 를 주는 포트 물리 길이 [m] (portTuningFrequency 의 역함수).
+ * 튜닝 fb 를 주는 포트 물리 길이 [m] (portTuningFrequency 의 역함수, 저주파 집중 정의).
  *   L = n·Sp / (ρ·ωb²·Cab) − Δ
  * 음수면 그 단면·개수로는 fb 를 만들 수 없음. 첫 항은 단면적(∝a²), 끝단 보정은 반경(∝a)에 비례하므로
  * 가는 포트에서 음수가 된다 → 포트를 굵게, 개수를 늘리거나, fb 를 낮추거나, 박스를 줄여야 함.
+ * 전송선 회로의 실제 튜닝은 관 공기 압축성 때문에 fb 보다 약 V_tube/(6Vb) 낮다 (portTuningFrequency 참고).
  */
 export function portLengthForTuning(
   fb: number,
@@ -183,6 +270,24 @@ export function portLengthForTuning(
   const wb = 2 * Math.PI * fb
   const Map = 1 / (wb * wb * boxCompliance(Vb, air))
   return (Map * portCount(port) * portArea(port)) / air.rho - portEndCorrection(port)
+}
+
+/**
+ * 관 공기 압축성을 넣은 튜닝 주파수 [Hz] (전송선 포트의 실제 Helmholtz 공진, 1차 근사). 참고용 — 기존 호출부는 portTuningFrequency.
+ *   fb' = fb / √(1 + w·n·Sp·L / Vb),  w = ((L + Δout)³ − Δout³) / (3·L·Leff²),  Leff = L + Δin + Δout
+ * 근거 (Rayleigh 에너지법): 저주파에서 관 안 압력은 질량 제어라 박스 쪽 p_b·(L + Δout)/Leff 에서 입구 쪽 p_b·Δout/Leff 로
+ * 직선으로 떨어진다. 관 공기 컴플라이언스 Sp·L/(ρc²) 를 (p/p_b)² 로 가중하면 박스 부피에 w·Sp·L 이 더해진 것과 같다.
+ * 끝단 보정이 없으면 w = 1/3 → fb' ≈ fb·(1 − V_tube/(6Vb)) (긴 목 Helmholtz kL·tan kL = SL/V 의 1차 전개와 같음).
+ * V_tube/Vb 가 수 % 면 fb 보다 0.1~0.5 % 낮다 (예: 3 % → −0.5 %). 2차 이상 (V_tube/Vb)², (kL)⁴ 항은 뺐다.
+ */
+export function portLineTuningFrequency(Vb: number, port: PortGeometry, air: Air = STANDARD_AIR): number {
+  const fb = portTuningFrequency(Vb, port, air)
+  const L = port.length
+  if (!(L > 0)) return fb
+  const dOut = portOuterEndCorrection(port)
+  const Leff = L + portEndCorrection(port)
+  const w = ((L + dOut) ** 3 - dOut ** 3) / (3 * L * Leff * Leff)
+  return fb / Math.sqrt(1 + (w * portCount(port) * portArea(port) * L) / Vb)
 }
 
 /**
@@ -229,18 +334,22 @@ export function branchSeries(
  * 벤트형(베이스 리플렉스) 회로. 박스 노드 하나에 세 갈래:
  *   드라이버 뒷면 ─ Mab(뒷면 공기 질량) ─ box
  *   box ─ (RaB + Cab) ─ GND,  box ─ RaL ─ GND   (박스 공기 + 손실)
- *   box ─ Rap + ρ(L + Δin)/(nSp) [+ 벽 손실/n] ─ mouth ─ Zrad/n ─ GND   (포트)
+ *   box ─ [Rap]·n∥{[ρΔin/Sp]·전송선 L} ─ mouth ─ Zrad/n ─ GND   (포트, Circuit.twoPort 하나 — portTubeAbcd)
+ * 포트 관은 분포 정수: 저주파에선 기존 집중 질량 ρ(L + Δin)/(nSp) 와 같고, 위로 가면 관 정상파 공명
+ * (≈ c/(2·Leff) 와 배수) 에서 박스 압력이 포트로 크게 샌다 (포트 honk, VentedResponse.portSplDb).
+ * 한계: 박스는 여전히 집중 정수 (압력 균일). 실제로 포트로 새는 관 공명의 크기는 박스 정재파 모드와 흡음재 위치
+ * (포트 안쪽 입구 근처 압력) 에 따라 달라지는데 이 모델은 그걸 모른다 — 박스 모드는 후속 과제.
  * 포트 바깥 끝은 배플 피스톤 방사 임피던스 → 저주파에서 바깥 끝단 질량 (원형 0.85a, 사각은 사각 피스톤) +
  * 방사 저항이 자동으로 들어감.
  * Mab 는 밀폐형과 같이 배플 피스톤 저주파 공기 질량 → 저주파 총 질량 = T/S 의 Mms.
- * 포트 손실 (Small): QP = 1/(ωb·Cab·Rap) → Rap = 1/(ωb·Cab·QP).
+ * 포트 손실 (Small): QP = 1/(ωb·Cab·Rap) → Rap = 1/(ωb·Cab·QP) (박스 쪽 직렬 집중 저항).
  * 방사체: 진동판 앞면 + 포트 바깥 (같은 위치 가정).
  */
 export function buildVented(
   design: VentedBoxDesign,
   air: Air = STANDARD_AIR,
   drive: DriveConditions = DEFAULT_DRIVE,
-): { circuit: Circuit; probes: Probes; port: Branch } {
+): { circuit: Circuit; probes: Probes; port: Branch; portEnds: readonly [Branch, Branch] } {
   const d = design.driver
   const { port } = design
   const QL = design.QL ?? 7
@@ -262,16 +371,9 @@ export function buildVented(
   addBoxAir(c, 'box', Cab, wb, QL, Qa, 'box', airZ)
 
   const n = portCount(port)
-  const Sp = portArea(port)
-  const Mtube = (air.rho * (port.length + portInnerEndCorrection(port))) / (n * Sp)
-  const Rap = Number.isFinite(Qp) ? 1 / (wb * Cab * Qp) : 0
-  const zWall = design.wallLoss ? portWallImpedance(port, air) : undefined
-  c.impedance(
-    'box',
-    'port.mouth',
-    zWall ? (w) => zWall(w).scale(1 / n).add(new Complex(Rap, w * Mtube)) : (w) => new Complex(Rap, w * Mtube),
-    'port.tube',
-  )
+  const Rap = seriesAbcd(new Complex(Number.isFinite(Qp) ? 1 / (wb * Cab * Qp) : 0, 0))
+  const tube = portTubeAbcd(port, air, { wallLoss: design.wallLoss ?? false })
+  const ends = c.twoPort('box', GND, 'port.mouth', GND, (w) => cascadeAbcd(Rap, parallelCopiesAbcd(tube(w), n)), 'port.tube')
   const zrad = portRadiationImpedance(port, air)
   const portBranch = c.impedance('port.mouth', GND, (w) => zrad(w).scale(1 / n), 'Zrad.port')
 
@@ -287,6 +389,7 @@ export function buildVented(
       ],
     },
     port: portBranch,
+    portEnds: [ends.port1, ends.port2],
   }
 }
 
@@ -296,9 +399,22 @@ export function simulateVented(
   air: Air = STANDARD_AIR,
   drive: DriveConditions = DEFAULT_DRIVE,
 ): VentedResponse {
-  const { circuit, probes, port } = buildVented(design, air, drive)
+  const { circuit, probes, portEnds } = buildVented(design, air, drive)
   const base = computeResponse(circuit, probes, freqs, air, drive)
   const Stotal = portCount(design.port) * portArea(design.port)
-  const portVelocityPeak = branchSeries(circuit, port, freqs, () => Math.SQRT2 / Stotal)
-  return { ...base, portVelocityPeak }
+  const nf = freqs.length
+  const portVelocityPeak = new Float64Array(nf)
+  const frontSplDb = new Float64Array(nf)
+  const portSplDb = new Float64Array(nf)
+  const [frontR, portR] = probes.radiators
+  for (let i = 0; i < nf; i++) {
+    const w = 2 * Math.PI * freqs[i]
+    const sol = circuit.solve(w)
+    portVelocityPeak[i] = (Math.SQRT2 * Math.max(sol.current(portEnds[0]).abs(), sol.current(portEnds[1]).abs())) / Stotal
+    // computeResponse 와 같은 원거리 식 |p| = ωρ|U|/(2πr)
+    const k = (w * air.rho) / (2 * Math.PI * drive.distance * P_REF)
+    frontSplDb[i] = 20 * Math.log10(sol.current(frontR.branch).abs() * k)
+    portSplDb[i] = 20 * Math.log10(sol.current(portR.branch).abs() * k)
+  }
+  return { ...base, portVelocityPeak, frontSplDb, portSplDb }
 }

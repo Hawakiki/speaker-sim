@@ -7,6 +7,7 @@ import {
   portAcousticMass,
   portEquivalentRadius,
   portLengthForTuning,
+  portLineTuningFrequency,
   portTuningFrequency,
   simulateVented,
   type PortGeometry,
@@ -18,7 +19,6 @@ import {
  * Qms 는 직렬 기계 저항으로 Bl²/Re 와 정확히 합쳐지므로 Qts 에 그대로 포함된다.
  */
 const A1 = Math.sqrt(4 + 2 * Math.SQRT2)
-const A2 = 2 + Math.SQRT2
 const QTS_B4 = 1 / A1
 const QMS = 8
 const QES = 1 / (1 / QTS_B4 - 1 / QMS)
@@ -101,23 +101,32 @@ describe('벤트형', () => {
     }
   })
 
-  it('B4 (QL=∞): SPL = Small 4차 하이패스 해석해 (10~200 Hz, ±0.05 dB), f3 = Fs (±0.5%)', () => {
-    // Small (1973): G(s) = s⁴T0⁴ / (s⁴T0⁴ + a1·s³T0³ + a2·s²T0² + a3·sT0 + 1), T0 = 1/√(ωs·ωb) = 1/ωs (h=1)
-    // 무손실(QL=∞) 이면 a1 = 1/(√h·Qt), a2 = (α+1+h²)/h, a3 = √h/Qt → B4 계수.
+  it('B4 (QL=∞): SPL = Small 4차 하이패스 해석해 + 관 압축성 보정 (10~200 Hz, ±0.08 dB), f3 = 해석해 (±0.5%)', () => {
+    // Small (1973): G(s) = s⁴T0⁴ / (s⁴T0⁴ + a1·s³T0³ + a2·s²T0² + a3·sT0 + 1), T0 = 1/√(ωs·ωb)
+    // 무손실(QL=∞) 이면 a1 = 1/(√h·Qt), a2 = (α+1+h²)/h, a3 = √h/Qt.
+    // 포트가 전송선이라 관 공기 압축성 (V_tube/Vb = 3.1 %) 이 박스 부피에 w·V_tube 를 더한다 → 해석해도 그 유효 박스로:
+    //   fb' = portLineTuningFrequency (−0.5 %), h = fb'/Fs, α = Vas/Vb' (Vb' = Vb·(fb/fb')²). 보정 없는 B4 계수와는 최대 0.19 dB 차.
     // 기준 레벨 = 질량 제어 영역 음압 ρ·Sd·Bl·Vg/(2π·r·Re·Mms) (closedBox 테스트와 같음).
-    // 허용오차 근거: 모델 차이는 방사 저항(앞면 1개 + 포트, (ka)² 차수)과 방사 질량의 ka 의존성뿐 → 실측 최대 ≈ 0.02 dB.
+    // 허용오차 근거: 남는 차이는 방사 저항(앞면 1개 + 포트, (ka)² 차수)과 방사 질량의 ka 의존성 (≈ 0.02 dB), 그리고
+    // 극저역 점근 레벨은 관 압축성을 선형 가중 (평균 p/p_b ≈ 0.5) 으로, 공진은 제곱 가중 (w ≈ 0.32) 으로 받아 Vb' 하나로는
+    // 둘 다 못 맞춤: (0.5 − 0.32)·V_tube/Vb ≈ 0.6 % → 실측 0.055 dB (fb 아래 평탄한 차). 그래서 0.08 dB.
+    // 관 부피가 작은 설계의 집중 정수 ±0.05 dB 일치는 portPipe.test.ts 에서 따로 본다.
     const pMass = (air.rho * drv.Sd * drv.Bl * 2.83) / (2 * Math.PI * drv.Re * drv.Mms)
+    const fbLine = portLineTuningFrequency(Vb, port, air)
+    const h = fbLine / TS.Fs
+    const alpha = (TS.Vas / Vb) * (fbLine / fb) ** 2
+    const [a1, a2, a3] = [1 / (Math.sqrt(h) * QTS_B4), (alpha + 1 + h * h) / h, Math.sqrt(h) / QTS_B4]
     const g = (fHz: number): number => {
-      const s = new Complex(0, fHz / TS.Fs)
+      const s = new Complex(0, fHz / Math.sqrt(TS.Fs * fbLine))
       const s2 = s.mul(s)
-      const den = s2.mul(s2).add(s2.mul(s).scale(A1)).add(s2.scale(A2)).add(s.scale(A1)).add(1)
+      const den = s2.mul(s2).add(s2.mul(s).scale(a1)).add(s2.scale(a2)).add(s.scale(a3)).add(1)
       return s2.mul(s2).div(den).abs()
     }
     const f = logFrequencies(10, 200, 24)
     const r = simulateVented({ driver: drv, Vb, port, QL: Infinity }, f)
     for (let i = 0; i < f.length; i++) {
       const ref = 20 * Math.log10((pMass * g(f[i])) / P_REF)
-      expect(Math.abs(r.splDb[i] - ref)).toBeLessThan(0.05)
+      expect(Math.abs(r.splDb[i] - ref)).toBeLessThan(0.08)
     }
 
     // −3 dB 점 (기준 레벨 대비), 촘촘한 격자에서 선형 보간
@@ -128,7 +137,16 @@ describe('벤트형', () => {
     expect(k).toBeGreaterThan(0)
     const t = (target - rr.splDb[k - 1]) / (rr.splDb[k] - rr.splDb[k - 1])
     const f3 = ff[k - 1] + t * (ff[k] - ff[k - 1])
-    expect(Math.abs(f3 / TS.Fs - 1)).toBeLessThan(0.005)
+    // 보정 없는 B4 라면 f3 = Fs. 압축성 보정 해석해의 −3 dB 점 (|g| = 1/√2, 이분법) 과 비교 — 실측 Fs 대비 −0.7 %
+    let lo = 30
+    let hi = 55
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2
+      if (g(mid) < Math.SQRT1_2) lo = mid
+      else hi = mid
+    }
+    expect(Math.abs(f3 / lo - 1)).toBeLessThan(0.005)
+    expect(Math.abs(f3 / TS.Fs - 1)).toBeLessThan(0.01)
   })
 
   it('진동판 편심은 fb 부근에서 국소 최소 (±2%)', () => {

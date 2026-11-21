@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { STANDARD_AIR } from '../sim/air'
 import { DRIVER_LIBRARY } from '../scene/examples'
 import { PENALTY, RULES } from './rules'
-import { effectiveDiameter, evaluateRealism, evaluateRealismWithDiaphragm, fmt, realismGrade, realismScore, sizeClass } from './evaluate'
+import { driverFromTS } from '../sim/driver'
+import { logFrequencies } from '../sim/sweep'
+import { simulateVented } from '../sim/systems/vented'
+import {
+  effectiveDiameter,
+  evaluateRealism,
+  evaluateRealismWithDiaphragm,
+  fmt,
+  pipePeakLevel,
+  realismGrade,
+  realismScore,
+  sizeClass,
+} from './evaluate'
 import type { AnyFinding, RealismDriver, RealismInput, RealismInputWithDiaphragm, RealismPassiveRadiator, Severity } from './types'
 
 const air = STANDARD_AIR
@@ -215,6 +227,33 @@ describe('규칙별 극단 입력', () => {
     // 서브우퍼 (12" 급 Sd 500 cm²) 는 감점 없음
     const sub = evaluateRealism({ driver: { ...DRIVER_LIBRARY[2].ts, Sd: 0.05 }, box: { Vb: 0.05 }, port })
     expect(sev(sub, 'port.pipe')).toBe('info')
+  })
+
+  it('관 공명 문구: 응답 없으면 식 + "그래프의 포트 소리", 있으면 계산된 봉우리와 우퍼 대비 dB', () => {
+    const port = { shape: 'round', diameter: 0.05, length: 0.4 } as const
+    const plain = find(evaluateRealism({ driver: WOOFER, box: { Vb: 0.05 }, port }), 'port.pipe')
+    expect(plain?.detail).toContain('f1 ≈ c/(2·Leff)')
+    expect(plain?.detail).toContain('그래프의 포트 소리에 이 공명이 봉우리로 보입니다')
+    expect(plain?.detail).not.toContain('넣지 않음')
+    // 실제 벤트형 응답 (전송선 포트) → 봉우리 레벨
+    const f1 = plain?.value ?? NaN
+    const freqs = logFrequencies(20, 2000, 96)
+    const r = simulateVented({ driver: driverFromTS({ name: 'w', ...WOOFER }, air), Vb: 0.05, port }, freqs, air)
+    const input = { driver: WOOFER, box: { Vb: 0.05 }, port, response: { freqs, portSplDb: r.portSplDb, frontSplDb: r.frontSplDb } }
+    const peak = pipePeakLevel(input, f1)
+    expect(peak).not.toBeNull()
+    // 첫 봉우리는 f1 의 0~3 % 위 (vented 관 공명 테스트), 1/96 옥타브 격자 한 칸 (0.7 %) 여유
+    expect(peak!.f / f1).toBeGreaterThan(0.99)
+    expect(peak!.f / f1).toBeLessThan(1.04)
+    const k = freqs.indexOf(peak!.f)
+    expect(peak!.belowDb).toBeCloseTo(r.frontSplDb[k] - r.portSplDb[k], 12)
+    const withLevel = find(evaluateRealism(input), 'port.pipe')
+    expect(withLevel?.detail).toContain(`계산된 봉우리 ${fmt(peak!.f)} Hz`)
+    expect(withLevel?.detail).toContain(`${fmt(Math.abs(peak!.belowDb))} dB`)
+    expect(withLevel?.message).toContain('그래프의 포트 소리에 이 봉우리가 보입니다')
+    // 대역을 못 덮는 응답 → 식만
+    const narrow = { freqs: Float64Array.of(20, 30, 40), portSplDb: Float64Array.of(1, 2, 3), frontSplDb: Float64Array.of(4, 5, 6) }
+    expect(pipePeakLevel({ ...input, response: narrow }, f1)).toBeNull()
   })
 
   it('포트 속도 > 17 minor, > 34 major', () => {
