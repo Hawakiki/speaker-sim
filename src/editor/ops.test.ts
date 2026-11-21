@@ -168,10 +168,11 @@ describe('상자', () => {
 
 describe('칸막이', () => {
   it('2웨이에 z 칸막이 추가 → 칸 2개, 큰 쪽이 원래 챔버(흡음재 유지), 앞면 드라이버 B면 = 앞 칸', () => {
-    const s = addDivider(TWO_WAY_SEALED, 'box', { id: 'd1', axis: 'z', at: 0.6 })
+    // 앞 칸 깊이 ≥ 우퍼 자석 75 mm 가 되게 at 0.55 (앞 칸 ≈ 83 mm)
+    const s = addDivider(TWO_WAY_SEALED, 'box', { id: 'd1', axis: 'z', at: 0.55 })
     expect(s.chambers).toHaveLength(2)
     const main = s.chambers.find((c) => c.id === 'main')
-    expect(main?.cell).toBe(0) // at 0.6 → 뒤(−z) 칸 0 (0~0.6) 이 더 큼
+    expect(main?.cell).toBe(0) // at 0.55 → 뒤(−z) 칸 0 (0~0.55) 이 더 큼
     expect(main?.fill).toEqual(TWO_WAY_SEALED.chambers[0].fill)
     const front = s.chambers.find((c) => c.cell === 1)
     expect(front?.id).toBe('box-room')
@@ -200,15 +201,16 @@ describe('칸막이', () => {
   })
 
   it('칸막이 하나뿐이면 축 변경 가능 → 옆면 연결체 양면도 다시 계산', () => {
-    // 앞면 중앙 포트(지름 75 mm)가 칸막이 띠에 걸리지 않게 at 0.3 (y = −0.065 m)
-    const s = updateDivider(BANDPASS_4TH, 'box', 'div', { axis: 'y', at: 0.3 })
+    // 앞면 중앙 포트(지름 75 mm)가 칸막이 띠에 걸리지 않고, 칸막이 위 서브 자석(130 mm)이
+    // 아래 칸에 들어가게 at 0.7 (칸막이 y = +0.065 m, 아래 칸 ≈ 218 mm)
+    const s = updateDivider(BANDPASS_4TH, 'box', 'div', { axis: 'y', at: 0.7 })
     expect(s.enclosures[0].dividers[0].axis).toBe('y')
     expectClean(s)
     expect(() => updateDivider(addDivider(BANDPASS_4TH, 'box', { axis: 'z', at: 0.2 }), 'box', 'div', { axis: 'x' })).toThrow()
   })
 
   it('칸막이 순서가 바뀌어도 (서로 지나쳐도) 챔버가 칸을 따라감', () => {
-    const deep = resizeEnclosure(TWO_WAY_SEALED, 'box', 2, 0.4) // 칸이 MIN_CELL 보다 두껍게
+    const deep = resizeEnclosure(TWO_WAY_SEALED, 'box', 2, 0.5) // 칸이 MIN_CELL 보다 두껍고, 앞 칸이 우퍼 자석보다 깊게
     const a = addDivider(deep, 'box', { id: 'd1', axis: 'z', at: 0.3 })
     const b = addDivider(a, 'box', { id: 'd2', axis: 'z', at: 0.7 })
     expect(b.chambers).toHaveLength(3)

@@ -107,3 +107,39 @@ describe('배치', () => {
     expect(issues.some((m) => m.includes('A면'))).toBe(true)
   })
 })
+
+describe('만들 수 없는 배치', () => {
+  it('우퍼 구멍이 칸막이에 걸치면 문제', () => {
+    const [w, t] = TWO_WAY_SEALED.connectors
+    const s: SpeakerScene = {
+      ...TWO_WAY_SEALED,
+      enclosures: [{ ...TWO_WAY_SEALED.enclosures[0], dividers: [{ id: 'mid', axis: 'y', at: 0.5, thickness: 0.018 }] }],
+      chambers: [
+        { id: 'main', enclosureId: 'box', cell: 0 },
+        { id: 'upper', enclosureId: 'box', cell: 1 },
+      ],
+      connectors: [w, { ...t, sideB: { kind: 'chamber', chamberId: 'upper' } }],
+    }
+    const issues = geometryIssues(s)
+    expect(issues.some((m) => m.startsWith('woofer') && m.includes('칸막이'))).toBe(true)
+    expect(issues.some((m) => m.startsWith('tweeter'))).toBe(false)
+  })
+
+  it('상자가 얕아 우퍼 자석이 뒷벽에 닿으면 문제 (트위터는 괜찮음)', () => {
+    const s: SpeakerScene = {
+      ...TWO_WAY_SEALED,
+      enclosures: [{ ...TWO_WAY_SEALED.enclosures[0], size: [0.2, 0.34, 0.09] }],
+    }
+    const issues = geometryIssues(s)
+    expect(issues.some((m) => m.startsWith('woofer') && m.includes('몸통'))).toBe(true)
+    expect(issues.some((m) => m.startsWith('tweeter'))).toBe(false)
+  })
+
+  it('포트 관이 칸보다 길면 문제', () => {
+    const s: SpeakerScene = {
+      ...BANDPASS_4TH,
+      connectors: BANDPASS_4TH.connectors.map((c) => (c.kind === 'port' ? { ...c, length: 0.4 } : c)),
+    }
+    expect(geometryIssues(s).some((m) => m.startsWith('port') && m.includes('몸통'))).toBe(true)
+  })
+})
