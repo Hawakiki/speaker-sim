@@ -10,19 +10,25 @@
  *     합계 에너지: (1 − w)·|Σp_lo|² + w·(|Σp_hi|² + p²_late)   (확산음은 위상이 없어 에너지로만 섞는다)
  *   겹침 구간 일치도: 그 구간에서 두 방식의 파워 평균 레벨 차 [dB] 를 보고한다.
  * 모드 개수가 maxModes 를 넘으면 (작고 딱딱한 방 — 슈뢰더 주파수가 높음) 모드 상한을 낮추고 이음 구간도 그만큼 내린다.
+ * 총 흡음 A_total(f) = Σα_i·S_i + Σ count·A_item(f) + 4mV (가구·사람 furniture.ts, 공기 airAbsorption.ts):
+ *   잔향 (Sabine·Eyring)·확산 꼬리·모드 감쇠 (가구·공기 몫은 모든 모드에 c·A_x/(8V)) 에 같이 들어간다.
+ *   거울상에는 공기 흡음만 (가구 가림은 모델 밖). 직접음·무향 비교 곡선은 공기 흡음 없음.
  */
 import { P_REF, STANDARD_AIR, type Air } from '../sim/air'
 import type { EdgeDiffractionOptions } from '../scene/diffraction'
 import { sceneField, solveScene, type FieldOptions, type RadiatorContribution, type SceneSolution } from '../scene/physics'
 import type { FaceId, RoomSpec, SpeakerScene, Vec3 } from '../scene/types'
+import { airIntensityAttenuation } from './airAbsorption'
 import {
-  absorptionArea,
   insideRoom,
   meanAbsorption,
   roomAbsorption,
+  roomExtraAbsorption,
   roomSurface,
   roomVolume,
+  totalAbsorptionArea,
   type AbsorptionFn,
+  type ExtraAbsorptionFn,
   type RoomBox,
 } from './geometry'
 import { imageField } from './images'
@@ -151,23 +157,27 @@ export function crossfadeWeight(f: number, a: number, b: number): number {
   return 0.5 * (1 - Math.cos(Math.PI * t))
 }
 
-/** 옥타브별 RT60 (Sabine·Eyring) */
-export function roomRt60(size: Vec3, alpha: AbsorptionFn, c: number) {
+/**
+ * 옥타브별 RT60 (Sabine·Eyring). extra = 면에 붙지 않은 흡음 (가구·공기, geometry.roomExtraAbsorption) —
+ * Sabine 은 A_total, Eyring 은 ᾱ = A_total/S. 없으면 면 흡음만.
+ */
+export function roomRt60(size: Vec3, alpha: AbsorptionFn, c: number, extra?: ExtraAbsorptionFn) {
   const V = roomVolume(size)
   const S = roomSurface(size)
   const bands = [...OCTAVE_BANDS]
   return {
     bands,
-    sabine: bands.map((f) => sabineRt60(V, absorptionArea(size, alpha, f), c)),
-    eyring: bands.map((f) => eyringRt60(V, S, meanAbsorption(size, alpha, f), c)),
+    sabine: bands.map((f) => sabineRt60(V, totalAbsorptionArea(size, alpha, f, extra), c)),
+    eyring: bands.map((f) => eyringRt60(V, S, meanAbsorption(size, alpha, f, extra), c)),
   }
 }
 
 /** 슈뢰더 주파수 [Hz]: 중역 (500 Hz·1 kHz) Eyring T60 평균 */
-export function roomSchroeder(size: Vec3, alpha: AbsorptionFn, c: number): number {
+export function roomSchroeder(size: Vec3, alpha: AbsorptionFn, c: number, extra?: ExtraAbsorptionFn): number {
   const V = roomVolume(size)
   const S = roomSurface(size)
-  const t = (eyringRt60(V, S, meanAbsorption(size, alpha, 500), c) + eyringRt60(V, S, meanAbsorption(size, alpha, 1000), c)) / 2
+  const t =
+    (eyringRt60(V, S, meanAbsorption(size, alpha, 500, extra), c) + eyringRt60(V, S, meanAbsorption(size, alpha, 1000, extra), c)) / 2
   return schroederFrequency(t, V)
 }
 
@@ -194,12 +204,14 @@ export function roomResponse(sol: SceneSolution, room: RoomSpec, listener: Vec3,
   const size = room.size
   const S = roomSurface(size)
   const alpha = roomAbsorption(room)
+  // 가구·사람 + 공기 (4mV): 잔향·확산음·모드 감쇠에 같은 A_x(f)
+  const extra = roomExtraAbsorption(room)
   const maxOrder = options.maxOrder ?? 2
   const field: FieldOptions = { space: 'freeSpace', diffraction: true, edges: options.edges }
 
   // ---- 통계량 · 이음 구간 ----
-  const rt60 = roomRt60(size, alpha, c)
-  const fS = roomSchroeder(size, alpha, c)
+  const rt60 = roomRt60(size, alpha, c, extra)
+  const fS = roomSchroeder(size, alpha, c, extra)
   const modeFactor = options.modeFactor ?? 3
   const maxModes = options.maxModes ?? 8000
   let fb = fS * Math.SQRT2
@@ -231,7 +243,7 @@ export function roomResponse(sol: SceneSolution, room: RoomSpec, listener: Vec3,
 
   // ---- 저역: 모드 합 ----
   const tm = now()
-  const modes = roomModes(size, alpha, fMode, c)
+  const modes = roomModes(size, alpha, fMode, c, { extra })
   const local = (p: Vec3): Vec3 => [p[0] - room.origin[0], p[1] - room.origin[1], p[2] - room.origin[2]]
   const rcv = local(listener)
   const loRe = sol.radiators.map(() => new Float64Array(nf))
@@ -261,7 +273,10 @@ export function roomResponse(sol: SceneSolution, room: RoomSpec, listener: Vec3,
   const ti = now()
   const hiSol = sliceSolution(sol, iHi, nf)
   const reflection = (face: FaceId, f: number) => reflectionMagnitude(alpha(face, f))
-  const img = imageField(hiSol, room, listener, field, dRef, maxOrder, reflection)
+  // 공기 흡음: 반사 경로에만 e^{−mR/2}. 직접음은 그대로 둔다 — 무향 비교 곡선 (다른 공간 모드와 같은 무손실 자유 공간)
+  // 과의 차이가 "방이 더한 몫" 만 되게. 대가: 실내 곡선 직접음이 e^{−m·d/2} 만큼 크다 (3 m 에서 8 kHz 0.3 dB, 20 kHz 1.6 dB).
+  const airM = Float64Array.from(hiSol.freqs, (f) => airIntensityAttenuation(f))
+  const img = imageField(hiSol, room, listener, field, dRef, maxOrder, reflection, true, airM)
   const imagesMs = now() - ti
 
   const tp = now()
@@ -288,7 +303,7 @@ export function roomResponse(sol: SceneSolution, room: RoomSpec, listener: Vec3,
   const powerMs = now() - tp
   const lateSq = new Float64Array(nf)
   for (let i = iHi; i < nf; i++)
-    lateSq[i] = reverberantPressureSquared(powerW[i], S, meanAbsorption(size, alpha, freqs[i]), rho, c, maxOrder)
+    lateSq[i] = reverberantPressureSquared(powerW[i], S, meanAbsorption(size, alpha, freqs[i], extra), rho, c, maxOrder)
 
   // ---- 합치기 ----
   const radiators: RadiatorContribution[] = sol.radiators.map((r) => ({

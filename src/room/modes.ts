@@ -18,7 +18,7 @@
  *   위쪽 30 % 를 코사인 창으로 줄여 (taper) 깁스 진동을 누른다 — 남는 오차는 대략 (2/π)/(K·r) 비율 (K = 상한 파수).
  */
 import type { Vec3 } from '../scene/types'
-import { faceArea, ROOM_FACES, roomVolume, type AbsorptionFn } from './geometry'
+import { faceArea, ROOM_FACES, roomVolume, type AbsorptionFn, type ExtraAbsorptionFn } from './geometry'
 
 export type ModeKind = 'zero' | 'axial' | 'tangential' | 'oblique'
 
@@ -44,14 +44,28 @@ export function modeKind(n: readonly [number, number, number]): ModeKind {
   return k === 0 ? 'zero' : k === 1 ? 'axial' : k === 2 ? 'tangential' : 'oblique'
 }
 
-/** 모드 감쇠 δ_n = c/(16V)·Σ α_i(f)·S_i·w_i [1/s] (머리 주석). f = 흡음률을 읽을 주파수 */
-export function modeDecay(size: Vec3, n: readonly [number, number, number], f: number, alpha: AbsorptionFn, c: number): number {
+/**
+ * 모드 감쇠 δ_n = c/(16V)·Σ α_i(f)·S_i·w_i + c·A_x(f)/(8V) [1/s] (머리 주석). f = 흡음률을 읽을 주파수.
+ * A_x = 면에 붙지 않은 흡음 (가구·사람 + 공기 4mV, geometry.roomExtraAbsorption):
+ *   공기: 에너지가 어디서나 e^{−m·c·t} 로 줄어 모든 모드에 같은 진폭 감쇠 m·c/2 = c·(4mV)/(8V) — 정확.
+ *   가구: 방 안에 흩어진 흡음체로 보면 모드 에너지 밀도의 공간 평균 (= 방 평균) 만큼 먹으므로 같은 꼴 c·A_f/(8V).
+ *     (한계: 가구가 그 모드의 마디/배 위에 있는지에 따라 실제로는 덜/더 먹는다 — 위치는 모델 밖.)
+ */
+export function modeDecay(
+  size: Vec3,
+  n: readonly [number, number, number],
+  f: number,
+  alpha: AbsorptionFn,
+  c: number,
+  extraArea = 0,
+): number {
   let s = 0
   for (const face of ROOM_FACES) {
     const axis = face[1] === 'x' ? 0 : face[1] === 'y' ? 1 : 2
     s += alpha(face, f) * faceArea(size, face) * (n[axis] > 0 ? 2 : 1)
   }
-  return (c / (16 * roomVolume(size))) * s
+  const V = roomVolume(size)
+  return (c / (16 * V)) * s + (c * extraArea) / (8 * V)
 }
 
 /** 모드 감쇠 시간 T60 = 3·ln10/δ [s] (에너지 e^{−2δt} 가 60 dB 주는 시간) */
@@ -75,6 +89,8 @@ export interface ModeOptions {
   readonly taperFrom?: number
   /** 감쇠를 직접 정할 때 (테스트: 매질 손실처럼 모든 모드 같은 δ) */
   readonly decay?: (n: readonly [number, number, number], f: number) => number
+  /** 면에 붙지 않은 흡음 A_x(f) [m²] (가구·공기) — 모든 모드에 c·A_x/(8V) 를 더한다 */
+  readonly extra?: ExtraAbsorptionFn
 }
 
 /** fMax 이하 모든 모드 (주파수 오름차순) */
@@ -92,7 +108,9 @@ export function roomModes(size: Vec3, alpha: AbsorptionFn, fMax: number, c: numb
         const freq = modeFrequency(size, n, c)
         if (freq > fMax) continue
         const fAlpha = Math.max(freq, 1) // 0 모드는 표의 가장 낮은 밴드 값
-        const decay = options.decay ? options.decay(n, freq) : modeDecay(size, n, fAlpha, alpha, c)
+        const decay = options.decay
+          ? options.decay(n, freq)
+          : modeDecay(size, n, fAlpha, alpha, c, options.extra ? options.extra(fAlpha) : 0)
         const f0 = taperFrom * fMax
         const weight = taperFrom >= 1 || freq <= f0 ? 1 : 0.5 * (1 + Math.cos((Math.PI * (freq - f0)) / (fMax - f0)))
         out.push({ n, freq, kind, decay, weight })

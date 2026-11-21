@@ -9,6 +9,8 @@
  *   직육면체에서는 M⁻¹ 도 같은 격자의 반사라 청취점의 거울상 격자를 쓰면 된다.
  * 반사 크기: 면마다 |R_i(f)| = √(1 − α_i(f)) 를 반사 횟수만큼 곱한다 (각도 무관, 위상 0 — materials.ts 한계).
  * 위상 기준: 직접음과 같은 dRef 를 넘겨 모든 반사가 같은 시간 기준 (e^{+jk·dRef}) 을 쓴다.
+ * 공기 흡음 (airM 을 주면): 방사체 j 에서 거울상 청취점까지 경로 R_j 에 진폭 e^{−m(f)·R_j/2} (m = 세기 감쇠 [1/m]).
+ * 한계: 가구·사람이 반사를 가리거나 흩는 효과는 모델 밖 — 가구는 흡음 면적 (잔향·확산음·모드 감쇠) 에만 들어간다.
  */
 import { sceneField, type FieldOptions, type SceneSolution } from '../scene/physics'
 import type { FaceId, Vec3 } from '../scene/types'
@@ -36,7 +38,10 @@ export interface ImageFieldResult {
 const minDist = (sol: SceneSolution, p: Vec3) =>
   Math.min(...sol.radiators.map((r) => Math.hypot(p[0] - r.position[0], p[1] - r.position[1], p[2] - r.position[2])))
 
-/** 1 ~ maxOrder 차 거울상 반사음 (직접음 제외). keepImages = false 면 거울상별 배열을 만들지 않음 */
+/**
+ * 1 ~ maxOrder 차 거울상 반사음 (직접음 제외). keepImages = false 면 거울상별 배열을 만들지 않음.
+ * airM = sol.freqs 마다 공기 세기 감쇠 m [1/m] (없으면 공기 흡음 없음)
+ */
 export function imageField(
   sol: SceneSolution,
   room: RoomBox,
@@ -46,6 +51,7 @@ export function imageField(
   maxOrder: number,
   reflection: ReflectionFn,
   keepImages = true,
+  airM?: Float64Array,
 ): ImageFieldResult {
   const nf = sol.freqs.length
   const radiators = sol.radiators.map(() => ({ re: new Float64Array(nf), im: new Float64Array(nf) }))
@@ -60,22 +66,25 @@ export function imageField(
       const r = R[fi]
       for (let i = 0; i < nf; i++) gain[i] *= r[i] ** h
     })
+    const re = keepImages ? new Float64Array(nf) : null
+    const im = keepImages ? new Float64Array(nf) : null
     field.radiators.forEach((c, j) => {
       const out = radiators[j]
+      const q = sol.radiators[j].position
+      const R = Math.hypot(img.point[0] - q[0], img.point[1] - q[1], img.point[2] - q[2])
       for (let i = 0; i < nf; i++) {
-        out.re[i] += gain[i] * c.re[i]
-        out.im[i] += gain[i] * c.im[i]
+        const g = airM ? gain[i] * Math.exp(-0.5 * airM[i] * R) : gain[i]
+        const xr = g * c.re[i]
+        const xi = g * c.im[i]
+        out.re[i] += xr
+        out.im[i] += xi
+        if (re && im) {
+          re[i] += xr
+          im[i] += xi
+        }
       }
     })
-    if (keepImages) {
-      const re = new Float64Array(nf)
-      const im = new Float64Array(nf)
-      for (let i = 0; i < nf; i++) {
-        re[i] = gain[i] * field.re[i]
-        im[i] = gain[i] * field.im[i]
-      }
-      images.push({ ...img, path: minDist(sol, img.point), re, im })
-    }
+    if (re && im) images.push({ ...img, path: minDist(sol, img.point), re, im })
   }
   return { radiators, images }
 }

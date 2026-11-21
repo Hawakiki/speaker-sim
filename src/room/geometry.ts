@@ -4,6 +4,8 @@
  * 면 이름은 FaceId 와 같다: −x/+x 옆벽, −y 바닥, +y 천장, −z 스피커 뒷벽, +z 청취자 뒤 벽.
  */
 import type { FaceId, RoomSpec, Vec3 } from '../scene/types'
+import { airIntensityAttenuation } from './airAbsorption'
+import { furnitureArea } from './furniture'
 import { absorptionAt } from './materials'
 
 /** 방 면 (축 순서: x, y, z / 각 축 − 다음 +) */
@@ -31,6 +33,18 @@ export function roomAbsorption(room: RoomSpec): AbsorptionFn {
   return (face, f) => absorptionAt(room.surfaces[face], f)
 }
 
+/** 면에 붙지 않은 흡음 면적 A_x(f) [m²] (가구·사람 + 공기 4mV) */
+export type ExtraAbsorptionFn = (f: number) => number
+
+/**
+ * RoomSpec 의 가구·사람 + 공기 흡음: A_x(f) = Σ count·A_item(f) + 4·m(f)·V  [m²].
+ * 4mV: 세기 e^{−m·c·t} 감쇠를 Sabine 꼴 (에너지 감쇠율 cA/(4V)) 로 바꾼 등가 면적 (Kuttruff, *Room Acoustics* 잔향 장의 공기 흡음 항).
+ */
+export function roomExtraAbsorption(room: Pick<RoomSpec, 'size' | 'furniture'>): ExtraAbsorptionFn {
+  const V = roomVolume(room.size)
+  return (f) => furnitureArea(room.furniture, f) + 4 * airIntensityAttenuation(f) * V
+}
+
 /** 부피 V [m³] */
 export const roomVolume = (size: Vec3): number => size[0] * size[1] * size[2]
 
@@ -50,9 +64,13 @@ export function absorptionArea(size: Vec3, alpha: AbsorptionFn, f: number): numb
   return A
 }
 
-/** 면적 가중 평균 흡음률 ᾱ(f) = A/S */
-export const meanAbsorption = (size: Vec3, alpha: AbsorptionFn, f: number): number =>
-  absorptionArea(size, alpha, f) / roomSurface(size)
+/** 총 흡음 면적 A_total(f) = Σ α_i·S_i + A_x(f) [m²] (extra 없으면 면만) */
+export const totalAbsorptionArea = (size: Vec3, alpha: AbsorptionFn, f: number, extra?: ExtraAbsorptionFn): number =>
+  absorptionArea(size, alpha, f) + (extra ? extra(f) : 0)
+
+/** 평균 흡음률 ᾱ(f) = A_total/S (extra 없으면 면적 가중 평균 흡음률) */
+export const meanAbsorption = (size: Vec3, alpha: AbsorptionFn, f: number, extra?: ExtraAbsorptionFn): number =>
+  totalAbsorptionArea(size, alpha, f, extra) / roomSurface(size)
 
 /** 방 안쪽 (경계에서 margin 이상 떨어짐) 인지 */
 export function insideRoom(room: RoomBox, p: Vec3, margin = 0): boolean {

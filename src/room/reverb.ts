@@ -9,7 +9,9 @@
  *   k차 반사 에너지 ∝ (1 − ᾱ)^k 이고 Σ_{k≥1} (1 − ᾱ)^k = (1 − ᾱ)/ᾱ → p²_rev 와 맞는다. 그래서 거울상으로 1~N차를
  *   간섭 합으로 따로 계산했다면, 확산 꼬리는 N+1 차부터: p²_late = 4ρcW·(1 − ᾱ)^{N+1}/(S·ᾱ).
  *   (Eyring 의 이산 반사 모델과 같은 가정 — Vorländer, *Auralization* §11 의 하이브리드 분할과 같은 생각.)
- * 공기 흡음 (4mV) 은 넣지 않는다 — 작은 방 8 kHz 에서 몇 % (한계).
+ * 흡음 면적 A 는 총 흡음 A_total = Σα_i·S_i + Σ count·A_item + 4mV (geometry.totalAbsorptionArea) 를 넘기고,
+ * Eyring·확산음의 ᾱ 도 A_total/S 로 쓴다 (가구·공기를 면에 고르게 펴 바른 것으로 보는 근사 —
+ * 정확한 Eyring 꼴 −S·ln(1 − ᾱ_면) + 4mV 와는 ᾱ 가 작을 때 같다).
  */
 import { sceneField, type FieldOptions, type SceneSolution } from '../scene/physics'
 import type { Vec3 } from '../scene/types'
