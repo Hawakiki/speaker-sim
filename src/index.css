@@ -45,6 +45,9 @@ body {
   background: var(--page);
   color: var(--text-primary);
   font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* 한국어는 기본값이면 글자 단위로 줄이 바뀌어 "동축 유 / 닛" 처럼 끊긴다 → 어절 단위로. 긴 영문·숫자는 넘칠 때만 끊음 */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* ---- 레이아웃: 파라미터 | 3D | 그래프 ---- */
