@@ -1,4 +1,5 @@
 import { STANDARD_AIR, type Air } from '../air'
+import { filledBoxImpedance, type BoxFill } from '../boxFill'
 import { Complex } from '../complex'
 import { coneRadius, type Driver } from '../driver'
 import { Circuit, GND } from '../mna'
@@ -12,12 +13,14 @@ export interface ClosedBoxDesign {
   readonly Vb: number | null
   /** 박스 손실 직렬 음향 저항 [Pa·s/m³] (기본 0) */
   readonly Rab?: number
+  /** 흡음재 (없으면 빈 박스) */
+  readonly fill?: BoxFill
 }
 
 /**
  * 밀폐형 / 무한 배플 회로.
  *   앞면: 피스톤 방사 임피던스
- *   뒷면: 밀폐 → Mab(공기 질량) + Rab + Cab(= Vb/ρc², 단열)
+ *   뒷면: 밀폐 → Mab(공기 질량) + Rab + 박스 공기(빈 박스 Cab = Vb/ρc² 단열, 흡음재 있으면 boxFill 복소 컴플라이언스)
  *         무한 배플 → 피스톤 방사 임피던스 (반대편 반공간, 청취 위치엔 안 들림)
  * Mab 는 배플 피스톤 저주파 공기 질량으로 근사 → 저주파에서 총 질량 = T/S 의 Mms.
  */
@@ -38,10 +41,10 @@ export function buildClosedBox(
   if (design.Vb === null) {
     c.impedance('rear', GND, pistonRadiationImpedance(a, air), 'Zrad.rear')
   } else {
-    const Cab = design.Vb / (air.rho * air.c * air.c)
     const Mab = pistonAirMassAcoustic(a, air)
     const Rab = design.Rab ?? 0
-    c.impedance('rear', GND, (w) => new Complex(Rab, w * Mab - 1 / (w * Cab)), 'Zbox')
+    const Zair = filledBoxImpedance(design.Vb, design.fill, air)
+    c.impedance('rear', GND, (w) => Zair(w).add(new Complex(Rab, w * Mab)), 'Zbox')
   }
 
   return {
