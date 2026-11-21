@@ -111,13 +111,16 @@ describe('곡선', () => {
     })
   })
 
-  it('지도: 0° 줄은 0 dB, −180° 줄 = 180° 줄, 각도 37개', () => {
+  it('지도: 0° 줄은 0 dB, −180° 줄 = 180° 줄, 5° 간격 73개 (CTA 10° 점 포함)', () => {
     const s = spinorama(oneRadiator({ kind: 'circle', radius: 0.08 }, F), { center: [0, 0, 0], forward: [0, 0, 1] })
-    expect(MAP_ANGLES.length).toBe(37)
-    expect(s.horizontalMap.length).toBe(37)
+    expect(MAP_ANGLES.length).toBe(73)
+    expect(MAP_ANGLES[1] - MAP_ANGLES[0]).toBe(5)
+    expect(s.horizontalMap.length).toBe(73)
+    const zero = MAP_ANGLES.indexOf(0)
+    const last = MAP_ANGLES.length - 1
     for (const m of [s.horizontalMap, s.verticalMap]) {
-      for (const x of m[18]) expect(x).toBe(0)
-      expect(Array.from(m[0])).toEqual(Array.from(m[36]))
+      for (const x of m[zero]) expect(x).toBe(0)
+      expect(Array.from(m[0])).toEqual(Array.from(m[last]))
     }
   })
 
