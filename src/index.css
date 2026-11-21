@@ -1,7 +1,358 @@
+/* ---- 색 역할 (dataviz 기준 팔레트, 다크 기본 / 라이트는 OS 설정) ---- */
+:root {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface-1: #1a1a19;
+  --surface-2: #232322;
+  --text-primary: #f0efec;
+  --text-secondary: #c3c2b7;
+  --text-muted: #898781;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.1);
+  --series-1: #3987e5;
+  --critical: #d03b3b;
+  --viewport-bg: #141413;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7;
+    --surface-1: #fcfcfb;
+    --surface-2: #ffffff;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --border: rgba(11, 11, 11, 0.1);
+    --series-1: #2a78d6;
+  }
+}
+
 html,
 body,
 #root {
   margin: 0;
   width: 100%;
   height: 100%;
+}
+
+body {
+  background: var(--page);
+  color: var(--text-primary);
+  font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* ---- 레이아웃: 파라미터 | 3D | 그래프 ---- */
+.app {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) minmax(420px, 540px);
+  grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-areas:
+    'top top top'
+    'panel view charts';
+  height: 100%;
+}
+
+@media (max-width: 1100px) {
+  .app {
+    grid-template-columns: 260px minmax(0, 1fr);
+    grid-template-rows: 44px 45vh auto;
+    grid-template-areas:
+      'top top'
+      'panel view'
+      'panel charts';
+    height: auto;
+    min-height: 100%;
+  }
+}
+
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  line-height: 44px;
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.subtitle {
+  color: var(--text-secondary);
+}
+
+.panel {
+  grid-area: panel;
+  overflow-y: auto;
+  padding: 8px 16px 24px;
+  background: var(--surface-1);
+  border-right: 1px solid var(--border);
+}
+
+.panel h2 {
+  margin: 16px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.viewport {
+  grid-area: view;
+  background: var(--viewport-bg);
+  min-height: 0;
+}
+
+.charts {
+  grid-area: charts;
+  overflow-y: auto;
+  padding: 12px 16px 24px;
+  background: var(--surface-1);
+  border-left: 1px solid var(--border);
+}
+
+/* ---- 입력 ---- */
+.field {
+  display: grid;
+  grid-template-columns: 56px 1fr 36px;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.field-wide {
+  grid-template-columns: 56px 1fr;
+}
+
+.field > span:first-child {
+  color: var(--text-secondary);
+}
+
+.field .unit {
+  color: var(--text-muted);
+}
+
+.field input,
+.field select {
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.field input[aria-invalid='true'] {
+  border-color: var(--critical);
+}
+
+.segmented {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.segmented button,
+.table-toggle {
+  flex: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.segmented button.on {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+.derived {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 2px 8px;
+  margin: 0;
+}
+
+.derived dt {
+  color: var(--text-secondary);
+}
+
+.derived dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 그래프 ---- */
+.readout {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.readout-item strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.readout-item span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.chart {
+  margin: 0 0 12px;
+}
+
+.chart figcaption {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin-bottom: 2px;
+}
+
+.chart-title {
+  font-weight: 600;
+}
+
+.chart-unit {
+  color: var(--text-muted);
+}
+
+.chart-box {
+  width: 100%;
+}
+
+.chart svg {
+  display: block;
+  outline: none;
+  touch-action: none;
+}
+
+.chart svg:focus-visible {
+  outline: 2px solid var(--series-1);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.chart .grid {
+  stroke: var(--grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.chart .axis {
+  stroke: var(--axis);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.chart .tick {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart .series {
+  fill: none;
+  stroke: var(--series-1);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart .reference {
+  stroke: var(--text-secondary);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.chart .reference-label {
+  fill: var(--text-secondary);
+  font-size: 11px;
+}
+
+.chart .crosshair {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.chart .marker {
+  fill: var(--series-1);
+  stroke: var(--surface-1);
+  stroke-width: 2;
+}
+
+.stale {
+  opacity: 0.45;
+}
+
+.error-banner {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--critical);
+  border-radius: 6px;
+}
+
+.status-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--critical);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.table-toggle {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.data-table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table th,
+.data-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--grid);
+  text-align: right;
+}
+
+.data-table thead th {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.data-table tbody th {
+  color: var(--text-secondary);
+  font-weight: 400;
 }

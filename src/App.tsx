@@ -1,19 +1,34 @@
-import { Canvas } from '@react-three/fiber'
-import { Grid, OrbitControls } from '@react-three/drei'
+import { useMemo, useState } from 'react'
+import { tryEvaluate } from './ui/design'
+import { ParamPanel } from './ui/ParamPanel'
+import { DEFAULT_DESIGN } from './ui/presets'
+import { ResponsePanel } from './ui/ResponsePanel'
+import { Viewport } from './ui/Viewport'
 
-// M0 자리표시: 인클로저 박스 하나 (단위 m)
 export default function App() {
+  const [params, setParams] = useState(DEFAULT_DESIGN)
+  const result = useMemo(() => tryEvaluate(params), [params])
+
+  // 잘못된 입력 중에는 마지막 유효 결과를 흐리게 유지 (화면이 튀지 않게)
+  const [lastGood, setLastGood] = useState(result.evaluation)
+  if (result.evaluation && result.evaluation !== lastGood) setLastGood(result.evaluation)
+
   return (
-    <Canvas camera={{ position: [0.6, 0.5, 0.9], fov: 45 }}>
-      <color attach="background" args={['#1e1f22']} />
-      <ambientLight intensity={0.4} />
-      <directionalLight position={[2, 3, 2]} intensity={1.2} />
-      <mesh position={[0, 0.175, 0]}>
-        <boxGeometry args={[0.22, 0.35, 0.28]} />
-        <meshStandardMaterial color="#8a6a4a" />
-      </mesh>
-      <Grid args={[2, 2]} cellSize={0.05} sectionSize={0.25} infiniteGrid fadeDistance={4} />
-      <OrbitControls makeDefault target={[0, 0.175, 0]} />
-    </Canvas>
+    <div className="app">
+      <header className="topbar">
+        <h1>Speaker Sim</h1>
+        <span className="subtitle">
+          {params.driverName} · {params.box === 'sealed' ? `밀폐형 ${params.VbL} L` : '무한 배플'}
+        </span>
+      </header>
+      <ParamPanel params={params} onChange={setParams} evaluation={result.evaluation} />
+      <Viewport box={params.box} VbL={params.VbL} SdCm2={params.SdCm2} />
+      <ResponsePanel
+        evaluation={result.evaluation ?? lastGood}
+        error={result.error}
+        Vg={params.Vg}
+        XmaxMm={params.XmaxMm}
+      />
+    </div>
   )
 }
