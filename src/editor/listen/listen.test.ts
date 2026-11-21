@@ -4,28 +4,93 @@ import { TWO_WAY_SEALED } from '../../scene/examples'
 import { P_REF } from '../../sim/air'
 import { EDITOR_HELP } from '../help/editorHelpText'
 import { PORT_NOISE_VELOCITY } from '../../ui/design'
-import { computeIr, listenSpace, representativeSegment } from './compute'
+import { sceneImpulse } from '../../audio/sceneImpulse'
+import { filteredKMeanSquare } from '../../audio/loudness'
+import { ROOM_PRESETS } from '../room/presets'
+import { applyRoomPreset } from '../room/roomOps'
+import { computeIr, LISTEN_PRE_DELAY, listenSpace, listenTransfer, representativeSegment, type ListenStage } from './compute'
 import { flatPath, meterLevel, METER_WARN, pathGains, VIRTUAL_SPL_DEFAULT, voltageScale } from './levels'
+import { swapFade, SWAP_FADE_S } from './graph'
 import { formatTime, playPosition } from './player'
 
 const FS = 48000
+const LIVING = applyRoomPreset(TWO_WAY_SEALED, ROOM_PRESETS.find((p) => p.id === 'apartment')!)
+
+describe('방 듣기 (아파트 거실 + 2웨이)', () => {
+  const steps: { stage: ListenStage; fraction: number }[] = []
+  const t0 = performance.now()
+  const r = computeIr({ kind: 'ir', id: 3, scene: LIVING, space: 'room', fs: FS }, (stage, fraction) => steps.push({ stage, fraction }))
+  const ms = performance.now() - t0
+
+  it('지금 설계 = 실내 IR, 방 없이 = 같은 앞 지연의 무향 IR (sceneImpulse 와 같음), 계기는 무향 계산 것', () => {
+    if (!r.ok) throw new Error(r.problems.join('; '))
+    const s = r.set
+    expect(s.space).toBe('room')
+    expect(s.dry).not.toBeNull()
+    expect(s.preDelay).toBeGreaterThanOrEqual(LISTEN_PRE_DELAY)
+    const an = sceneImpulse(LIVING, { fs: FS, space: 'freeSpaceDiffraction', preDelay: s.preDelay })
+    expect(s.dry!.ir).toEqual(Float32Array.from(an.ir))
+    expect(s.meters.map((m) => m.id)).toEqual(an.meters.map((m) => m.id))
+    expect(s.meters[0].ir).toEqual(Float32Array.from(an.meters[0].ir))
+    // 실내 IR 은 무향보다 훨씬 길다 (거실 RT60 ≈ 0.8 s)
+    expect(s.ir.length / FS).toBeGreaterThan(0.6)
+    expect(s.ir.length).toBeGreaterThan(5 * s.dry!.ir.length)
+    expect(s.ir.every(Number.isFinite)).toBe(true)
+    // 넘길 버퍼에 방 없이 경로 포함
+    const tr = listenTransfer(r)
+    expect(tr).toContain(s.dry!.ir.buffer)
+    expect(tr).toContain(s.dry!.power.buffer)
+    console.log(
+      `[방 듣기] 거실 2웨이: IR ${s.ir.length} (${((s.ir.length / FS) * 1000).toFixed(0)} ms), 앞 지연 ${s.preDelay}, N 저역 ${s.room!.loN} · 초기 ${s.room!.earlyN} · 꼬리 ${s.room!.tailN}, ` +
+        `계산 ${ms.toFixed(0)} ms (저역 ${s.room!.ms.lo.toFixed(0)} · 초기 ${s.room!.ms.early.toFixed(0)} · 꼬리 ${s.room!.ms.tail.toFixed(0)} · 무향 ${s.room!.ms.anechoic.toFixed(0)}), ` +
+        `메모리 IR ${((s.ir.length + s.dry!.ir.length) * 4 / 1e6).toFixed(2)} MB`,
+    )
+  })
+
+  it('진행률: 단계가 순서대로, 값은 줄지 않고 1 에서 끝남', () => {
+    expect(steps.length).toBeGreaterThan(3)
+    for (let i = 1; i < steps.length; i++) expect(steps[i].fraction).toBeGreaterThanOrEqual(steps[i - 1].fraction)
+    expect(steps[steps.length - 1].fraction).toBe(1)
+    expect(steps.map((s) => s.stage)).toEqual(expect.arrayContaining(['modes', 'early', 'tail', 'mix', 'anechoic']))
+  })
+
+  it('음량 맞춤: 실내 IR 도 K 음량을 평탄 기준과 같게 (잔향 에너지 포함) — 맞춘 뒤 방 안·방 없이 K 음량 같음', () => {
+    if (!r.ok) throw new Error('계산 실패')
+    const s = r.set
+    const psd = pinkNoisePsd(FS)
+    const flat = flatPath(s)
+    const g = pathGains(psd, FS, { current: s.power, snapshot: null, flat: flat.power, dry: s.dry!.power }, true)
+    const kc = filteredKMeanSquare(psd, s.power, FS) * g.current ** 2
+    const kd = filteredKMeanSquare(psd, s.dry!.power, FS) * g.dry ** 2
+    expect(10 * Math.log10(kc / kd)).toBeCloseTo(0, 9)
+    const roomVsDry = 20 * Math.log10(g.current / g.dry)
+    console.log(`[방 듣기] 음량 맞춤 (핑크 잡음): 방 안 ${(20 * Math.log10(g.current)).toFixed(2)} dB, 방 없이 ${(20 * Math.log10(g.dry)).toFixed(2)} dB → 방 안/방 없이 ${roomVsDry.toFixed(2)} dB`)
+    // 1 m 청취라 방 울림이 더하는 에너지는 몇 dB — 맞춤 이득은 음수 (방 안이 더 큼), −10 dB 보다는 작은 크기
+    expect(roomVsDry).toBeLessThan(0)
+    expect(roomVsDry).toBeGreaterThan(-10)
+  })
+
+  it('IR 교체 페이드: 긴 IR 은 길게 (최대 0.5 s), 짧으면 기본', () => {
+    expect(swapFade(0.04)).toBe(SWAP_FADE_S)
+    expect(swapFade(1)).toBe(0.5)
+    expect(swapFade(0.4)).toBeCloseTo(0.2, 12)
+  })
+})
 
 describe('듣기 계산 (작업 스레드 경로)', () => {
   const r = computeIr({ kind: 'ir', id: 1, scene: TWO_WAY_SEALED, space: 'room', fs: FS })
 
-  it('방 모드는 장면에 방이 없으면 자유 공간 + 회절, 방이 있으면 무향으로 바꿔 듣고 알림', () => {
-    expect(listenSpace(TWO_WAY_SEALED, 'halfSpace')).toEqual({ space: 'halfSpace', roomFallback: false })
-    expect(listenSpace(TWO_WAY_SEALED, 'room')).toEqual({ space: 'freeSpaceDiffraction', roomFallback: false })
-    const withRoom = {
-      ...TWO_WAY_SEALED,
-      room: {
-        size: [4, 2.5, 5] as const,
-        origin: [-2, 0, -1] as const,
-        surfaces: { '-x': 'gypsum', '+x': 'gypsum', '-y': 'woodFloor', '+y': 'gypsum', '-z': 'concrete', '+z': 'gypsum' } as const,
-      },
-    }
-    expect(listenSpace(withRoom, 'room')).toEqual({ space: 'freeSpaceDiffraction', roomFallback: true })
+  it('방 모드: 장면에 방이 없으면 자유 공간 + 회절 (무향과 같은 IR, 방 없이 경로 없음), 있으면 방', () => {
+    expect(listenSpace(TWO_WAY_SEALED, 'halfSpace')).toBe('halfSpace')
+    expect(listenSpace(TWO_WAY_SEALED, 'room')).toBe('freeSpaceDiffraction')
+    expect(listenSpace(LIVING, 'room')).toBe('room')
     expect(r.ok).toBe(true)
+    const a = computeIr({ kind: 'ir', id: 2, scene: TWO_WAY_SEALED, space: 'freeSpaceDiffraction', fs: FS })
+    if (!r.ok || !a.ok) throw new Error('계산 실패')
+    expect(r.set.space).toBe('freeSpaceDiffraction')
+    expect(r.set.dry).toBeNull()
+    expect(r.set.ir).toEqual(a.set.ir)
+    expect(r.set.preDelay).toBe(LISTEN_PRE_DELAY)
   })
 
   it('평탄 기준 = 지금 설계 통과 대역 레벨, 음량 맞춤 뒤 K 음량이 같음 (평탄 = 1)', () => {
@@ -40,6 +105,7 @@ describe('듣기 계산 (작업 스레드 경로)', () => {
       current: 1,
       snapshot: 1,
       flat: 1,
+      dry: 1,
     })
   })
 
