@@ -24,6 +24,7 @@ import {
 import type {
   Chamber,
   Connector,
+  CrossoverPart,
   Divider,
   DriverRole,
   Enclosure,
@@ -34,6 +35,7 @@ import type {
   Vec3,
 } from '../scene/types'
 import type { BoxFill } from '../sim/boxFill'
+import type { CableSpec } from '../sim/cable'
 import type { PortCrossSection } from '../sim/systems/vented'
 import type { ConnectorTemplate, MountTarget } from './model'
 
@@ -908,4 +910,222 @@ export function updateChamber(scene: SpeakerScene, id: string, patch: ChamberPat
 export function renameScene(scene: SpeakerScene, name: string): SpeakerScene {
   const n = name.slice(0, 80)
   return n === scene.name ? scene : { ...scene, name: n }
+}
+
+// ---------------------------------------------------------------------------
+// 크로스오버 망 · 단자
+// ---------------------------------------------------------------------------
+
+/** 노드 이름 최대 길이 */
+export const MAX_NODE_NAME = 40
+
+/** 망의 모든 노드 (앰프 노드, gnd, 소자 양 끝) — 앰프·gnd 먼저, 나머지는 이름순 */
+export function networkNodes(scene: SpeakerScene): string[] {
+  const rest = new Set<string>()
+  for (const p of scene.network.parts) {
+    rest.add(p.a)
+    rest.add(p.b)
+  }
+  rest.delete(scene.network.ampNode)
+  rest.delete('gnd')
+  return [scene.network.ampNode, 'gnd', ...[...rest].sort()]
+}
+
+/** 노드 이름 정리·검사 (앞뒤 공백 제거, 비어 있거나 너무 길면 Error) */
+export function cleanNodeName(name: string): string {
+  const n = name.trim()
+  if (n.length === 0) throw new Error('노드 이름이 비어 있습니다')
+  if (n.length > MAX_NODE_NAME) throw new Error(`노드 이름은 ${MAX_NODE_NAME}자 이하입니다`)
+  return n
+}
+
+/** 아직 안 쓰는 노드 이름: base1, base2… */
+export function freshNode(scene: SpeakerScene, base = 'n'): string {
+  const used = new Set(networkNodes(scene))
+  for (let k = 1; ; k++) if (!used.has(`${base}${k}`)) return `${base}${k}`
+}
+
+/** 망이 바뀐 뒤 드라이버 단자 노드가 망에 남아 있는지 (validateSceneRefs 의 "네트워크에 없는 단자 노드" 를 미리 막음) */
+function checkTerminalsKept(next: SpeakerScene): SpeakerScene {
+  const nodes = new Set(networkNodes(next))
+  for (const c of next.connectors) {
+    if (c.kind !== 'driver') continue
+    for (const t of [c.terminals.plus, c.terminals.minus])
+      if (!nodes.has(t))
+        throw new Error(`${c.name} 단자가 연결된 노드 ${t} 가 망에서 사라집니다. 먼저 단자를 다른 노드로 옮기세요`)
+  }
+  return next
+}
+
+function findPart(scene: SpeakerScene, id: string): CrossoverPart {
+  const p = scene.network.parts.find((x) => x.id === id)
+  if (!p) throw new Error(`소자 ${id} 가 없습니다`)
+  return p
+}
+
+/** 소자 종류별 기본값: R 4 Ω, L 1 mH (DCR 0.4 Ω), C 10 µF (ESR 0.02 Ω) */
+export const DEFAULT_PART = {
+  R: { ohms: 4 },
+  L: { henries: 1e-3, dcr: 0.4 },
+  C: { farads: 10e-6, esr: 0.02 },
+} as const
+
+export interface AddPartArgs {
+  readonly kind: CrossoverPart['kind']
+  readonly id?: string
+  /** 기본: 앰프 노드 */
+  readonly a?: string
+  /** 기본: 새 노드 (한쪽이 매달려 있어 소리에 영향 없음) */
+  readonly b?: string
+}
+
+/** 크로스오버 소자 추가 (기본값) */
+export function addPart(scene: SpeakerScene, args: AddPartArgs): SpeakerScene {
+  const ids = allIds(scene)
+  const id = args.id ?? uniqueId(ids, `${args.kind}1`)
+  if (ids.has(id)) throw new Error(`id ${id} 가 이미 있습니다`)
+  const a = cleanNodeName(args.a ?? scene.network.ampNode)
+  const b = cleanNodeName(args.b ?? freshNode(scene))
+  if (a === b) throw new Error('소자 양 끝이 같은 노드입니다')
+  const p: CrossoverPart =
+    args.kind === 'R'
+      ? { id, kind: 'R', a, b, ...DEFAULT_PART.R }
+      : args.kind === 'L'
+        ? { id, kind: 'L', a, b, ...DEFAULT_PART.L }
+        : { id, kind: 'C', a, b, ...DEFAULT_PART.C }
+  return { ...scene, network: { ...scene.network, parts: [...scene.network.parts, p] } }
+}
+
+export interface PartPatch {
+  readonly a?: string
+  readonly b?: string
+  /** R [Ω] */
+  readonly ohms?: number
+  /** L [H] */
+  readonly henries?: number
+  /** L 직류 저항 [Ω] */
+  readonly dcr?: number
+  /** C [F] */
+  readonly farads?: number
+  /** C 직렬 저항 [Ω] */
+  readonly esr?: number
+}
+
+const nonNegative = (x: number | undefined, what: string) => {
+  if (x !== undefined && !(Number.isFinite(x) && x >= 0)) throw new Error(`${what} 는 0 이상이어야 합니다`)
+}
+
+/** 소자 값·노드 변경. 종류에 맞지 않는 필드는 무시. 드라이버 단자 노드를 망에서 떼어 내면 Error */
+export function updatePart(scene: SpeakerScene, id: string, patch: PartPatch): SpeakerScene {
+  const p = findPart(scene, id)
+  const a = patch.a !== undefined ? cleanNodeName(patch.a) : p.a
+  const b = patch.b !== undefined ? cleanNodeName(patch.b) : p.b
+  if (a === b) throw new Error('소자 양 끝이 같은 노드입니다')
+  let n: CrossoverPart
+  if (p.kind === 'R') {
+    positive(patch.ohms, '저항')
+    n = { ...p, a, b, ohms: patch.ohms ?? p.ohms }
+  } else if (p.kind === 'L') {
+    positive(patch.henries, '인덕턴스')
+    nonNegative(patch.dcr, 'DCR')
+    n = { ...p, a, b, henries: patch.henries ?? p.henries, dcr: patch.dcr ?? p.dcr }
+  } else {
+    positive(patch.farads, '정전 용량')
+    nonNegative(patch.esr, 'ESR')
+    n = { ...p, a, b, farads: patch.farads ?? p.farads, esr: patch.esr ?? p.esr }
+  }
+  const before = p as Readonly<Record<string, unknown>>
+  const after = n as Readonly<Record<string, unknown>>
+  if (Object.keys(after).every((k) => after[k] === before[k])) return scene
+  const parts = scene.network.parts.map((x) => (x.id === id ? n : x))
+  return checkTerminalsKept({ ...scene, network: { ...scene.network, parts } })
+}
+
+/** 소자 삭제. 그 소자에만 있던 노드에 드라이버 단자가 달려 있으면 Error */
+export function deletePart(scene: SpeakerScene, id: string): SpeakerScene {
+  findPart(scene, id)
+  const parts = scene.network.parts.filter((p) => p.id !== id)
+  return checkTerminalsKept({ ...scene, network: { ...scene.network, parts } })
+}
+
+/** 드라이버 단자 노드 변경 (망에 있는 노드만) */
+export function setTerminals(
+  scene: SpeakerScene,
+  connectorId: string,
+  terminals: { readonly plus?: string; readonly minus?: string },
+): SpeakerScene {
+  const c = findConnector(scene, connectorId)
+  if (c.kind !== 'driver') throw new Error(`${c.name} 은(는) 드라이버가 아닙니다`)
+  const plus = terminals.plus !== undefined ? cleanNodeName(terminals.plus) : c.terminals.plus
+  const minus = terminals.minus !== undefined ? cleanNodeName(terminals.minus) : c.terminals.minus
+  if (plus === minus) throw new Error('+ 와 − 단자가 같은 노드입니다')
+  const nodes = new Set(networkNodes(scene))
+  for (const t of [plus, minus]) if (!nodes.has(t)) throw new Error(`노드 ${t} 가 망에 없습니다`)
+  if (plus === c.terminals.plus && minus === c.terminals.minus) return scene
+  return replaceConnector(scene, { ...c, terminals: { plus, minus } })
+}
+
+/** 극성 반전: + 와 − 단자를 맞바꾼다 (음압 부호 반전) */
+export function invertPolarity(scene: SpeakerScene, connectorId: string): SpeakerScene {
+  const c = findConnector(scene, connectorId)
+  if (c.kind !== 'driver') throw new Error(`${c.name} 은(는) 드라이버가 아닙니다`)
+  return replaceConnector(scene, { ...c, terminals: { plus: c.terminals.minus, minus: c.terminals.plus } })
+}
+
+// ---------------------------------------------------------------------------
+// 앰프 · 케이블 · 청취 위치
+// ---------------------------------------------------------------------------
+
+/** 앰프 전압 범위 [V RMS] */
+export const VOLTAGE_RANGE = [0.01, 200] as const
+/** 청취 위치 좌표 한계 [m] (원점 기준 각 축) */
+export const LISTENER_LIMIT = 20
+
+export interface DrivePatch {
+  readonly voltage?: number
+  readonly dampingFactor?: number
+  /** null = 케이블 없음 (이상적 연결) */
+  readonly cable?: CableSpec | null
+}
+
+/** 케이블 사양 검사 (cable.ts 가 계산할 수 있는 모양인지) */
+export function checkCable(c: CableSpec): void {
+  positive(c.length, '케이블 길이')
+  positive(c.area, '케이블 단면적')
+  positive(c.spacing, '선간 거리')
+  if (c.stranding.kind !== 'solid' && !(Number.isInteger(c.stranding.strands) && c.stranding.strands >= 1))
+    throw new Error('가닥 수는 1 이상 정수여야 합니다')
+  const dia = 2 * Math.sqrt(c.area / Math.PI)
+  if (!(c.spacing > dia)) throw new Error(`선간 거리는 도체 지름 ${(dia * 1000).toFixed(2)} mm 보다 커야 합니다`)
+}
+
+/** 앰프 전압·댐핑 팩터·케이블 변경 */
+export function updateDrive(scene: SpeakerScene, patch: DrivePatch): SpeakerScene {
+  const d = scene.drive
+  let n = d
+  if (patch.voltage !== undefined && patch.voltage !== d.voltage) {
+    if (!(patch.voltage >= VOLTAGE_RANGE[0] && patch.voltage <= VOLTAGE_RANGE[1]))
+      throw new Error(`전압은 ${VOLTAGE_RANGE[0]}~${VOLTAGE_RANGE[1]} V 입니다`)
+    n = { ...n, voltage: patch.voltage }
+  }
+  if (patch.dampingFactor !== undefined && patch.dampingFactor !== d.amplifier.dampingFactor) {
+    positive(patch.dampingFactor, '댐핑 팩터')
+    n = { ...n, amplifier: { ...n.amplifier, dampingFactor: patch.dampingFactor } }
+  }
+  if (patch.cable !== undefined && patch.cable !== d.cable) {
+    if (patch.cable) checkCable(patch.cable)
+    n = { ...n, cable: patch.cable }
+  }
+  return n === d ? scene : { ...scene, drive: n }
+}
+
+/** 청취(마이크) 위치 [m] (월드). step 격자로 스냅 */
+export function setListening(scene: SpeakerScene, position: Vec3, step = 0): SpeakerScene {
+  if (!position.every(Number.isFinite)) throw new Error('청취 위치가 숫자가 아닙니다')
+  const p: Vec3 = [snap(position[0], step), snap(position[1], step), snap(position[2], step)]
+  if (p.some((x) => Math.abs(x) > LISTENER_LIMIT))
+    throw new Error(`청취 위치는 원점에서 각 축 ${LISTENER_LIMIT} m 안이어야 합니다`)
+  const old = scene.listening.position
+  if (p.every((x, i) => x === old[i])) return scene
+  return { ...scene, listening: { ...scene.listening, position: p } }
 }
