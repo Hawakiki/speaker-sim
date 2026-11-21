@@ -328,6 +328,36 @@ export interface ListeningSetup {
   readonly position: Vec3
 }
 
+/**
+ * 방 면 재질 (주파수별 흡음률 표는 src/room 모듈).
+ *   concrete: 벽지·페인트 바른 콘크리트 (한국 아파트 내력벽·슬래브)
+ *   gypsum: 석고보드 + 뒤 공기층 (경량 칸막이·천장) — 판 진동으로 저역을 조금 먹는다
+ *   woodFloor: 콘크리트 위 마루, carpet: 콘크리트 위 카펫, glass: 창유리 (저역에서 판 진동)
+ *   curtain: 벽에서 띄운 두꺼운 커튼, absorber: 다공질 흡음 패널 (≈ 50 mm), bassTrap: 두꺼운 저역 흡음 (≈ 200 mm)
+ */
+export type RoomSurfaceMaterialId =
+  | 'concrete'
+  | 'gypsum'
+  | 'woodFloor'
+  | 'carpet'
+  | 'glass'
+  | 'curtain'
+  | 'absorber'
+  | 'bassTrap'
+
+/**
+ * 직육면체 방. 스피커(상자·청취점)는 월드 좌표 그대로 두고 방을 옮겨 배치한다.
+ * 면 이름은 FaceId 와 같은 축 규약: −y = 바닥, +y = 천장. 스피커가 +z 쪽 청취자를 보면 −z 면이 스피커 뒷벽.
+ */
+export interface RoomSpec {
+  /** 방 안쪽 치수 [m]: x 폭, y 천장 높이, z 깊이 */
+  readonly size: Vec3
+  /** 방 최소 모서리 (−x 벽, 바닥, −z 벽이 만나는 점) 의 월드 좌표 [m] */
+  readonly origin: Vec3
+  /** 면별 재질 */
+  readonly surfaces: Readonly<Record<FaceId, RoomSurfaceMaterialId>>
+}
+
 export interface SpeakerScene {
   readonly version: 1
   readonly name: string
@@ -339,4 +369,6 @@ export interface SpeakerScene {
   readonly listening: ListeningSetup
   /** 장면에서 쓰는 드라이버 모델 (라이브러리 사본) */
   readonly driverModels: readonly DriverModel[]
+  /** 청취 방 (없으면 자유 공간·반공간만) */
+  readonly room?: RoomSpec
 }

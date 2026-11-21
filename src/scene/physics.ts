@@ -65,7 +65,8 @@ export interface SceneCircuitOptions {
   readonly portWallLoss?: boolean
 }
 
-export interface SceneOptions extends SceneCircuitOptions {
+/** 음장 계산 옵션 (점 하나든 여러 점이든 같음) */
+export interface FieldOptions {
   /**
    * halfSpace: Ω = 2π, 모든 방사체가 무한 배플에 있다고 가정 (기본).
    * freeSpace: Ω = 4π 단극. diffraction 과 함께 쓰면 장착면을 유한 배플로 본다.
@@ -75,6 +76,9 @@ export interface SceneOptions extends SceneCircuitOptions {
   readonly diffraction?: boolean
   /** 회절 이산화 옵션 */
   readonly edges?: EdgeDiffractionOptions
+}
+
+export interface SceneOptions extends SceneCircuitOptions, FieldOptions {
   /** 청취 위치 [m] (월드). 기본 scene.listening.position */
   readonly listener?: Vec3
 }
@@ -587,49 +591,70 @@ export function buildSceneCircuit(
 // 응답
 // ---------------------------------------------------------------------------
 
+/** 회로 풀이 결과의 방사체 하나 (청취 위치와 무관): 기하 + 체적속도 */
+export interface SolvedRadiator {
+  readonly connectorId: string
+  /** 웨이 id: 보통 connectorId, 동축 HF 는 hfWayId(connectorId) */
+  readonly wayId: string
+  readonly kind: Connector['kind']
+  readonly side: 'A' | 'B'
+  /** 음원 위치 [m] (SceneRadiator.position) */
+  readonly position: Vec3
+  /** 장착면 좌표계 (SceneRadiator.baffle) */
+  readonly baffle: Frame | null
+  /** 바깥으로 나가는 체적속도 U [m³/s RMS] 실수/허수 (주파수별) */
+  readonly uRe: Float64Array
+  readonly uIm: Float64Array
+}
+
 /**
- * 장면 주파수 응답.
- * 청취 위치 음압 (원거리 단극 합): p = Σ jωρ·U_i·e^{−jk·d_i} / (Ω·d_i)
- *   halfSpace: Ω = 2π (무한 배플), freeSpace: Ω = 4π.
- *   freeSpace + diffraction: 상자 바깥면 방사체는 직접음 Ω = 2π (장착면 = 국소 배플) + 그 면 가장자리 회절음
- *   (diffraction.ts) → 저주파에서 4π, 고주파에서 2π 로 가는 배플 스텝.
- * 위상은 e^{−jk·d_ref} (d_ref = 가장 가까운 방사체 거리) 를 뺀다 — 방사체끼리의 상대 지연은 남는다.
+ * 회로 풀이 결과 (청취 위치와 무관) — 한 번 풀고 여러 점의 음장을 계산할 때 (지향성, 방 반사).
+ * 전기·기계 출력은 SceneResponse 의 같은 이름 필드와 같다.
  */
-export function simulateScene(
+export interface SceneSolution {
+  readonly freqs: Float64Array
+  readonly air: Air
+  /** 방사체 (buildSceneCircuit probes.radiators 순서) */
+  readonly radiators: readonly SolvedRadiator[]
+  readonly impedanceMag: Float64Array
+  readonly impedancePhase: Float64Array
+  readonly drivers: Readonly<Record<string, DriverResponse>>
+  readonly channels: Readonly<Record<string, ChannelResponse>>
+  readonly ports: Readonly<Record<string, { readonly velocityPeak: Float64Array }>>
+  readonly prs: Readonly<Record<string, { readonly excursionPeak: Float64Array }>>
+}
+
+/** 한 점의 음장 */
+export interface SceneField {
+  /** 위상 기준 거리 d_ref [m] — 모든 방사체 기여에서 e^{−jk·d_ref} 를 뺐다 */
+  readonly referenceDistance: number
+  /** 방사체별 복소 기여 (SceneSolution.radiators 순서). 합 = re/im */
+  readonly radiators: readonly RadiatorContribution[]
+  /** 합산 음압 [Pa RMS] 실수/허수 */
+  readonly re: Float64Array
+  readonly im: Float64Array
+}
+
+/** 회로를 주파수마다 한 번 풀어 방사체 체적속도와 전기·기계 출력을 모은다 */
+export function solveScene(
   scene: SpeakerScene,
   freqs: Float64Array,
   air: Air = STANDARD_AIR,
-  options: SceneOptions = {},
-): SceneResponse {
-  const space = options.space ?? 'halfSpace'
-  const diffraction = options.diffraction ?? false
-  if (diffraction && space !== 'freeSpace') throw new Error('diffraction 은 space: freeSpace 에서만')
-  const listener = options.listener ?? scene.listening.position
-
+  options: SceneCircuitOptions = {},
+): SceneSolution {
   const { circuit, probes } = buildSceneCircuit(scene, air, options)
   const nf = freqs.length
-  const nr = probes.radiators.length
 
-  // 방사체별 기하 (주파수 무관)
-  const dist = probes.radiators.map((r) =>
-    length([listener[0] - r.position[0], listener[1] - r.position[1], listener[2] - r.position[2]]),
-  )
-  const dRef = nr > 0 ? Math.min(...dist) : 0
-  const edges: (EdgePaths | null)[] = probes.radiators.map((r) =>
-    diffraction && r.baffle ? baffleEdgePaths(r.baffle, r.position, listener, options.edges) : null,
-  )
-
-  const contrib = probes.radiators.map((r) => ({
+  const radiators: SolvedRadiator[] = probes.radiators.map((r) => ({
     connectorId: r.connectorId,
     wayId: r.wayId ?? r.connectorId,
     kind: r.kind,
     side: r.side,
-    re: new Float64Array(nf),
-    im: new Float64Array(nf),
-    splDb: new Float64Array(nf),
+    position: r.position,
+    baffle: r.baffle,
+    uRe: new Float64Array(nf),
+    uIm: new Float64Array(nf),
   }))
-  const splDb = new Float64Array(nf)
-  const splPhase = new Float64Array(nf)
   const impedanceMag = new Float64Array(nf)
   const impedancePhase = new Float64Array(nf)
   const drivers: Record<string, DriverResponse> = {}
@@ -654,7 +679,6 @@ export function simulateScene(
 
   for (let i = 0; i < nf; i++) {
     const w = 2 * Math.PI * freqs[i]
-    const k = w / air.c
     const sol = circuit.solve(w)
 
     const iIn = sol.current(probes.source).neg()
@@ -684,25 +708,74 @@ export function simulateScene(
     }
     for (const p of probes.prs) prs[p.id].excursionPeak[i] = (Math.SQRT2 * sol.current(p.branch).abs()) / (p.Sd * w)
 
+    probes.radiators.forEach((r, j) => {
+      const U = sol.current(r.branch)
+      radiators[j].uRe[i] = U.re
+      radiators[j].uIm[i] = U.im
+    })
+  }
+
+  return { freqs, air, radiators, impedanceMag, impedancePhase, drivers, channels, ports, prs }
+}
+
+/**
+ * 한 점의 음압 (원거리 단극 합): p = Σ jωρ·U_i·e^{−jk·d_i} / (Ω·d_i)
+ *   halfSpace: Ω = 2π (무한 배플), freeSpace: Ω = 4π.
+ *   freeSpace + diffraction: 상자 바깥면 방사체는 직접음 Ω = 2π (장착면 = 국소 배플) + 그 면 가장자리 회절음
+ *   (diffraction.ts) → 저주파에서 4π, 고주파에서 2π 로 가는 배플 스텝.
+ * 위상은 e^{−jk·d_ref} 를 뺀다 (dRef 를 안 주면 이 점에서 가장 가까운 방사체 거리) — 방사체끼리의 상대 지연은 남는다.
+ * 여러 점을 같은 시간 기준으로 비교하려면 (방 반사 = 거울상 점) 같은 dRef 를 넘긴다.
+ */
+export function sceneField(sol: SceneSolution, point: Vec3, options: FieldOptions = {}, dRef?: number): SceneField {
+  const space = options.space ?? 'halfSpace'
+  const diffraction = options.diffraction ?? false
+  if (diffraction && space !== 'freeSpace') throw new Error('diffraction 은 space: freeSpace 에서만')
+  const { freqs, air } = sol
+  const nf = freqs.length
+  const nr = sol.radiators.length
+
+  // 방사체별 기하 (주파수 무관)
+  const dist = sol.radiators.map((r) =>
+    length([point[0] - r.position[0], point[1] - r.position[1], point[2] - r.position[2]]),
+  )
+  const ref = dRef ?? (nr > 0 ? Math.min(...dist) : 0)
+  const edges: (EdgePaths | null)[] = sol.radiators.map((r) =>
+    diffraction && r.baffle ? baffleEdgePaths(r.baffle, r.position, point, options.edges) : null,
+  )
+
+  const contrib = sol.radiators.map((r) => ({
+    connectorId: r.connectorId,
+    wayId: r.wayId,
+    kind: r.kind,
+    side: r.side,
+    re: new Float64Array(nf),
+    im: new Float64Array(nf),
+    splDb: new Float64Array(nf),
+  }))
+  const re = new Float64Array(nf)
+  const im = new Float64Array(nf)
+
+  for (let i = 0; i < nf; i++) {
+    const w = 2 * Math.PI * freqs[i]
+    const k = w / air.c
     let pr = 0
     let pi = 0
     for (let j = 0; j < nr; j++) {
-      const r = probes.radiators[j]
-      const U = sol.current(r.branch)
+      const r = sol.radiators[j]
       // jωρU (Ω 와 거리는 아래 전달 함수 g 에)
-      const sr = -w * air.rho * U.im
-      const si = w * air.rho * U.re
+      const sr = -w * air.rho * r.uIm[i]
+      const si = w * air.rho * r.uRe[i]
       let gr: number
       let gi: number
       const e = edges[j]
       if (e) {
         // 직접음 (2π, 그림자면 0) + 가장자리 회절음
-        const g = e.transfer(k, dRef)
+        const g = e.transfer(k, ref)
         gr = g.re
         gi = g.im
       } else {
         const omega = space === 'halfSpace' ? 2 * Math.PI : 4 * Math.PI
-        const ph = -k * (dist[j] - dRef)
+        const ph = -k * (dist[j] - ref)
         gr = Math.cos(ph) / (omega * dist[j])
         gi = Math.sin(ph) / (omega * dist[j])
       }
@@ -715,21 +788,44 @@ export function simulateScene(
       pr += cr
       pi += ci
     }
-    splDb[i] = 20 * Math.log10(Math.hypot(pr, pi) / P_REF)
-    splPhase[i] = Math.atan2(pi, pr)
+    re[i] = pr
+    im[i] = pi
   }
+  return { referenceDistance: ref, radiators: contrib, re, im }
+}
 
+/**
+ * 장면 주파수 응답 = solveScene + 청취 위치 sceneField (식은 sceneField 참고).
+ * 위상은 e^{−jk·d_ref} (d_ref = 가장 가까운 방사체 거리) 를 뺀다 — 방사체끼리의 상대 지연은 남는다.
+ */
+export function simulateScene(
+  scene: SpeakerScene,
+  freqs: Float64Array,
+  air: Air = STANDARD_AIR,
+  options: SceneOptions = {},
+): SceneResponse {
+  if ((options.diffraction ?? false) && (options.space ?? 'halfSpace') !== 'freeSpace')
+    throw new Error('diffraction 은 space: freeSpace 에서만')
+  const sol = solveScene(scene, freqs, air, options)
+  const field = sceneField(sol, options.listener ?? scene.listening.position, options)
+  const nf = freqs.length
+  const splDb = new Float64Array(nf)
+  const splPhase = new Float64Array(nf)
+  for (let i = 0; i < nf; i++) {
+    splDb[i] = 20 * Math.log10(Math.hypot(field.re[i], field.im[i]) / P_REF)
+    splPhase[i] = Math.atan2(field.im[i], field.re[i])
+  }
   return {
     freqs,
     splDb,
     splPhase,
-    referenceDistance: dRef,
-    radiators: contrib,
-    impedanceMag,
-    impedancePhase,
-    drivers,
-    channels,
-    ports,
-    prs,
+    referenceDistance: field.referenceDistance,
+    radiators: field.radiators,
+    impedanceMag: sol.impedanceMag,
+    impedancePhase: sol.impedancePhase,
+    drivers: sol.drivers,
+    channels: sol.channels,
+    ports: sol.ports,
+    prs: sol.prs,
   }
 }

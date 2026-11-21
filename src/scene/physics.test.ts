@@ -25,7 +25,16 @@ import {
 } from './examples'
 import { add, chamberVolume, geometryIssues, mountPose, scale } from './geometry'
 import { Complex } from '../sim/complex'
-import { buildSceneCircuit, HF_WAY_SUFFIX, hfWayId, sceneDriver, simulateScene, type SceneResponse } from './physics'
+import {
+  buildSceneCircuit,
+  HF_WAY_SUFFIX,
+  hfWayId,
+  sceneDriver,
+  sceneField,
+  simulateScene,
+  solveScene,
+  type SceneResponse,
+} from './physics'
 import type { AmpChannel, Connector, DriverConnector, DriverModel, SpeakerScene, Vec3 } from './types'
 import { validateSceneRefs } from './validate'
 
@@ -1247,5 +1256,42 @@ describe('숨은 우퍼 동축 모니터 (HIDDEN_WOOFER_COAX)', () => {
     const { circuit } = buildSceneCircuit(S, air)
     console.info(`[perf] 숨은 우퍼 동축: ${f.length} 점, 미지수 ${circuit.size}, ${ms.toFixed(1)} ms/스윕`)
     expect(ms).toBeLessThan(300)
+  })
+})
+
+describe('solveScene + sceneField (회로 한 번, 음장 여러 점)', () => {
+  const f = logFrequencies(20, 20000, 6)
+  const opts = { space: 'freeSpace', diffraction: true } as const
+
+  it('청취 위치 sceneField = simulateScene (비트 단위)', () => {
+    const r = simulateScene(TWO_WAY_SEALED, f, air, opts)
+    const field = sceneField(solveScene(TWO_WAY_SEALED, f, air), TWO_WAY_SEALED.listening.position, opts)
+    expect(field.referenceDistance).toBe(r.referenceDistance)
+    field.radiators.forEach((c, j) => {
+      expect(c.re).toEqual(r.radiators[j].re)
+      expect(c.im).toEqual(r.radiators[j].im)
+    })
+  })
+
+  it('dRef 를 Δ 만큼 키우면 크기는 같고 위상만 e^{+jkΔ} (공통 시간 기준)', () => {
+    const sol = solveScene(TWO_WAY_SEALED, f, air)
+    const p: Vec3 = [0.3, 0.5, 2]
+    const a = sceneField(sol, p, opts)
+    const delta = 0.37
+    const b = sceneField(sol, p, opts, a.referenceDistance + delta)
+    for (let i = 0; i < f.length; i++) {
+      const k = (2 * Math.PI * f[i]) / air.c
+      const rot = new Complex(a.re[i], a.im[i]).mul(new Complex(Math.cos(k * delta), Math.sin(k * delta)))
+      // 같은 식을 곱셈 순서만 바꿔 계산 → 부동소수 반올림 수준 (상대 1e-9)
+      const tol = 1e-9 * Math.hypot(a.re[i], a.im[i])
+      expect(Math.abs(b.re[i] - rot.re)).toBeLessThan(tol)
+      expect(Math.abs(b.im[i] - rot.im)).toBeLessThan(tol)
+    }
+  })
+
+  it('방사체 체적속도·기하가 회로 결과와 같다 (점과 무관)', () => {
+    const sol = solveScene(HIDDEN_WOOFER_COAX, f, air)
+    expect(sol.radiators.map((x) => x.wayId)).toEqual(simulateScene(HIDDEN_WOOFER_COAX, f, air).radiators.map((x) => x.wayId))
+    for (const x of sol.radiators) expect(x.uRe.length).toBe(f.length)
   })
 })
