@@ -356,3 +356,151 @@ body {
   color: var(--text-secondary);
   font-weight: 400;
 }
+
+/* ---- 설명창 ---- */
+/* 라벨 칸에 설명 버튼(24px)이 들어가도록 넓히고, 빈 설명 자리 때문에 줄 간격이 늘지 않게 */
+.field,
+.field-wide {
+  grid-template-columns: 80px 1fr 36px;
+  row-gap: 0;
+}
+
+.field-wide {
+  grid-template-columns: 80px 1fr;
+}
+
+.field > .helptip-slot {
+  grid-column: 1 / -1;
+}
+
+.field-label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.derived {
+  grid-template-columns: 80px 1fr;
+  row-gap: 0;
+}
+
+.derived dt {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.derived dd {
+  align-self: center;
+}
+
+.derived .help-dd {
+  grid-column: 1 / -1;
+}
+
+.help-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 4px 0;
+  color: var(--text-secondary);
+}
+
+.help-row > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.readout-item > span {
+  margin-right: 2px;
+}
+
+.readout-item > .helptip-button {
+  vertical-align: middle;
+}
+
+.chart figcaption {
+  align-items: center;
+}
+
+/* ⓘ 버튼: 24×24 (2.5.8 대상 크기), 테두리 대비 3:1 이상 (1.4.11) */
+.helptip-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 700 12px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  cursor: pointer;
+}
+
+.helptip-button > span {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--text-secondary);
+  border-radius: 50%;
+}
+
+.helptip-button:hover > span,
+.helptip-button[aria-expanded='true'] > span {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--surface-1);
+}
+
+.helptip-button:focus-visible,
+.helptip-close:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+/* 제자리 펼침 카드: 부모 폭을 따르므로 스크롤 패널·좁은 화면에서 잘리지 않음 */
+.helptip-card {
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--text-secondary);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.helptip-card p {
+  margin: 0 0 6px;
+}
+
+.helptip-card strong {
+  font-weight: 700;
+}
+
+.helptip-head {
+  color: var(--text-secondary);
+}
+
+.helptip-head strong {
+  color: var(--text-primary);
+}
+
+.helptip-close {
+  padding: 3px 12px;
+  min-height: 24px;
+  border: 1px solid var(--text-secondary);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}

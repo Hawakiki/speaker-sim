@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { Evaluation } from './design'
 import { FrequencyChart } from './FrequencyChart'
 import { formatHz, interpLog, niceAxisMax, THIRD_OCTAVE } from './format'
+import { HelpTipGroup } from './help/HelpTip'
 
 interface Props {
   evaluation: Evaluation | null
@@ -46,19 +47,32 @@ export function ResponsePanel({ evaluation, error, Vg, XmaxMm }: Props) {
     <section className="charts">
       {error && <ErrorBanner message={`${error} — 마지막 유효 결과 표시 중`} />}
 
-      <div className={`readout${error ? ' stale' : ''}`} aria-live="polite">
-        <Readout value={h !== null ? `${formatHz(r.freqs[h])} Hz` : '—'} label="주파수" />
-        <Readout value={h !== null ? `${r.splDb[h].toFixed(1)} dB` : '—'} label="SPL" />
-        <Readout
-          value={h !== null ? `${r.impedanceMag[h].toFixed(2)} Ω ∠${zDeg[h].toFixed(0)}°` : '—'}
-          label="임피던스"
-        />
-        <Readout value={h !== null ? `${excMm[h].toFixed(2)} mm` : '—'} label="편심 (peak)" />
-      </div>
+      {/* 설명 버튼은 읽기값 칸 안, 카드는 라이브 영역 밖(줄 아래)에 둔다 */}
+      <HelpTipGroup topics={['readoutFreq', 'readoutSpl', 'readoutImpedance', 'readoutExcursion']}>
+        {([freq, spl, imp, exc]) => (
+          <>
+            <div className={`readout${error ? ' stale' : ''}`} aria-live="polite">
+              <Readout value={h !== null ? `${formatHz(r.freqs[h])} Hz` : '—'} label="주파수" help={freq.button} />
+              <Readout value={h !== null ? `${r.splDb[h].toFixed(1)} dB` : '—'} label="SPL" help={spl.button} />
+              <Readout
+                value={h !== null ? `${r.impedanceMag[h].toFixed(2)} Ω ∠${zDeg[h].toFixed(0)}°` : '—'}
+                label="임피던스"
+                help={imp.button}
+              />
+              <Readout value={h !== null ? `${excMm[h].toFixed(2)} mm` : '—'} label="편심 (peak)" help={exc.button} />
+            </div>
+            {freq.panel}
+            {spl.panel}
+            {imp.panel}
+            {exc.panel}
+          </>
+        )}
+      </HelpTipGroup>
 
       <div className={error ? 'stale' : ''}>
         <FrequencyChart
           title={`SPL · ${Vg} V / 1 m, 반공간`}
+          helpTopic="spl"
           unit="dB"
           freqs={r.freqs}
           values={r.splDb}
@@ -68,6 +82,7 @@ export function ResponsePanel({ evaluation, error, Vg, XmaxMm }: Props) {
         />
         <FrequencyChart
           title="임피던스 크기"
+          helpTopic="impedance"
           unit="Ω"
           freqs={r.freqs}
           values={r.impedanceMag}
@@ -77,6 +92,7 @@ export function ResponsePanel({ evaluation, error, Vg, XmaxMm }: Props) {
         />
         <FrequencyChart
           title={`진동판 편심 (peak) · ${Vg} V`}
+          helpTopic="excursion"
           unit="mm"
           freqs={r.freqs}
           values={excMm}
@@ -118,11 +134,12 @@ export function ResponsePanel({ evaluation, error, Vg, XmaxMm }: Props) {
   )
 }
 
-function Readout({ value, label }: { value: string; label: string }) {
+function Readout({ value, label, help }: { value: string; label: string; help: ReactNode }) {
   return (
     <div className="readout-item">
       <strong>{value}</strong>
       <span>{label}</span>
+      {help}
     </div>
   )
 }
