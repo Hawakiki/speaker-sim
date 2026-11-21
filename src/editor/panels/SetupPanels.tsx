@@ -5,9 +5,12 @@
 import type { SpeakerScene, Vec3 } from '../../scene/types'
 import type { CableSpec, ConductorMaterialId, PurityGrade, Stranding } from '../../sim/cable'
 import { fromPolar, toPolar } from '../listening'
+import { listWays } from '../dspOps'
+import { alignListener, autoReference, type ListenTarget } from '../listenOps'
 import { LISTENER_LIMIT, setListening, updateDrive, VOLTAGE_RANGE } from '../ops'
 import { SPACE_LABEL, type SpaceMode } from '../response/compute'
 import { DEFAULT_CABLE } from '../model'
+import { EditorHelpTip } from '../help/EditorHelpTip'
 import { CheckField, FieldGroup, NumberField, SelectField } from './fields'
 import { DEG, METER, MM, MM2, NONE, VOLT } from './units'
 
@@ -18,6 +21,12 @@ export function ListeningPanel(p: {
   apply: Apply
   space: SpaceMode
   onSpace: (s: SpaceMode) => void
+  /** 맞춤 기준 (자동 = 트위터) */
+  target: ListenTarget
+  onTarget: (t: ListenTarget) => void
+  /** 따라가기: 기준을 옮기면 청취점도 */
+  follow: boolean
+  onFollow: (v: boolean) => void
 }) {
   const pos = p.scene.listening.position
   const polar = toPolar(pos)
@@ -26,6 +35,7 @@ export function ListeningPanel(p: {
   return (
     <>
       <h3>청취 위치</h3>
+      <ListenAlign {...p} />
       <FieldGroup legend="거리 · 각도 · 높이" help="listenPosition">
         <NumberField
           label="수평 거리"
@@ -232,6 +242,78 @@ export function DrivePanel(p: { scene: SpeakerScene; apply: Apply }) {
           />
         </>
       )}
+    </>
+  )
+}
+
+const targetValue = (t: ListenTarget) => (t.kind === 'auto' ? 'auto' : t.kind === 'array' ? 'array' : `way:${t.way.connectorId}:${t.way.way}`)
+
+/** 청취 높이 자동 맞춤: 기준 고르기 · 트위터에 맞춤 · 배열 중심에 맞춤 · 따라가기 */
+function ListenAlign(p: {
+  scene: SpeakerScene
+  apply: Apply
+  target: ListenTarget
+  onTarget: (t: ListenTarget) => void
+  follow: boolean
+  onFollow: (v: boolean) => void
+}) {
+  const ways = listWays(p.scene)
+  const auto = autoReference(p.scene)
+  // 고른 웨이가 사라지면 자동으로
+  const target = p.target.kind === 'way' && !ways.some((w) => p.target.kind === 'way' && w.connectorId === p.target.way.connectorId && w.way === p.target.way.way) ? { kind: 'auto' as const } : p.target
+  const ref: ListenTarget = target.kind === 'array' ? { kind: 'auto' } : target
+  const run = (t: ListenTarget, label: string) => {
+    try {
+      p.apply((s) => alignListener(s, t), label)
+    } catch {
+      // 상태 줄이 이유를 알림
+    }
+  }
+  return (
+    <>
+      <SelectField
+        label="기준 드라이버"
+        help="listenAlignRef"
+        value={targetValue(target)}
+        options={[
+          { value: 'auto', label: `자동${auto ? ` (${auto.label})` : ''}` },
+          ...ways.map((w) => ({ value: `way:${w.connectorId}:${w.way}`, label: w.label })),
+          { value: 'array', label: '배열 중심 (모든 방사체)' },
+        ]}
+        onChange={(v) => {
+          if (v === 'auto') p.onTarget({ kind: 'auto' })
+          else if (v === 'array') p.onTarget({ kind: 'array' })
+          else {
+            const [, connectorId, way] = v.split(':')
+            p.onTarget({ kind: 'way', way: { connectorId, way: way === 'hf' ? 'hf' : 'lf' } })
+          }
+        }}
+      />
+      <div className="ed-actions">
+        <EditorHelpTip topic="listenAlignTweeter">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={() => run(ref, '청취점을 기준 드라이버 축에 맞췄습니다')}>
+                {target.kind === 'way' ? '기준 드라이버에 맞춤' : '트위터에 맞춤'}
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <EditorHelpTip topic="listenAlignArray">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={() => run({ kind: 'array' }, '청취점을 배열 중심 축에 맞췄습니다')}>
+                배열 중심에 맞춤
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+      </div>
+      <CheckField label="따라가기 (기준을 옮기면 청취점도)" help="listenFollow" checked={p.follow} onChange={p.onFollow} />
     </>
   )
 }

@@ -4,7 +4,7 @@ import { faceFrame, footprintRadius, geometryIssues } from '../scene/geometry'
 import type { DriverConnector, SpeakerScene } from '../scene/types'
 import { validateSceneRefs } from '../scene/validate'
 import { addChannel } from './dspOps'
-import { addConnector, clampUv, defaultDriveNodes, duplicateConnector, findFreeSpot, moveConnector, resizeFace, updateConnector } from './ops'
+import { addConnector, clampUv, defaultDriveNodes, duplicateConnector, findFreeSpot, moveConnector, nameWithNumber, resizeFace, updateConnector } from './ops'
 
 const clean = (s: SpeakerScene) => expect([...validateSceneRefs(s), ...geometryIssues(s)]).toEqual([])
 const driver = (s: SpeakerScene, id: string) => s.connectors.find((x) => x.id === id) as DriverConnector
@@ -45,6 +45,21 @@ describe('동축 유닛 추가 · 모델 변경', () => {
     // 복제해도 HF 단자 유지
     const d = duplicateConnector(HIDDEN_WOOFER_COAX, 'coax', 'coax2')
     expect(driver(d, 'coax2').hfTerminals).toEqual(driver(d, 'coax').hfTerminals)
+  })
+})
+
+describe('복제 이름', () => {
+  it('끝 번호를 떼고 장면 안 다음 번호 ("우퍼 2 2 2" 처럼 쌓이지 않음)', () => {
+    let s = TWO_WAY_SEALED
+    for (let k = 0; k < 4; k++) s = duplicateConnector(s, s.connectors[s.connectors.length - 1].id)
+    expect(s.connectors.map((c) => c.name)).toEqual(['우퍼', '트위터', '트위터 2', '트위터 3', '트위터 4', '트위터 5'])
+    // 중간 번호가 비어도 겹치지 않는 가장 큰 번호 다음
+    const t = duplicateConnector(TWO_WAY_SEALED, 'woofer')
+    const u = duplicateConnector(t, 'woofer')
+    expect(u.connectors.map((c) => c.name)).toEqual(['우퍼', '트위터', '우퍼 2', '우퍼 3'])
+    expect(nameWithNumber(u, '우퍼 2')).toBe('우퍼 4')
+    expect(nameWithNumber(u, '서브 (L) 1')).toBe('서브 (L) 1')
+    expect(nameWithNumber(u, '우퍼 3')).toBe('우퍼 4')
   })
 })
 

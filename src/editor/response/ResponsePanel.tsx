@@ -1,26 +1,31 @@
 /**
- * 응답 패널: 장면(끌기 중이면 draft) → Web Worker 계산 → SPL(합계·부품별) / 임피던스 / 편심 % Xmax / 포트 속도.
- * 크로스헤어는 모든 차트가 같은 주파수 인덱스를 공유한다. 읽기값과 표에 모든 시리즈 값.
+ * 응답 패널: 장면(끌기 중이면 draft) → Web Worker 계산 → 작은 차트 (합계 중심) + '자세히' 창 (차트 그리드).
+ *   SPL: 합계는 굵게, 웨이별 곡선은 얇고 흐리게 (하나 강조·나머지 배경). 범례 버튼으로 웨이 하나 강조, 보이기 켜고 끄기,
+ *        '합계만 / 웨이 포함' 전환. 끝 라벨은 합계와 강조된 웨이만.
+ *   크로스헤어는 모든 차트가 같은 주파수 인덱스를 공유. 읽기값은 값 먼저·라벨 다음, 모든 시리즈.
+ * 결과는 responseStore 로 크로스오버 탭·'자세히' 창과 나눈다.
  */
-import { memo, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { SpeakerScene } from '../../scene/types'
 import { PORT_NOISE_VELOCITY } from '../../ui/design'
-import { FrequencyChart, type ChartSeries } from '../../ui/FrequencyChart'
 import { formatHz, interpLog, niceAxisMax, THIRD_OCTAVE } from '../../ui/format'
 import type { DraftStore } from '../draft'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
 import { SPACE_LABEL, type SpaceMode } from './compute'
+import { CrossoverCharts } from './CrossoverCharts'
+import { EditorChart, type EdSeries, type Tone } from './EditorChart'
+import { useSharedResponse, type ResponseStore } from './responseStore'
 import { assignSlots, buildView, colorIds, type ResponseView, type ViewSeries } from './series'
 import { useSceneResponse } from './useSceneResponse'
-
-/** 시리즈가 이보다 많으면 끝 직접 라벨 대신 범례만 (겹침 방지) */
-const MAX_END_LABELS = 4
 
 interface Props {
   readonly scene: SpeakerScene
   readonly draft: DraftStore
   readonly space: SpaceMode
+  readonly store: ResponseStore
+  /** '자세히' 창 열기 (연 버튼 = 포커스 돌아올 곳) */
+  readonly onOpenDetail: (opener: HTMLElement) => void
 }
 
 const maxFinite = (arrs: readonly Float64Array[]) => {
@@ -33,7 +38,7 @@ export function ResponsePanel(p: Props) {
   const draft = useSyncExternalStore(p.draft.subscribe, p.draft.get)
   const st = useSceneResponse(draft ?? p.scene, p.space)
 
-  // 색 칸: 연결체 id 목록이 바뀔 때만 다시 배정 (렌더 중 이전 값 비교 패턴)
+  // 색 칸: 엔티티 id 목록이 바뀔 때만 다시 배정 (렌더 중 이전 값 비교 패턴)
   const idsKey = colorIds(p.scene).join('\n')
   const [slotState, setSlotState] = useState(() => ({ key: idsKey, slots: assignSlots(new Map(), colorIds(p.scene)) }))
   if (slotState.key !== idsKey) {
@@ -44,6 +49,12 @@ export function ResponsePanel(p: Props) {
     setSlotState({ key: idsKey, slots: assignSlots(fresh ? new Map() : slotState.slots, ids) })
   }
 
+  const { store } = p
+  const stale = st.problems !== null
+  useEffect(() => {
+    store.set({ reply: st.last, scene: p.scene, slots: slotState.slots, stale })
+  }, [store, st.last, p.scene, slotState.slots, stale])
+
   const view = useMemo(
     () => (st.last ? buildView(p.scene, st.last.response, slotState.slots) : null),
     [st.last, p.scene, slotState.slots],
@@ -51,7 +62,20 @@ export function ResponsePanel(p: Props) {
 
   return (
     <section className="ed-panel ed-response" aria-labelledby="ed-response-title">
-      <h2 id="ed-response-title">응답</h2>
+      <div className="ed-resp-head">
+        <h2 id="ed-response-title">응답</h2>
+        <EditorHelpTip topic="respDetail">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={(e) => p.onOpenDetail(e.currentTarget)} disabled={!view}>
+                자세히 (큰 창)
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+      </div>
       <EditorHelpTip topic="respStatus">
         {(h) => (
           <>
@@ -78,30 +102,67 @@ export function ResponsePanel(p: Props) {
           </ul>
         </div>
       )}
-      {view && <ResponseCharts view={view} stale={st.problems !== null} voltage={p.scene.drive.voltage} />}
+      {view && <ResponseCharts view={view} stale={stale} voltage={p.scene.drive.voltage} layout="panel" />}
     </section>
   )
 }
 
-const toChart = (s: readonly ViewSeries[]): ChartSeries[] =>
-  s.map((x) => ({ key: x.key, label: x.label, values: x.values, color: x.color, strong: x.strong }))
+/** '자세히' 창 내용: 같은 결과로 차트 그리드 (창이 넓으면 2열) */
+export function ResponseDetail(p: { store: ResponseStore }) {
+  const shared = useSharedResponse(p.store)
+  const view = useMemo(
+    () => (shared?.reply ? buildView(shared.scene, shared.reply.response, shared.slots) : null),
+    [shared],
+  )
+  if (!view || !shared) return <p className="ed-muted">응답이 아직 없습니다.</p>
+  return <ResponseCharts view={view} stale={shared.stale} voltage={shared.scene.drive.voltage} layout="grid" store={p.store} />
+}
 
-const ResponseCharts = memo(function ResponseCharts(p: { view: ResponseView; stale: boolean; voltage: number }) {
+type SplMode = 'total' | 'ways'
+
+/** SPL 시리즈 → 톤·끝 라벨 (합계 strong, 강조 웨이 strong, 나머지 muted, 숨김 제외) */
+function splSeries(spl: readonly ViewSeries[], mode: SplMode, focus: string | null, hidden: ReadonlySet<string>): EdSeries[] {
+  return spl
+    .filter((s) => s.key === 'total' || (mode === 'ways' && !hidden.has(s.key)))
+    .map((s) => {
+      const tone: Tone = s.key === 'total' ? 'strong' : focus === s.key ? 'strong' : focus ? 'muted' : 'muted'
+      return { key: s.key, label: s.label, color: s.color, values: s.values, tone, endLabel: s.key === 'total' || focus === s.key }
+    })
+}
+
+const toSeries = (s: readonly ViewSeries[], tone: Tone = 'normal', labels = s.length <= 4): EdSeries[] =>
+  s.map((x) => ({ key: x.key, label: x.label, color: x.color, values: x.values, tone: x.strong ? 'strong' : tone, endLabel: labels }))
+
+const ResponseCharts = memo(function ResponseCharts(p: {
+  view: ResponseView
+  stale: boolean
+  voltage: number
+  layout: 'panel' | 'grid'
+  store?: ResponseStore
+}) {
   const v = p.view
   const [hover, setHover] = useState<number | null>(null)
   const [table, setTable] = useState(false)
+  const [mode, setMode] = useState<SplMode>('ways')
+  const [focus, setFocus] = useState<string | null>(null)
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const h = hover !== null && hover < v.freqs.length ? hover : null
+  const ways = v.spl.filter((s) => s.key !== 'total')
+  const focusKey = focus && ways.some((s) => s.key === focus) && !hidden.has(focus) ? focus : null
 
   const d = useMemo(() => {
     const splTop = Math.ceil((maxFinite(v.spl.map((s) => s.values)) + 2) / 5) * 5
     // 축은 400 % 에서 자름 (트위터를 맨몸으로 물리면 저음에서 수천 % — 선은 잘려 보이고 표·읽기값에 실제 값)
     const excMax = Math.min(400, Math.max(100, maxFinite(v.excursion.map((s) => s.values))))
     const portMax = Math.max(PORT_NOISE_VELOCITY, maxFinite(v.ports.map((s) => s.values)))
+    const zs = v.channelImpedance.length > 0 ? v.channelImpedance.map((s) => s.values) : [v.impedance.values]
+    const gTop = Math.ceil((maxFinite(v.channelGain.map((s) => s.values)) + 3) / 5) * 5
     return {
       spl: [splTop - 50, splTop] as const,
-      z: [0, niceAxisMax(maxFinite([v.impedance.values]) * 1.05)] as const,
+      z: [0, niceAxisMax(Math.min(200, maxFinite(zs)) * 1.05)] as const,
       exc: [0, niceAxisMax(excMax * 1.15)] as const,
       port: [0, niceAxisMax(portMax * 1.15)] as const,
+      gain: [gTop - 50, gTop] as const,
     }
   }, [v])
 
@@ -109,11 +170,86 @@ const ResponseCharts = memo(function ResponseCharts(p: { view: ResponseView; sta
   const db = (x: number) => (Number.isFinite(x) ? `${x.toFixed(1)} dB` : '—')
   const pct = (x: number) => `${x.toFixed(x < 10 ? 1 : 0)} %`
   const ms = (x: number) => `${x.toFixed(1)} m/s`
+  const ohm = (i: number) => (s: ViewSeries) => (h !== null ? `${s.values[h].toFixed(2)} Ω ∠${(v.channelImpedancePhaseDeg[i]?.[h] ?? 0).toFixed(0)}°` : '—')
 
-  const common = { freqs: v.freqs, hover: h, onHover: setHover }
+  const common = { freqs: v.freqs, hoverIndex: h, onHover: setHover }
+  const grid = p.layout === 'grid'
+  const height = grid ? 240 : 190
+  const active = v.channelImpedance.length > 0
+
+  const splControls = (
+    <SplControls
+      ways={ways}
+      mode={mode}
+      onMode={setMode}
+      focus={focusKey}
+      onFocus={setFocus}
+      hidden={hidden}
+      onHidden={setHidden}
+    />
+  )
+
+  const charts: { key: string; node: ReactNode }[] = [
+    {
+      key: 'spl',
+      node: (
+        <ChartBox topic="chartSpl" title={`SPL · ${p.voltage} V · 청취 위치`} unit="dB" series={splSeries(v.spl, grid ? 'total' : mode, focusKey, hidden)} domain={d.spl} legend="none" {...common} height={height}>
+          {!grid && splControls}
+        </ChartBox>
+      ),
+    },
+    ...(grid
+      ? [
+          {
+            key: 'splWays',
+            node: (
+              <ChartBox topic="chartSplWays" title="웨이별 SPL" unit="dB" series={splSeries(v.spl, 'ways', focusKey, hidden).map((s) => (s.key === 'total' ? { ...s, tone: 'muted' as const, endLabel: false } : focusKey ? s : { ...s, tone: 'normal' as const, endLabel: ways.length <= 4 }))} domain={d.spl} legend="none" {...common} height={height}>
+                {splControls}
+              </ChartBox>
+            ),
+          },
+        ]
+      : []),
+    {
+      key: 'z',
+      node: active ? (
+        <ChartBox topic="chartChannelImpedance" title="채널별 입력 임피던스 (앰프 채널에서 봄)" unit="Ω" series={toSeries(v.channelImpedance)} domain={d.z} {...common} height={height} />
+      ) : (
+        <ChartBox topic="chartImpedance" title="임피던스 크기 (앰프에서 봄)" unit="Ω" series={[{ ...v.impedance, tone: 'strong' as const }]} domain={d.z} {...common} height={height} />
+      ),
+    },
+    ...(active
+      ? [
+          {
+            key: 'gain',
+            node: <ChartBox topic="chartChannelGain" title="채널 전기 전달 (출력 전압 ÷ 입력)" unit="dB" series={toSeries(v.channelGain)} domain={d.gain} {...common} height={height} />,
+          },
+        ]
+      : []),
+    ...(v.excursion.length > 0
+      ? [
+          {
+            key: 'exc',
+            node: (
+              <ChartBox topic="chartExcursion" title={`편심 (peak) · 자기 Xmax 대비 · ${p.voltage} V`} unit="%" series={toSeries(v.excursion)} domain={d.exc} references={EXC_REF} {...common} height={height} />
+            ),
+          },
+        ]
+      : []),
+    ...(v.ports.length > 0
+      ? [
+          {
+            key: 'port',
+            node: (
+              <ChartBox topic="chartPort" title={`포트 공기 속도 (peak) · ${p.voltage} V`} unit="m/s" series={toSeries(v.ports)} domain={d.port} references={PORT_REF} {...common} height={height} />
+            ),
+          },
+        ]
+      : []),
+  ]
 
   return (
-    <div className={p.stale ? 'ed-resp-body stale' : 'ed-resp-body'}>
+    <div className={`${p.stale ? 'ed-resp-body stale' : 'ed-resp-body'}${grid ? ' ed-resp-grid-wrap' : ''}`}>
       <div className="ed-readouts" aria-live="polite">
         <ReadGroup topic="readFreq" title="주파수">
           <li>
@@ -125,12 +261,20 @@ const ResponseCharts = memo(function ResponseCharts(p: { view: ResponseView; sta
             <ReadItem key={s.key} s={s} value={at(s, db)} />
           ))}
         </ReadGroup>
-        <ReadGroup topic="readImpedance" title="임피던스">
-          <ReadItem
-            s={v.impedance}
-            value={h !== null ? `${v.impedance.values[h].toFixed(2)} Ω ∠${v.impedancePhaseDeg[h].toFixed(0)}°` : '—'}
-          />
+        <ReadGroup topic="readImpedance" title={active ? '채널 임피던스' : '임피던스'}>
+          {active ? (
+            v.channelImpedance.map((s, i) => <ReadItem key={s.key} s={s} value={ohm(i)(s)} />)
+          ) : (
+            <ReadItem s={v.impedance} value={h !== null ? `${v.impedance.values[h].toFixed(2)} Ω ∠${v.impedancePhaseDeg[h].toFixed(0)}°` : '—'} />
+          )}
         </ReadGroup>
+        {active && (
+          <ReadGroup topic="readChannelGain" title="채널 전달">
+            {v.channelGain.map((s) => (
+              <ReadItem key={s.key} s={s} value={at(s, db)} />
+            ))}
+          </ReadGroup>
+        )}
         {v.excursion.length > 0 && (
           <ReadGroup topic="readExcursion" title="편심 (Xmax 대비)">
             {v.excursion.map((s) => (
@@ -147,30 +291,19 @@ const ResponseCharts = memo(function ResponseCharts(p: { view: ResponseView; sta
         )}
       </div>
 
-      <ChartBox topic="chartSpl" title={`SPL · ${p.voltage} V · 청취 위치`} unit="dB" series={v.spl} domain={d.spl} {...common} />
-      <ChartBox topic="chartImpedance" title="임피던스 크기 (앰프에서 봄)" unit="Ω" series={[v.impedance]} domain={d.z} {...common} />
-      {v.excursion.length > 0 && (
-        <ChartBox
-          topic="chartExcursion"
-          title={`편심 (peak) · 자기 Xmax 대비 · ${p.voltage} V`}
-          unit="%"
-          series={v.excursion}
-          domain={d.exc}
-          references={EXC_REF}
-          {...common}
-        />
-      )}
-      {v.ports.length > 0 && (
-        <ChartBox
-          topic="chartPort"
-          title={`포트 공기 속도 (peak) · ${p.voltage} V`}
-          unit="m/s"
-          series={v.ports}
-          domain={d.port}
-          references={PORT_REF}
-          {...common}
-        />
-      )}
+      <div className={grid ? 'ed-chart-grid' : 'ed-chart-stack'}>
+        {charts.map((c) => (
+          <div key={c.key} className="ed-chart-cell">
+            {c.node}
+          </div>
+        ))}
+        {grid && p.store && (
+          <div className="ed-chart-cell ed-chart-cell-wide">
+            <h3 className="ed-xo-title">크로스오버 (어디서 나뉘고 어디서 끊기는지)</h3>
+            <CrossoverCharts store={p.store} size="large" />
+          </div>
+        )}
+      </div>
 
       <EditorHelpTip topic="respTable">
         {(hp) => (
@@ -191,33 +324,119 @@ const ResponseCharts = memo(function ResponseCharts(p: { view: ResponseView; sta
 const EXC_REF = [{ value: 100, label: 'Xmax 100 %' }]
 const PORT_REF = [{ value: PORT_NOISE_VELOCITY, label: `${PORT_NOISE_VELOCITY} m/s 바람 소리 주의 (경험칙)` }]
 
+/** SPL 범례 겸 조작: 합계만/웨이 포함, 웨이마다 강조 (누르면 그 웨이만 굵게) · 보이기 */
+function SplControls(p: {
+  ways: readonly ViewSeries[]
+  mode: SplMode
+  onMode: (m: SplMode) => void
+  focus: string | null
+  onFocus: (k: string | null) => void
+  hidden: ReadonlySet<string>
+  onHidden: (s: ReadonlySet<string>) => void
+}) {
+  return (
+    <div className="ed-spl-controls">
+      <EditorHelpTip topic="splMode">
+        {(h) => (
+          <div className="ed-tool" role="group" aria-label="SPL 곡선">
+            <button type="button" aria-pressed={p.mode === 'total'} onClick={() => p.onMode('total')}>
+              합계만
+            </button>
+            <button type="button" aria-pressed={p.mode === 'ways'} onClick={() => p.onMode('ways')}>
+              웨이 포함
+            </button>
+            {h.button}
+            {h.panel}
+          </div>
+        )}
+      </EditorHelpTip>
+      <EditorHelpTip topic="splLegend">
+        {(h) => (
+          <>
+            <ul className="ed-spl-legend" aria-label="SPL 범례 (웨이 강조·보이기)">
+              <li>
+                <svg width="18" height="8" aria-hidden="true">
+                  <line x1="1" x2="17" y1="4" y2="4" style={{ stroke: 'var(--ed-total)' }} strokeWidth={3} />
+                </svg>
+                <span>합계</span>
+                {h.button}
+              </li>
+              {p.ways.map((s) => {
+                const shown = !p.hidden.has(s.key)
+                const on = p.focus === s.key
+                return (
+                  <li key={s.key} className={shown ? undefined : 'ed-legend-off'}>
+                    <svg width="18" height="8" aria-hidden="true">
+                      <line x1="1" x2="17" y1="4" y2="4" style={{ stroke: s.color }} strokeWidth={on ? 3 : 1.5} />
+                    </svg>
+                    <button
+                      type="button"
+                      className="ed-legend-btn"
+                      aria-pressed={on}
+                      disabled={p.mode === 'total' || !shown}
+                      onClick={() => p.onFocus(on ? null : s.key)}
+                    >
+                      {s.label}
+                    </button>
+                    <label className="ed-legend-show">
+                      <input
+                        type="checkbox"
+                        checked={shown}
+                        disabled={p.mode === 'total'}
+                        onChange={(e) => {
+                          const n = new Set(p.hidden)
+                          if (e.target.checked) n.delete(s.key)
+                          else n.add(s.key)
+                          p.onHidden(n)
+                        }}
+                      />
+                      <span className="ed-visually-hidden">{s.label} </span>보이기
+                    </label>
+                  </li>
+                )
+              })}
+            </ul>
+            {h.panel}
+          </>
+        )}
+      </EditorHelpTip>
+    </div>
+  )
+}
+
 function ChartBox(p: {
   topic: EditorHelpKey
   title: string
   unit: string
-  series: readonly ViewSeries[]
+  series: readonly EdSeries[]
   domain: readonly [number, number]
   references?: readonly { value: number; label: string }[]
   freqs: Float64Array
-  hover: number | null
+  hoverIndex: number | null
   onHover: (i: number | null) => void
+  height: number
+  legend?: 'static' | 'none'
+  children?: ReactNode
 }) {
   return (
     <EditorHelpTip topic={p.topic}>
       {(help) => (
-        <FrequencyChart
-          title={p.title}
-          unit={p.unit}
-          freqs={p.freqs}
-          series={toChart(p.series)}
-          domain={p.domain}
-          hoverIndex={p.hover}
-          onHover={p.onHover}
-          references={p.references}
-          height={170}
-          help={help}
-          endLabels={p.series.length <= MAX_END_LABELS}
-        />
+        <>
+          <EditorChart
+            title={p.title}
+            unit={p.unit}
+            freqs={p.freqs}
+            series={p.series}
+            domain={p.domain}
+            hoverIndex={p.hoverIndex}
+            onHover={p.onHover}
+            references={p.references}
+            height={p.height}
+            help={help}
+            legend={p.legend}
+          />
+          {p.children}
+        </>
       )}
     </EditorHelpTip>
   )
@@ -239,14 +458,15 @@ function ReadGroup(p: { topic: EditorHelpKey; title: string; children: ReactNode
   )
 }
 
-/** 색은 옆 선 견본에만, 글자는 글자색 */
+/** 값 먼저, 라벨 다음. 색은 옆 선 견본에만, 글자는 글자색 */
 function ReadItem({ s, value }: { s: ViewSeries; value: string }) {
   return (
     <li>
+      <strong className="ed-read-value">{value}</strong>
       <svg width="14" height="8" aria-hidden="true" className="ed-swatch">
         <line x1="1" x2="13" y1="4" y2="4" style={{ stroke: s.color }} strokeWidth={s.strong ? 3 : 2} />
       </svg>
-      <span>{s.label}</span> <strong>{value}</strong>
+      <span>{s.label}</span>
     </li>
   )
 }
@@ -256,6 +476,8 @@ function ResponseTable({ view: v }: { view: ResponseView }) {
     ...v.spl.map((s) => ({ key: `spl:${s.key}`, head: `SPL ${s.label} (dB)`, values: s.values, digits: 1 })),
     { key: 'z', head: '|Z| (Ω)', values: v.impedance.values, digits: 2 },
     { key: 'zph', head: '위상 (°)', values: v.impedancePhaseDeg, digits: 0 },
+    ...v.channelImpedance.map((s) => ({ key: `chz:${s.key}`, head: `채널 ${s.label} |Z| (Ω)`, values: s.values, digits: 2 })),
+    ...v.channelGain.map((s) => ({ key: `chg:${s.key}`, head: `채널 ${s.label} 전달 (dB)`, values: s.values, digits: 1 })),
     ...v.excursion.map((s) => ({ key: `exc:${s.key}`, head: `편심 ${s.label} (% Xmax)`, values: s.values, digits: 1 })),
     ...v.ports.map((s) => ({ key: `port:${s.key}`, head: `포트 ${s.label} (m/s)`, values: s.values, digits: 2 })),
   ]

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { splitFull } from '../../ui/help/helpText'
 import { LIBRARY } from '../library'
+import { EDITOR_RULE_HELP } from '../realismHelp'
 import { ACTION_KEYS, EDITOR_HELP, GRAPH_KEYS, type EditorHelpKey } from './editorHelpText'
 
 // 설명 버튼을 붙이는 에디터 화면 소스: topic="…" / help="…" 를 긁는다
@@ -10,6 +11,8 @@ function usedTopics(): Set<string> {
   const used = new Set<string>()
   for (const src of Object.values(SOURCES)) for (const m of src.matchAll(/\b(?:topic|help)="(\w+)"/g)) used.add(m[1])
   for (const item of LIBRARY) used.add(item.help)
+  // 현실성 발견마다 규칙 설명 (화면은 RULE_HELP 로 고름)
+  for (const k of Object.values(EDITOR_RULE_HELP)) used.add(k)
   return used
 }
 
@@ -32,7 +35,13 @@ const REQUIRED: readonly EditorHelpKey[] = [
   'driveVoltage', 'driveDf', 'driveCable',
   'cableMaterial', 'cablePurity', 'cableCryo', 'cableArea', 'cableLength', 'cableStranding', 'cableStrands', 'cableSpacing',
   'xoParts', 'xoAdd', 'partNodes', 'partR', 'partL', 'partDcr', 'partC', 'partEsr', 'terminalsEdit', 'polarity',
-  'autoDesign', 'autoWay', 'autoFilter', 'autoFcHigh', 'autoAlignment', 'autoOrder', 'autoFc', 'autoR', 'autoLpad', 'autoZobel', 'autoInvert',
+  // 웨이 카드 · 액티브 · 크로스오버 그래프 · 동축 · 현실성 · 자세히 창
+  'networkMode', 'wayCards', 'cardStatus', 'cardFilter', 'cardFc', 'cardFcHigh', 'cardOrder', 'cardAlignment', 'cardLevel', 'cardPolarity', 'cardDelay',
+  'circuitDiagram', 'xoAdvanced', 'channels', 'channelName', 'channelNode', 'channelGain', 'channelDelay', 'channelInvert',
+  'dspBlocks', 'dspKind', 'dspFreq', 'dspGain', 'dspQ', 'activeDesign', 'activeWays', 'activeCrossovers',
+  'xoChartAcoustic', 'xoChartElectric', 'respDetail', 'splMode', 'splLegend', 'chartSplWays', 'chartChannelImpedance', 'chartChannelGain', 'readChannelGain',
+  'driverSealedRear', 'coaxInfo', 'hfTerminals', 'realismEditor', 'realismScore', 'realismGrade', 'realismSummary', 'loadImpedance', 'libCoax',
+  'listenAlignRef', 'listenAlignTweeter', 'listenAlignArray', 'listenFollow',
 ]
 
 const FIELDS = ['term', 'full', 'plain', 'effect', 'typical'] as const
@@ -132,19 +141,43 @@ describe('설명의 숫자가 코드와 일치', () => {
     expect(EDITOR_HELP.chartPort.effect).toContain('17 m/s')
     // L-pad 6 dB = 전압 절반 (20·log10(0.5) = −6.02)
     expect(20 * Math.log10(0.5)).toBeCloseTo(-6.02, 2)
-    expect(EDITOR_HELP.autoLpad.effect).toContain('6 dB 면 전압이 절반')
+    expect(EDITOR_HELP.cardLevel.effect).toContain('−6 dB 면 전압이 절반')
     // Zobel 식 = sim/crossover zobel(Re, Le, 1)
     const { zobel } = await import('../../sim/crossover')
     expect(zobel(6, 0.5e-3, 1)).toEqual({ R: 6, C: 0.5e-3 / 36 })
-    expect(EDITOR_HELP.autoZobel.typical).toContain('Cz = Le ÷ Re²')
+    expect(EDITOR_HELP.circuitDiagram.typical).toContain('Cz = Le ÷ Re²')
     // 차수 n → 6n dB/옥타브 (1차 HP/LP 의 점근 기울기 20·log10(2) = 6.02)
     expect(20 * Math.log10(2)).toBeCloseTo(6.02, 2)
-    expect(EDITOR_HELP.autoOrder.plain).toContain('6 dB')
+    expect(EDITOR_HELP.cardOrder.plain).toContain('6 dB')
   })
 
   it('앰프·케이블 설명은 계산기 화면 설명과 같은 글', async () => {
     const { HELP_TEXT } = await import('../../ui/help/helpText')
     expect(EDITOR_HELP.driveVoltage).toBe(HELP_TEXT.Vg)
     expect(EDITOR_HELP.cableSpacing).toBe(HELP_TEXT.cableSpacing)
+  })
+  it('액티브·동축·부하 설명의 숫자 (dspOps·realism 상수)', async () => {
+    const d = await import('../dspOps')
+    const r = await import('../realism')
+    expect(d.CHANNEL_GAIN_RANGE).toEqual([-60, 24])
+    expect(EDITOR_HELP.channelGain.typical).toContain('−60~24 dB')
+    expect(d.DELAY_MAX).toBe(0.02)
+    expect(EDITOR_HELP.channelDelay.typical).toContain('20 ms')
+    expect(EDITOR_HELP.cardDelay.typical).toContain('20 ms')
+    // 0.1 ms × 343 m/s = 3.43 cm
+    expect(0.1e-3 * 343 * 100).toBeCloseTo(3.43, 2)
+    expect(EDITOR_HELP.cardDelay.effect).toContain('3.4 cm')
+    expect(d.Q_RANGE).toEqual([0.1, 20])
+    expect(EDITOR_HELP.dspQ.typical).toContain('0.1~20')
+    expect(d.DSP_FREQ_RANGE).toEqual([10, 40000])
+    expect(EDITOR_HELP.dspFreq.typical).toContain('10~40000 Hz')
+    expect(d.EQ_GAIN_RANGE).toEqual([-24, 24])
+    expect(EDITOR_HELP.dspGain.typical).toContain('±24 dB')
+    expect(d.MAX_DSP_BLOCKS).toBe(12)
+    expect(EDITOR_HELP.dspBlocks.typical).toContain('12개')
+    expect(d.MAX_CHANNELS).toBe(8)
+    expect(EDITOR_HELP.channels.typical).toContain('최대 8개')
+    expect(r.LOAD_LIMITS).toEqual({ minor: 2, major: 1 })
+    expect(EDITOR_HELP.loadImpedance.effect).toContain('2 Ω 아래면 흔치 않음, 1 Ω 아래면 비현실적')
   })
 })

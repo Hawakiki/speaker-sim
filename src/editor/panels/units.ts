@@ -23,6 +23,7 @@ export const DB: Unit = { label: 'dB', factor: 1 }
 export const MILLIHENRY: Unit = { label: 'mH', factor: 1000 }
 export const MICROFARAD: Unit = { label: 'µF', factor: 1e6 }
 export const MM2: Unit = { label: 'mm²', factor: 1e6 }
+export const MS: Unit = { label: 'ms', factor: 1000 }
 
 /** 화면 표시용 숫자 (불필요한 0 제거) */
 export function formatNumber(x: number, digits = 2): string {

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { DOWNFIRING_SUB, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../scene/examples'
+import { DOWNFIRING_SUB, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_SEALED } from '../scene/examples'
 import { chamberVolume } from '../scene/geometry'
 import { evaluateRealism } from '../realism/evaluate'
 import { STANDARD_AIR } from '../sim/air'
-import { addConnector } from './ops'
-import { connectorRealism, GRADE_RANK, mountAxis, sceneRealism } from './realism'
+import { simulateScene } from '../scene/physics'
+import { logFrequencies } from '../sim/sweep'
+import { DEFAULT_CABLE } from './model'
+import { addConnector, addEnclosure, updateDrive } from './ops'
+import { connectorRealism, GRADE_RANK, loadFindings, mountAxis, sceneRealism, seriesParallel } from './realism'
 
 const conn = (s: typeof TWO_WAY_SEALED, id: string) => {
   const c = s.connectors.find((x) => x.id === id)
@@ -59,6 +62,38 @@ describe('에디터 현실성: 부품 → evaluateRealism 입력', () => {
     expect(fit?.detail).toContain('최대 내부 치수 30.4 cm')
     const est = evaluateRealism({ port: { ...tpl.crossSection, length: 0.5, count: 1 }, box: { Vb: chamberVolume(s, 'main') } })
     expect(est.findings.find((f) => f.id === 'port.fit')?.severity).toBe('info')
+  })
+
+  it('앰프 부하: 6.5" 우퍼 42개 병렬 → |Z|min ≈ Re/42, major, 분배 손실 ≈ 5 dB, 7 직렬 × 6 병렬 제안', () => {
+    let s = addEnclosure({ ...TWO_WAY_SEALED, enclosures: [], chambers: [], connectors: [], driverModels: [], network: { ampNode: 'amp', parts: [] } }, {
+      id: 'wall',
+      size: [1.3, 1.7, 0.4],
+    })
+    for (let k = 0; k < 42; k++) s = addConnector(s, { template: { kind: 'driver', modelId: 'pb165' }, target: { kind: 'face', enclosureId: 'wall', face: '+z' } })
+    s = updateDrive(s, { dampingFactor: 100, cable: DEFAULT_CABLE })
+    expect(s.connectors).toHaveLength(42)
+    const r = simulateScene(s, logFrequencies(20, 20000, 3), STANDARD_AIR)
+    const [f] = loadFindings(s, r)
+    expect(f.severity).toBe('major')
+    // 보이스코일 42개 병렬의 직류 한계 Re/42 = 0.133 Ω. 최저 |Z| 는 그보다 조금 큼 (Le·운동 임피던스), 10 % 안
+    expect(f.zMin).toBeGreaterThan(5.6 / 42)
+    expect(f.zMin).toBeLessThan((5.6 / 42) * 1.1)
+    // 소스 = 8/100 = 0.08 Ω + 구리 2.5 mm² 왕복 6 m ≈ 0.041 Ω
+    expect(f.sourceOhms).toBeGreaterThan(0.115)
+    expect(f.sourceOhms).toBeLessThan(0.13)
+    expect(f.lossDb).toBeLessThan(-4.5)
+    expect(f.lossDb).toBeGreaterThan(-6.5)
+    expect(f.current).toBeCloseTo(2.83 / (f.zMin * 10 ** (-f.lossDb / 20)), 6)
+    expect(f.message).toContain('7 직렬 × 6 병렬 ≈ 6.5 Ω')
+    expect(seriesParallel(42, 5.6)).toEqual({ s: 7, p: 6, ohms: (5.6 * 7) / 6 })
+    // 예제: 아이소배릭 (3.4 Ω 서브 2개 병렬 ≈ 1.7 Ω) 만 minor + 2 직렬 제안, 나머지는 경고 없음
+    for (const ex of EXAMPLE_SCENES) {
+      const fs = loadFindings(ex, simulateScene(ex, logFrequencies(20, 20000, 3), STANDARD_AIR))
+      if (ex === ISOBARIC_TUNNEL_SUB) {
+        expect(fs.map((x) => x.severity)).toEqual(['minor'])
+        expect(fs[0].message).toContain('2 직렬 × 1 병렬 ≈ 6.8 Ω')
+      } else expect(fs).toEqual([])
+    }
   })
 
   it('장면 요약: 가장 나쁜 등급과 그 개수, 모든 예제에서 계산됨', () => {

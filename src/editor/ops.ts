@@ -729,10 +729,21 @@ function pruneModels(scene: SpeakerScene): SpeakerScene {
   return models.length === scene.driverModels.length ? scene : { ...scene, driverModels: models }
 }
 
-function nameWithNumber(scene: SpeakerScene, base: string): string {
+/**
+ * 장면 안에서 겹치지 않는 이름. 끝의 " 번호" 는 떼고 같은 줄기의 다음 번호를 붙인다
+ * ("우퍼 2" 복제 → "우퍼 3", "우퍼 2 2" 처럼 쌓이지 않음). 줄기 그대로가 비어 있으면 그대로.
+ */
+export function nameWithNumber(scene: SpeakerScene, base: string): string {
   const names = new Set(scene.connectors.map((c) => c.name))
   if (!names.has(base)) return base
-  for (let k = 2; ; k++) if (!names.has(`${base} ${k}`)) return `${base} ${k}`
+  const stem = base.replace(/(?:\s+\d+)+$/, '') || base
+  let max = 1
+  const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s+(\\d+))?$`)
+  for (const n of names) {
+    const m = re.exec(n)
+    if (m) max = Math.max(max, m[1] ? Number(m[1]) : 1)
+  }
+  for (let k = max + 1; ; k++) if (!names.has(`${stem} ${k}`)) return `${stem} ${k}`
 }
 
 export interface AddConnectorArgs {

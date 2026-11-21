@@ -9,6 +9,11 @@
 import { boxVolume, cellBounds, chamberVolume, enclosureOf, mountPose } from '../scene/geometry'
 import type { Connector, DriverModel, Side, SpeakerScene } from '../scene/types'
 import { evaluateRealism } from '../realism/evaluate'
+import type { SceneResponse } from '../scene/physics'
+import { STANDARD_AIR, type Air } from '../sim/air'
+import { amplifierOutputResistance, sourceImpedance as cableSourceImpedance } from '../sim/cable'
+import { Complex } from '../sim/complex'
+import type { ImpedanceFn } from '../sim/mna'
 import type { Grade, MountAxis, RealismInput, RealismReport } from '../realism/types'
 
 export interface RealismItem {
@@ -101,6 +106,119 @@ function safeBox(scene: SpeakerScene, c: Connector): RealismInput['box'] {
   } catch {
     return undefined
   }
+}
+
+// ---------------------------------------------------------------------------
+// 장면 단위: 앰프가 보는 임피던스 최저값
+// ---------------------------------------------------------------------------
+
+/**
+ * |Z|min 기준 [Ω]: 2 Ω 미만 = 흔치 않음 (가정용 앰프 대부분이 4 Ω, 좋아야 2 Ω 까지 안정 규격),
+ * 1 Ω 미만 = 비현실적 (1 Ω 안정 카오디오 모노블록 밖 — 전류·발열·보호 회로가 버티지 못함)
+ */
+export const LOAD_LIMITS = { minor: 2, major: 1 } as const
+/** 판정 대역 [Hz] */
+export const LOAD_BAND = [20, 20000] as const
+
+export interface LoadFinding {
+  readonly id: string
+  readonly severity: 'minor' | 'major'
+  /** 액티브 채널 id (패시브 null) */
+  readonly channelId: string | null
+  /** "앰프" 또는 채널 이름 */
+  readonly label: string
+  /** 최저 |Z| [Ω] 과 그 주파수 [Hz] */
+  readonly zMin: number
+  readonly fAt: number
+  /** 그 주파수 전류 [A RMS] = Vg / |Z + Zs| */
+  readonly current: number
+  /** 소스 임피던스 크기 |Zs| [Ω] (앰프 출력 저항 + 케이블) */
+  readonly sourceOhms: number
+  /** 전압 분배 손실 [dB] = 20·log10(|Z| / |Z + Zs|) (≤ 0) */
+  readonly lossDb: number
+  readonly message: string
+  readonly detail: string
+}
+
+/** 직렬 s × 병렬 p 배선 제안: s·p = n 이고 Re·s/p 가 4~8 Ω 가운데 (≈ 5.7 Ω) 에 가장 가까운 것 */
+export function seriesParallel(n: number, Re: number): { s: number; p: number; ohms: number } | null {
+  let best: { s: number; p: number; ohms: number } | null = null
+  for (let s = 1; s <= n; s++) {
+    if (n % s !== 0) continue
+    const p = n / s
+    const ohms = (Re * s) / p
+    if (!best || Math.abs(Math.log(ohms / Math.sqrt(32))) < Math.abs(Math.log(best.ohms / Math.sqrt(32)))) best = { s, p, ohms }
+  }
+  return best && best.s > 1 ? best : null
+}
+
+const f2 = (x: number) => (x >= 10 ? x.toFixed(0) : x >= 1 ? x.toFixed(1) : x.toFixed(2))
+
+/**
+ * 앰프 (액티브면 채널마다) 가 보는 |Z| 최저값 판정. 응답 결과가 필요하다.
+ * 소스 임피던스 Zs = 앰프 출력 저항 8/DF (+ 케이블 직렬 임피던스) — physics.buildSceneCircuit 과 같은 식.
+ */
+export function loadFindings(scene: SpeakerScene, r: SceneResponse, air: Air = STANDARD_AIR): LoadFinding[] {
+  const zs: ImpedanceFn | number = scene.drive.cable
+    ? cableSourceImpedance(scene.drive.cable, scene.drive.amplifier, air)
+    : amplifierOutputResistance(scene.drive.amplifier.dampingFactor)
+  const Zs = (w: number) => (typeof zs === 'number' ? new Complex(zs, 0) : zs(w))
+  const Vg = scene.drive.voltage
+  const channels = scene.network.channels ?? []
+  const targets =
+    channels.length > 0
+      ? channels.flatMap((ch) => (r.channels[ch.id] ? [{ id: ch.id, label: `채널 "${ch.name}"`, node: ch.node, mag: r.channels[ch.id].impedanceMag, ph: r.channels[ch.id].impedancePhase }] : []))
+      : [{ id: null, label: '앰프', node: scene.network.ampNode, mag: r.impedanceMag, ph: r.impedancePhase }]
+  const out: LoadFinding[] = []
+  for (const t of targets) {
+    let k = -1
+    for (let i = 0; i < r.freqs.length; i++) {
+      if (r.freqs[i] < LOAD_BAND[0] || r.freqs[i] > LOAD_BAND[1]) continue
+      if (k < 0 || t.mag[i] < t.mag[k]) k = i
+    }
+    if (k < 0) continue
+    const z = t.mag[k]
+    if (!(z < LOAD_LIMITS.minor)) continue
+    const w = 2 * Math.PI * r.freqs[k]
+    const zl = Complex.polar(z, t.ph[k])
+    const s = Zs(w)
+    const tot = zl.add(s).abs()
+    const current = Vg / tot
+    const lossDb = 20 * Math.log10(z / tot)
+    const severity = z < LOAD_LIMITS.major ? 'major' : 'minor'
+    // 이 노드에 바로 달린 드라이버 웨이 수 → 직렬-병렬 제안 (모두 같은 Re 라고 보고 첫 웨이 Re)
+    const ways = scene.connectors.flatMap((c) => {
+      if (c.kind !== 'driver') return []
+      const m = scene.driverModels.find((x) => x.id === c.modelId)
+      const res: number[] = []
+      if ([c.terminals.plus, c.terminals.minus].includes(t.node) && m) res.push(m.ts.Re)
+      if (c.hfTerminals && [c.hfTerminals.plus, c.hfTerminals.minus].includes(t.node) && m?.coaxial) res.push(m.coaxial.ts.Re)
+      return res
+    })
+    const sp = ways.length > 1 ? seriesParallel(ways.length, ways[0]) : null
+    const fix = sp
+      ? ` 직렬-병렬로 이으세요: ${ways.length}개면 ${sp.s} 직렬 × ${sp.p} 병렬 ≈ ${f2(sp.ohms)} Ω 입니다.`
+      : ' 드라이버를 직렬로 묶거나 임피던스가 높은 유닛을 쓰세요.'
+    const head = `${t.label}가 보는 임피던스가 ${f2(r.freqs[k])} Hz 에서 ${f2(z)} Ω 까지 내려갑니다.`
+    const message =
+      severity === 'major'
+        ? `${head} 1 Ω 안정 카오디오 앰프 밖의 값입니다. ${Vg} V 에서 ${f2(current)} A 가 흐르고, 소스 ${f2(s.abs())} Ω 과 전압 분배로 ${f2(-lossDb)} dB 를 잃습니다.${fix}`
+        : `${head} 많은 앰프가 2 Ω 까지만 안정합니다. ${Vg} V 에서 ${f2(current)} A, 분배 손실 ${f2(-lossDb)} dB 입니다.${fix}`
+    out.push({
+      id: `load.${t.id ?? 'amp'}`,
+      severity,
+      channelId: t.id,
+      label: t.label,
+      zMin: z,
+      fAt: r.freqs[k],
+      current,
+      sourceOhms: s.abs(),
+      lossDb,
+      message,
+      detail: `|Z|min = ${f2(z)} Ω @ ${f2(r.freqs[k])} Hz, |Zs| = ${f2(s.abs())} Ω (8/DF${scene.drive.cable ? ' + 케이블' : ''}), I = Vg/|Z + Zs|, 손실 = 20·log10(|Z|/|Z + Zs|)`,
+    })
+  }
+  return out
 }
 
 /** 등급 나쁜 순서 (0 = 현실적) */
