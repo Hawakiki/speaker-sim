@@ -36,6 +36,7 @@ import {
   portTubeAbcd,
 } from '../sim/systems/vented'
 import { baffleEdgePaths, type EdgeDiffractionOptions, type EdgePaths } from './diffraction'
+import { pistonFactors, pistonPattern, type Aperture } from './directivity'
 import { channelTransfer } from './dsp'
 import { add, chamberVolume, length, mountFrame, mountPose, scale, type Frame } from './geometry'
 import type {
@@ -97,6 +98,10 @@ export interface SceneRadiator {
   readonly position: Vec3
   /** 장착면 좌표계 (상자 바깥면에 붙고 A면이 바깥일 때만, 아니면 null) — 회절 계산용 */
   readonly baffle: Frame | null
+  /** 진동판(개구)이 바깥을 보는 단위 법선: 장착 법선, 바깥 면이 B면이면 반대 — 지향성 축 */
+  readonly axis: Vec3
+  /** 방사 개구 (드라이버·동축 HF·PR = Sd 원, 둥근 포트 = 지름/2, 사각 포트 = 단면 w×h) */
+  readonly aperture: Aperture
 }
 
 export interface SceneDriverProbe {
@@ -382,6 +387,12 @@ function baffleOf(scene: SpeakerScene, c: Connector, side: 'A' | 'B'): Frame | n
   return c.mount.kind === 'face' && side === 'A' ? mountFrame(scene, c) : null
 }
 
+/** 바깥으로 나가는 면의 법선 (A면 = 장착 법선, B면 = 반대) — 지향성 축 */
+function axisOf(scene: SpeakerScene, c: Connector, side: 'A' | 'B'): Vec3 {
+  const n = mountPose(scene, c).normal
+  return side === 'A' ? n : scale(n, -1)
+}
+
 // ---------------------------------------------------------------------------
 // 회로
 // ---------------------------------------------------------------------------
@@ -479,7 +490,17 @@ export function buildSceneCircuit(
       c.inductor(node, chamberNode(s.chamberId), pistonAirMassAcoustic(radius, air), `${wayId}:${side}.Mab`)
     } else {
       const branch = c.impedance(node, GND, pistonRadiationImpedance(radius, air), `${wayId}:${side}.Zrad`)
-      radiators.push({ connectorId: con.id, wayId, kind: con.kind, side, branch, position, baffle: baffleOf(scene, con, side) })
+      radiators.push({
+        connectorId: con.id,
+        wayId,
+        kind: con.kind,
+        side,
+        branch,
+        position,
+        baffle: baffleOf(scene, con, side),
+        axis: axisOf(scene, con, side),
+        aperture: { kind: 'circle', radius },
+      })
     }
   }
 
@@ -567,6 +588,8 @@ export function buildSceneCircuit(
           const t = c.twoPort(chamberNode(inner.chamberId), GND, mouth, GND, abcd, `${con.id}.tube`)
           const zrad = portRadiationImpedance(con.crossSection, air)
           const branch = c.impedance(mouth, GND, zrad, `${con.id}:${outSide}.Zrad`)
+          const x = con.crossSection
+          const pose = mountPose(scene, con)
           radiators.push({
             connectorId: con.id,
             kind: 'port',
@@ -574,6 +597,12 @@ export function buildSceneCircuit(
             branch,
             position: pos,
             baffle: baffleOf(scene, con, outSide),
+            axis: axisOf(scene, con, outSide),
+            // 사각 단면: 장착면 위 width = u, height = v (types.ts PortConnector.crossSection)
+            aperture:
+              x.shape === 'round'
+                ? { kind: 'circle', radius: x.diameter / 2 }
+                : { kind: 'rect', width: x.width, height: x.height, u: pose.u, v: pose.v },
           })
           // 관 끝 체적속도: 포트1 = 챔버 쪽 끝, 포트2 = 입구 (챔버 → 입구 양수)
           const ends: readonly [Branch, Branch] = outSide === 'A' ? [t.port1, t.port2] : [t.port2, t.port1]
@@ -602,6 +631,10 @@ export interface SolvedRadiator {
   readonly position: Vec3
   /** 장착면 좌표계 (SceneRadiator.baffle) */
   readonly baffle: Frame | null
+  /** 지향성 축 (SceneRadiator.axis) */
+  readonly axis: Vec3
+  /** 방사 개구 (SceneRadiator.aperture) */
+  readonly aperture: Aperture
   /** 바깥으로 나가는 체적속도 U [m³/s RMS] 실수/허수 (주파수별) */
   readonly uRe: Float64Array
   readonly uIm: Float64Array
@@ -652,6 +685,8 @@ export function solveScene(
     side: r.side,
     position: r.position,
     baffle: r.baffle,
+    axis: r.axis,
+    aperture: r.aperture,
     uRe: new Float64Array(nf),
     uIm: new Float64Array(nf),
   }))
@@ -719,10 +754,13 @@ export function solveScene(
 }
 
 /**
- * 한 점의 음압 (원거리 단극 합): p = Σ jωρ·U_i·e^{−jk·d_i} / (Ω·d_i)
- *   halfSpace: Ω = 2π (무한 배플), freeSpace: Ω = 4π.
- *   freeSpace + diffraction: 상자 바깥면 방사체는 직접음 Ω = 2π (장착면 = 국소 배플) + 그 면 가장자리 회절음
- *   (diffraction.ts) → 저주파에서 4π, 고주파에서 2π 로 가는 배플 스텝.
+ * 한 점의 음압 (원거리 피스톤 합): p = Σ jωρ·U_i·D_i(θ_i)·e^{−jk·d_i} / (Ω·d_i)
+ *   D_i: 피스톤 지향성 (directivity.ts, 축 = radiator.axis, 개구 = radiator.aperture, 축상 1).
+ *   halfSpace: Ω = 2π (무한 배플). 장착면 뒤쪽 점은 θ = 90° 로 고정 (directivity.BackHalf 'baffle' 근거).
+ *   freeSpace: Ω = 4π, D(θ) 는 앞뒤 대칭 (배플 없는 피스톤 근사).
+ *   freeSpace + diffraction: 상자 바깥면 방사체는 직접음 Ω = 2π × D(θ) (장착면 = 국소 배플) + 그 면 가장자리 회절음
+ *   (diffraction.ts, 입사 세기 × D(θ_edge)) → 저주파에서 4π, 고주파에서 2π 로 가는 배플 스텝.
+ *   바깥면에 붙지 않은 방사체 (baffle null) 는 4π 단극 × D(θ).
  * 위상은 e^{−jk·d_ref} 를 뺀다 (dRef 를 안 주면 이 점에서 가장 가까운 방사체 거리) — 방사체끼리의 상대 지연은 남는다.
  * 여러 점을 같은 시간 기준으로 비교하려면 (방 반사 = 거울상 점) 같은 dRef 를 넘긴다.
  */
@@ -740,7 +778,12 @@ export function sceneField(sol: SceneSolution, point: Vec3, options: FieldOption
   )
   const ref = dRef ?? (nr > 0 ? Math.min(...dist) : 0)
   const edges: (EdgePaths | null)[] = sol.radiators.map((r) =>
-    diffraction && r.baffle ? baffleEdgePaths(r.baffle, r.position, point, options.edges) : null,
+    diffraction && r.baffle ? baffleEdgePaths(r.baffle, r.position, point, options.edges, r) : null,
+  )
+  // 직접음 지향성 기하 인자 (회절 경로가 있으면 transfer 가 직접 처리)
+  const back = space === 'halfSpace' ? 'baffle' : 'sphere'
+  const factors = sol.radiators.map((r) =>
+    pistonFactors(r, [point[0] - r.position[0], point[1] - r.position[1], point[2] - r.position[2]], back),
   )
 
   const contrib = sol.radiators.map((r) => ({
@@ -776,8 +819,10 @@ export function sceneField(sol: SceneSolution, point: Vec3, options: FieldOption
       } else {
         const omega = space === 'halfSpace' ? 2 * Math.PI : 4 * Math.PI
         const ph = -k * (dist[j] - ref)
-        gr = Math.cos(ph) / (omega * dist[j])
-        gi = Math.sin(ph) / (omega * dist[j])
+        const f = factors[j]
+        const D = pistonPattern(r.aperture.kind, f[0], f[1], k)
+        gr = (D * Math.cos(ph)) / (omega * dist[j])
+        gi = (D * Math.sin(ph)) / (omega * dist[j])
       }
       const cr = sr * gr - si * gi
       const ci = sr * gi + si * gr
@@ -792,6 +837,19 @@ export function sceneField(sol: SceneSolution, point: Vec3, options: FieldOption
     im[i] = pi
   }
   return { referenceDistance: ref, radiators: contrib, re, im }
+}
+
+/**
+ * 지향성을 끈 풀이: 모든 개구를 반지름 0 인 원으로 (D ≡ 1 정확히 → 점음원, 지향성 도입 전과 비트 단위 같음).
+ * 축상 점음원 해석해 (simulateVented 등) 와 회로만 비교할 때 쓴다.
+ */
+export function withPointSources(sol: SceneSolution): SceneSolution {
+  return { ...sol, radiators: sol.radiators.map((r) => ({ ...r, aperture: { kind: 'circle' as const, radius: 0 } })) }
+}
+
+/** 음장 → SPL [dB re 20 µPa] */
+export function fieldSpl(field: Pick<SceneField, 're' | 'im'>): Float64Array {
+  return field.re.map((re, i) => 20 * Math.log10(Math.hypot(re, field.im[i]) / P_REF))
 }
 
 /**

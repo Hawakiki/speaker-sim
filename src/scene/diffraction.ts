@@ -24,9 +24,14 @@
  * 한계 (의도적 단순화)
  *   - 1차 회절만 (가장자리 → 다른 가장자리 다중 회절 없음), 장착면 하나의 둘레만 (옆·뒷면 가장자리 무시)
  *   - 가장자리 2차 음원은 무지향 + 세기 −½ 고정 (실제 90° 상자 모서리·둥근 모서리의 각도 의존성 없음)
- *   - 음원은 점 (피스톤 지향성 없음), 바닥·벽 반사 없음
+ *   - 바닥·벽 반사 없음 (방 모듈이 거울상 점으로 따로)
+ *
+ * 피스톤 지향성 (piston 인자, directivity.ts): 직접음 × D(θ), 가장자리 요소의 입사 세기 × D(θ_edge)
+ *   θ_edge = 축과 음원 → 요소 중심 방향 사이 각 (평면 배플이면 ≈ 90°, 음향 중심이 들어가 있으면 조금 작음).
+ *   고역에서 피스톤이 좁아질수록 가장자리로 가는 소리가 줄어 회절도 약해진다. 요소 안에서 D 는 중심값으로 고정.
  *   - 상자 몸체에 의한 직접음 그림자는 장착면 평면으로만 판정
  */
+import { pistonFactors, pistonPattern, type PistonSource } from './directivity'
 import type { Frame } from './geometry'
 import type { Vec3 } from './types'
 
@@ -53,7 +58,7 @@ export interface EdgePaths {
   readonly totalWeight: number
   /**
    * g(k) = p / (jωρU) [1/m], 위상은 e^{+jk·dRef} 를 곱한 값 (기준 거리 지연 제거).
-   * 직접음 2π + 회절음.
+   * 직접음 2π + 회절음 (piston 이 있으면 각각 × D).
    */
   transfer(k: number, dRef: number): { re: number; im: number }
 }
@@ -73,12 +78,14 @@ function wrap(a: number): number {
 /**
  * 직사각형 배플(frame: 중심·법선·u·v·반폭) 위 음원의 가장자리 회절 경로.
  * source: 음원 위치 (배플 평면 위 또는 살짝 뒤 — 음향 중심), listener: 청취 위치.
+ * piston: 있으면 직접음·가장자리 입사에 피스톤 지향성 (없으면 점음원 = 이전과 같음).
  */
 export function baffleEdgePaths(
   frame: Frame,
   source: Vec3,
   listener: Vec3,
   options: EdgeDiffractionOptions = {},
+  piston?: PistonSource,
 ): EdgePaths {
   const seg = options.segmentLength ?? 0.01
   if (!(seg > 0)) throw new Error(`segmentLength 는 양수: ${seg}`)
@@ -104,6 +111,8 @@ export function baffleEdgePaths(
   const path: number[] = []
   const toListener: number[] = []
   const spread: number[] = []
+  // 피스톤 기하 인자 (요소마다 2개)
+  const factors: number[] = []
   const pathAt = (pu: number, pv: number) => {
     const p = at(pu, pv)
     return dist(source, p) + dist(p, listener)
@@ -126,6 +135,7 @@ export function baffleEdgePaths(
       path.push(dist(source, pm) + l)
       toListener.push(l)
       spread.push(pathAt(ub, vb) - pathAt(ua, va))
+      if (piston) factors.push(...pistonFactors(piston, sub(pm, source)))
     }
   }
 
@@ -138,6 +148,10 @@ export function baffleEdgePaths(
   const S = Float64Array.from(spread)
   const totalWeight = Math.abs(W.reduce((a, b) => a + b, 0))
   const inv2pi = 1 / (2 * Math.PI)
+  const F = Float64Array.from(factors)
+  const kind = piston?.aperture.kind ?? 'circle'
+  // 직접음 방향 인자 (그림자 쪽이면 직접음이 없어 안 씀)
+  const [d1, d2] = piston ? pistonFactors(piston, sub(listener, source)) : [0, 0]
 
   return {
     direct,
@@ -154,13 +168,15 @@ export function baffleEdgePaths(
       const side = visible ? 1 : -1
       if (visible) {
         const ph = -k * (direct - dRef)
-        re += (Math.cos(ph) * inv2pi) / direct
-        im += (Math.sin(ph) * inv2pi) / direct
+        const D = piston ? pistonPattern(kind, d1, d2, k) : 1
+        re += (D * Math.cos(ph) * inv2pi) / direct
+        im += (D * Math.sin(ph) * inv2pi) / direct
       }
       for (let j = 0; j < W.length; j++) {
         const x = 0.5 * k * S[j]
         const sinc = Math.abs(x) < 1e-6 ? 1 : Math.sin(x) / x
-        const a = (side * W[j] * sinc * inv2pi) / L[j]
+        const D = piston ? pistonPattern(kind, F[2 * j], F[2 * j + 1], k) : 1
+        const a = (side * W[j] * sinc * D * inv2pi) / L[j]
         const ph = -k * (P[j] - dRef)
         re += a * Math.cos(ph)
         im += a * Math.sin(ph)

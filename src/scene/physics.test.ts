@@ -25,14 +25,18 @@ import {
 } from './examples'
 import { add, chamberVolume, geometryIssues, mountPose, scale } from './geometry'
 import { Complex } from '../sim/complex'
+import { besselJ } from '../sim/special'
 import {
   buildSceneCircuit,
+  fieldSpl,
   HF_WAY_SUFFIX,
   hfWayId,
   sceneDriver,
   sceneField,
   simulateScene,
   solveScene,
+  withPointSources,
+  type SceneOptions,
   type SceneResponse,
 } from './physics'
 import type { AmpChannel, Connector, DriverConnector, DriverModel, SpeakerScene, Vec3 } from './types'
@@ -101,6 +105,35 @@ function maxAbsDiff(a: Float64Array, b: Float64Array): number {
   let m = 0
   for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]))
   return m
+}
+
+/** 점음원 (지향성 끔) 청취 위치 SPL — 축상 점음원 해석해와 회로만 비교할 때 */
+function pointSpl(s: SpeakerScene, freqs: Float64Array, options: SceneOptions = {}): Float64Array {
+  const sol = withPointSources(solveScene(s, freqs, air, options))
+  return fieldSpl(sceneField(sol, options.listener ?? s.listening.position, options))
+}
+
+/**
+ * 방사체별 기여 = 점음원 기여 × D(θ) (halfSpace, 원형 개구). D 는 special.besselJ 로 따로 계산한
+ * 2J₁(ka·sinθ)/(ka·sinθ), θ = 축과 청취 방향 사이 (장착면 뒤면 90°). directivity.besselJ1 근사 오차 < 1e-8 → 상대 1e-7.
+ */
+function expectPistonContributions(s: SpeakerScene, freqs: Float64Array, r: SceneResponse) {
+  const sol = solveScene(s, freqs, air)
+  const L = s.listening.position
+  const pt = sceneField(withPointSources(sol), L)
+  sol.radiators.forEach((rad, j) => {
+    if (rad.aperture.kind !== 'circle') throw new Error('원형 개구만')
+    const d: Vec3 = [L[0] - rad.position[0], L[1] - rad.position[1], L[2] - rad.position[2]]
+    const cos = (d[0] * rad.axis[0] + d[1] * rad.axis[1] + d[2] * rad.axis[2]) / Math.hypot(...d)
+    const sin = cos < 0 ? 1 : Math.sqrt(1 - cos * cos)
+    for (let i = 0; i < freqs.length; i++) {
+      const x = ((2 * Math.PI * freqs[i]) / air.c) * rad.aperture.radius * sin
+      const D = x < 1e-6 ? 1 : (2 * besselJ(1, x)) / x
+      const p = Math.hypot(pt.radiators[j].re[i], pt.radiators[j].im[i])
+      expect(Math.abs(r.radiators[j].re[i] - D * pt.radiators[j].re[i])).toBeLessThan(1e-7 * p + 1e-15)
+      expect(Math.abs(r.radiators[j].im[i] - D * pt.radiators[j].im[i])).toBeLessThan(1e-7 * p + 1e-15)
+    }
+  })
 }
 
 /** 범위 안 국소 최댓값 주파수들 (포물선 보간 없이 격자점) */
@@ -254,8 +287,11 @@ describe('벤트형 장면 == simulateVented', () => {
       Rg: IDEAL_RG,
       distance: 1,
     })
-    // 등거리 → 전파 지연이 공통 → 크기·위상 모두 같아야 함. 반올림 수준 (요구 ±0.01 dB)
-    expect(maxAbsDiff(s.splDb, ref.splDb)).toBeLessThan(1e-6)
+    // 등거리 → 전파 지연이 공통 → 크기·위상 모두 같아야 함. 반올림 수준 (요구 ±0.01 dB).
+    // simulateVented 는 축상 점음원이라 장면도 점음원 (withPointSources) 으로 비교한다. 등거리 청취점은 두 방사체
+    // 축에서 몇 도 벗어나 있어, 피스톤 지향성 (아래 검사) 을 켜면 고역 우퍼가 D(θ) 만큼 작아져 0.3 dB 넘게 다르다.
+    expect(maxAbsDiff(pointSpl(VENTED, F), ref.splDb)).toBeLessThan(1e-6)
+    expectPistonContributions(VENTED, F, s)
     expect(maxAbsDiff(s.impedanceMag, ref.impedanceMag)).toBeLessThan(1e-7)
     const pv = s.ports.port.velocityPeak
     for (let i = 0; i < F.length; i++) expect(pv[i] / ref.portVelocityPeak[i]).toBeCloseTo(1, 9)
@@ -300,8 +336,10 @@ describe('PR 장면 == simulatePassiveRadiator', () => {
     const s = simulateScene(PR_SCENE, F, air)
     const driver = sceneDriver(PR_SCENE, driverOf(PR_SCENE, 'w'), air)
     const ref = simulatePassiveRadiator({ driver, Vb, pr: PR, fill: FILL }, F, air, { Vg: 2.83, Rg: IDEAL_RG, distance: 1 })
-    // 같은 회로 (PR 쪽 질량·기계 임피던스를 한 소자로 묶느냐만 다름) → 반올림 수준
-    expect(maxAbsDiff(s.splDb, ref.splDb)).toBeLessThan(1e-6)
+    // 같은 회로 (PR 쪽 질량·기계 임피던스를 한 소자로 묶느냐만 다름) → 반올림 수준. 해석해가 축상 점음원이라
+    // 점음원으로 비교 (등거리 청취점은 축에서 벗어나 있어 지향성을 켜면 고역 우퍼가 D(θ) 만큼 작음 — 아래 검사)
+    expect(maxAbsDiff(pointSpl(PR_SCENE, F), ref.splDb)).toBeLessThan(1e-6)
+    expectPistonContributions(PR_SCENE, F, s)
     expect(maxAbsDiff(s.impedanceMag, ref.impedanceMag)).toBeLessThan(1e-7)
     for (let i = 0; i < F.length; i++) expect(s.prs.pr.excursionPeak[i] / ref.prExcursionPeak[i]).toBeCloseTo(1, 9)
   })
@@ -724,12 +762,16 @@ describe('다운파이어링 (DOWNFIRING_SUB)', () => {
   }))
   const f = logFrequencies(10, 100, 24)
 
-  it('회로는 같음 → halfSpace 단일 방사체 SPL 차 = 거리비 20·log(d_front/d_down) 정확히', () => {
+  it('회로는 같음 → halfSpace 단일 방사체 SPL 차 = 거리비 20·log(d_front/d_down) 정확히 (점음원)', () => {
     expectValid(DOWNFIRING_SUB)
     expectValid(front)
     expect(chamberVolume(front, 'main')).toBeCloseTo(chamberVolume(DOWNFIRING_SUB, 'main'), 15)
-    const a = simulateScene(DOWNFIRING_SUB, f, air)
-    const b = simulateScene(front, f, air)
+    // 점음원으로 비교: 지향성을 켜면 아래 보는 유닛은 청취점이 장착면 뒤쪽이라 θ = 90° (D(90°)), 앞 보는 유닛은
+    // 거의 축상 → 100 Hz 에서도 ka ≈ 0.25 라 0.0004 dB 쯤 차이 (아래 expectPistonContributions 가 그 값을 확인)
+    const a = { splDb: pointSpl(DOWNFIRING_SUB, f) }
+    const b = { splDb: pointSpl(front, f) }
+    expectPistonContributions(DOWNFIRING_SUB, f, simulateScene(DOWNFIRING_SUB, f, air))
+    expectPistonContributions(front, f, simulateScene(front, f, air))
     const L = DOWNFIRING_SUB.listening.position
     const dist = (p: Vec3) => Math.hypot(p[0] - L[0], p[1] - L[1], p[2] - L[2])
     const dDown = dist(acousticCenter(DOWNFIRING_SUB, 'sub'))
