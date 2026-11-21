@@ -11,7 +11,8 @@ import type { CrossoverPart, DriverConnector, SpeakerScene } from '../scene/type
 import { designHighPass, designLowPass, lPad, zobel, type Alignment } from '../sim/crossover'
 import { allIds, networkNodes, terminalPairs, uniqueId, type DriverWay } from './ops'
 
-export type WayFilter = 'lowpass' | 'highpass' | 'bandpass'
+/** none = 필터 없음 (앰프에 바로, L-pad·Zobel 만 가능) */
+export type WayFilter = 'none' | 'lowpass' | 'highpass' | 'bandpass'
 
 export interface WayDesign {
   readonly connectorId: string
@@ -126,8 +127,9 @@ export function ownedParts(scene: SpeakerScene, connectorId: string, way: Driver
 
 /** 설계값 검사 */
 export function checkWayDesign(d: WayDesign): void {
-  if (!ORDERS[d.alignment].includes(d.order)) throw new Error(`이 정렬은 ${ORDERS[d.alignment].join(', ')}차만 됩니다`)
-  if (!(d.fc >= FC_RANGE[0] && d.fc <= FC_RANGE[1])) throw new Error(`차단 주파수는 ${FC_RANGE[0]}~${FC_RANGE[1]} Hz 입니다`)
+  if (d.filter !== 'none' && !ORDERS[d.alignment].includes(d.order))
+    throw new Error(`이 정렬은 ${ORDERS[d.alignment].join(', ')}차만 됩니다`)
+  if (d.filter !== 'none' && !(d.fc >= FC_RANGE[0] && d.fc <= FC_RANGE[1])) throw new Error(`차단 주파수는 ${FC_RANGE[0]}~${FC_RANGE[1]} Hz 입니다`)
   if (d.filter === 'bandpass') {
     if (!(d.fcHigh >= FC_RANGE[0] && d.fcHigh <= FC_RANGE[1])) throw new Error(`위쪽 차단 주파수는 ${FC_RANGE[0]}~${FC_RANGE[1]} Hz 입니다`)
     if (!(d.fcHigh > d.fc)) throw new Error('밴드패스의 위쪽 차단 주파수는 아래쪽보다 높아야 합니다')
@@ -184,14 +186,16 @@ export function designWay(scene: SpeakerScene, d: WayDesign): SpeakerScene {
 
   // 소스 쪽부터 소자 순서: 밴드패스는 하이패스(fc) → 로우패스(fcHigh)
   const elements =
-    d.filter === 'lowpass'
-      ? designLowPass(d.alignment, d.order, d.fc, d.R).elements
-      : d.filter === 'highpass'
-        ? designHighPass(d.alignment, d.order, d.fc, d.R).elements
-        : [
-            ...designHighPass(d.alignment, d.order, d.fc, d.R).elements,
-            ...designLowPass(d.alignment, d.order, d.fcHigh, d.R).elements,
-          ]
+    d.filter === 'none'
+      ? []
+      : d.filter === 'lowpass'
+        ? designLowPass(d.alignment, d.order, d.fc, d.R).elements
+        : d.filter === 'highpass'
+          ? designHighPass(d.alignment, d.order, d.fc, d.R).elements
+          : [
+              ...designHighPass(d.alignment, d.order, d.fc, d.R).elements,
+              ...designLowPass(d.alignment, d.order, d.fcHigh, d.R).elements,
+            ]
   let cur = scene.network.ampNode
   elements.forEach((el, i) => {
     const tag = `${el.type}${i + 1}`
@@ -212,7 +216,7 @@ export function designWay(scene: SpeakerScene, d: WayDesign): SpeakerScene {
     const mid = node()
     parts.push(R(cur, mid, z.R, 'Rz'), C(mid, 'gnd', z.C, 'Cz'))
   }
-  // 1차 하이패스 + L-pad 없음처럼 마지막 직렬 소자가 없으면 cur = 앰프 노드일 수 없음 (래더 첫 소자는 항상 직렬)
+  // 필터 없음·L-pad 없음이면 cur = 앰프 노드 (드라이버가 앰프에 바로). 래더 첫 소자는 항상 직렬
   const terminals = d.inverted ? { plus: 'gnd', minus: cur } : { plus: cur, minus: 'gnd' }
   return {
     ...base,
