@@ -15,8 +15,10 @@ import { airIntensityAttenuation } from '../room/airAbsorption'
 import { rfft } from './fft'
 import { bandDecayTimes, bandFilter, thirdOctaveCenters, thirdOctaveEnergy, thirdOctaveFromSamples } from './roomAnalysis'
 import {
+  diffuseCoherence,
   gaussianNoise,
   imageSpectrumCoarse,
+  INTERAURAL_DISTANCE,
   octaveBandWeights,
   roomImpulse,
   sceneRoomImpulse,
@@ -392,4 +394,83 @@ describe('분석 함수', () => {
     expect(db(at(1000))).toBeCloseTo(0, 1)
     expect(db(at(1000 * Math.SQRT2))).toBeCloseTo(-3.01, 0)
   })
+})
+
+describe('두 귀 잔향 꼬리 (earTails)', () => {
+  it('확산음장 상관 γ = sin(kd)/(kd): 0 Hz 에서 1, 첫 영점 f = c/(2d)', () => {
+    expect(diffuseCoherence(0, air.c)).toBe(1)
+    const f0 = air.c / (2 * INTERAURAL_DISTANCE)
+    expect(Math.abs(diffuseCoherence(f0, air.c))).toBeLessThan(1e-12)
+    expect(diffuseCoherence(f0 / 2, air.c)).toBeCloseTo(2 / Math.PI, 12)
+  })
+
+  const r = roomImpulse((f) => solveScene(LIVING, f, air), LIVING.room!, LIVING.listening.position, {
+    fs: FS,
+    earTails: true,
+    keepParts: true,
+  })
+  const L = r.parts!.tail
+  const R = r.parts!.tailRight!
+
+  it('저역 모드·초기 반사는 두 귀가 같고 꼬리만 다름 (ir − irRight = 꼬리 차)', () => {
+    const irR = r.irRight!
+    // 네 IR 은 끝의 아주 작은 꼬리를 저마다 따로 다듬는다 (trimImpulse: 자른 점 cut 뒤 15 % + 32 칸을 코사인으로 줄임)
+    // → 길이 len 에서 cut ≈ (len − 32)/1.15. 모든 IR 의 줄임 구간 앞까지만 정확히 같아야 한다
+    const lens = [r.ir.length, irR.length, L.length, R.length]
+    const exact = Math.floor((Math.min(...lens) - 32) / 1.15) - 1
+    let worst = 0
+    for (let i = 0; i < exact; i++) worst = Math.max(worst, Math.abs(r.ir[i] - irR[i] - (L[i] - R[i])))
+    // 덧셈 순서만 다른 같은 값 → 반올림 수준 (IR 최댓값 대비 1e-12)
+    const peak = Math.max(...Array.from(r.ir, Math.abs))
+    expect(exact).toBeGreaterThan(0.8 * Math.min(...lens))
+    expect(worst).toBeLessThan(1e-12 * peak)
+    // 줄임 구간은 다듬기 기준 (끝 에너지 아주 작음) 아래라 차이도 작다 (최댓값 대비 1e-4)
+    for (let i = exact; i < Math.max(r.ir.length, irR.length); i++) {
+      const d = (r.ir[i] ?? 0) - (irR[i] ?? 0) - ((L[i] ?? 0) - (R[i] ?? 0))
+      expect(Math.abs(d)).toBeLessThan(1e-4 * peak)
+    }
+    // 끄면 오른쪽 IR 없음 (이전과 같은 모노)
+    const mono = roomImpulse((f) => solveScene(LIVING, f, air), LIVING.room!, LIVING.listening.position, { fs: FS })
+    expect(mono.irRight).toBeUndefined()
+    expect(mono.ir).toEqual(r.ir)
+  }, 30000)
+
+  it('꼬리 1/3 옥타브 (시드 4개 모음): 두 귀 에너지가 같고 상관이 γ 를 따른다', () => {
+    const bands = [500, 630, 800, 1000, 1250, 2000, 4000, 8000]
+    const acc = bands.map(() => ({ aa: 0, bb: 0, ab: 0, g: 0 }))
+    for (const seed of [1, 2, 3, 4]) {
+      const x = seed === 1 ? r : roomImpulse((f) => solveScene(LIVING, f, air), LIVING.room!, LIVING.listening.position, { fs: FS, seed, earTails: true, keepParts: true })
+      const tl = x.parts!.tail
+      const tr = x.parts!.tailRight!
+      const n = 1 << Math.ceil(Math.log2(Math.max(tl.length, tr.length)))
+      const A = rfft(tl, n)
+      const B = rfft(tr, n)
+      bands.forEach((fc, j) => {
+        let g = 0
+        let cnt = 0
+        for (let k = 1; k <= n / 2; k++) {
+          const f = (k * FS) / n
+          if (f < fc * 2 ** (-1 / 6) || f > fc * 2 ** (1 / 6)) continue
+          acc[j].aa += A.re[k] ** 2 + A.im[k] ** 2
+          acc[j].bb += B.re[k] ** 2 + B.im[k] ** 2
+          acc[j].ab += A.re[k] * B.re[k] + A.im[k] * B.im[k]
+          g += diffuseCoherence(f, air.c)
+          cnt++
+        }
+        acc[j].g = g / cnt
+      })
+    }
+    // 무작위 오차 근거: 꼬리가 T60 ≈ 0.8 s 로 감쇠해 스펙트럼이 ≈ 1/(π·T60/6.9) Hz 폭으로 이웃 칸끼리 닮음 →
+    // 독립 칸 ≈ 칸 수 / 7 (500 Hz 1/3 옥타브 한 시드 ≈ 22, 4시드 ≈ 90). 에너지 비 표준편차 ≈ 4.34·√(2/90) ≈ 0.65 dB
+    // → 허용 1.5 dB (2σ 남짓), 상관 표준편차 ≈ (1 − γ²)/√90 ≤ 0.11 → 허용 0.15. 실측 (4시드): 에너지 ±0.9 dB, 상관 ±0.08
+    bands.forEach((fc, j) => {
+      const a = acc[j]
+      expect(Math.abs(db(a.bb / a.aa)), `${fc} Hz 에너지`).toBeLessThan(1.5)
+      expect(Math.abs(a.ab / Math.sqrt(a.aa * a.bb) - a.g), `${fc} Hz 상관`).toBeLessThan(0.15)
+    })
+    // 고역은 거의 무상관 (그래서 두 귀에 다른 잔향 = 머리 밖으로 퍼짐), 500 Hz 는 아직 꽤 닮음
+    const coh = (fc: number) => acc[bands.indexOf(fc)].ab / Math.sqrt(acc[bands.indexOf(fc)].aa * acc[bands.indexOf(fc)].bb)
+    expect(Math.abs(coh(4000))).toBeLessThan(0.1)
+    expect(coh(500)).toBeGreaterThan(0.45)
+  }, 60000)
 })

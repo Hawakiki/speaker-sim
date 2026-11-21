@@ -11,7 +11,9 @@
  * - 경로를 늘 같이 돌리고 (같은 앞 지연 → 시간 정렬) 선택은 이득 자동화 (샘플 단위 정확) 로 짧게 교차 페이드.
  * - IR 교체: 경로마다 컨볼버 두 개를 번갈아 쓴다. 새 IR 은 쉬는 쪽에 넣고 교차 페이드 (긴 IR 은 길게, swapFade) →
  *   끊김·딸깍 없음. 페이드가 끝나면 쉬는 쪽은 떼어 낸다.
- * - ConvolverNode.normalize = false (IR 의 물리 크기 그대로). 모노 IR 이라 스테레오 입력은 L/R 각각 같은 IR.
+ * - ConvolverNode.normalize = false (IR 의 물리 크기 그대로). 모노 IR 이면 스테레오 입력은 L/R 각각 같은 IR.
+ *   방 모드는 두 채널 IR [왼쪽 귀, 오른쪽 귀] (잔향 꼬리만 다름) → Web Audio 규칙대로 입력 L·R 이 각 채널 IR 을,
+ *   모노 입력 (톤) 은 두 IR 을 각각 거쳐 스테레오로 나온다.
  * 출처 (패턴): music-player/src/lib/player/audio-nodes.ts smoothParam — 예약을 끝까지 정리해 노드가 쉬게 한다.
  */
 import { PATHS, type PathId } from './levels'
@@ -28,16 +30,25 @@ export function rampParam(param: AudioParam, target: number, now: number, second
   param.linearRampToValueAtTime(target, now + seconds)
 }
 
-function monoBuffer(ctx: BaseAudioContext, data: Float32Array): AudioBuffer {
-  const b = ctx.createBuffer(1, Math.max(1, data.length), ctx.sampleRate)
-  b.copyToChannel(data as Float32Array<ArrayBuffer>, 0)
+/** IR: 모노 하나, 또는 [왼쪽 귀, 오른쪽 귀] */
+export type IrData = Float32Array | readonly [Float32Array, Float32Array]
+
+/** IR 길이 [샘플] (두 채널이면 긴 쪽) */
+export const irLength = (data: IrData): number =>
+  data instanceof Float32Array ? data.length : Math.max(data[0].length, data[1].length)
+
+function irBuffer(ctx: BaseAudioContext, data: IrData): AudioBuffer {
+  const chans = data instanceof Float32Array ? [data] : [...data]
+  // 채널마다 길이가 달라도 버퍼는 하나 — 짧은 쪽은 뒤를 0 으로
+  const b = ctx.createBuffer(chans.length, Math.max(1, irLength(data)), ctx.sampleRate)
+  chans.forEach((ch, i) => b.copyToChannel(ch as Float32Array<ArrayBuffer>, i))
   return b
 }
 
-function convolver(ctx: BaseAudioContext, data: Float32Array): ConvolverNode {
+function convolver(ctx: BaseAudioContext, data: IrData): ConvolverNode {
   const c = ctx.createConvolver()
   c.normalize = false
-  c.buffer = monoBuffer(ctx, data)
+  c.buffer = irBuffer(ctx, data)
   return c
 }
 
@@ -76,7 +87,7 @@ class SwapConvolver {
    * 새 IR 로 교차 페이드 (처음이면 바로). fade 기본 = swapFade(IR 길이).
    * 페이드가 끝나면 쉬는 컨볼버를 떼어 낸다 (경로마다 늘 컨볼버 하나만 돈다 → 긴 실내 IR 에서 CPU·메모리 절반).
    */
-  set(data: Float32Array, fade = swapFade(data.length / this.ctx.sampleRate)): void {
+  set(data: IrData, fade = swapFade(irLength(data) / this.ctx.sampleRate)): void {
     const now = this.ctx.currentTime
     const first = this.slots[this.active].conv === null
     const idle = first ? this.active : 1 - this.active
@@ -208,8 +219,8 @@ export class ListenGraph {
     this.onMeter = fn
   }
 
-  /** 경로 IR 교체 (디지털 배율 곱한 값) */
-  setIr(path: PathId, data: Float32Array): void {
+  /** 경로 IR 교체 (디지털 배율 곱한 값). 방 모드는 [왼쪽 귀, 오른쪽 귀] */
+  setIr(path: PathId, data: IrData): void {
     this.paths[path].set(data)
   }
 
