@@ -552,23 +552,53 @@ describe('2웨이 합산', () => {
     for (let i = 0; i < f.length; i++) expect(cancellation(inverted, i)).toBeLessThan(3)
   })
 
-  it('TWO_WAY_SEALED 예제: 반전 배선은 크로스오버 부근 노치 없음', () => {
-    // 이 예제는 LR2 조건이 깨져 있다 (우퍼 Le 로 부하 ≠ R, 트위터 Fs 650 Hz 2차 고역, 기본 청취점에서 경로차 3.7 cm).
-    // 그래서 두 극성 모두 크로스오버 부근에서 두 웨이가 거의 직교 (±90°) 하고, 깊은 노치는 어느 쪽에도 없다.
-    const f = logFrequencies(1000, 5000, 48)
-    const ex = simulateScene(TWO_WAY_SEALED, f, air)
+  /*
+   * 재설계 예제 (examples.ts TWO_WAY_DESIGN): 드라이버 자체 롤오프·경로차까지 포함한 음향 LR2 목표.
+   * 교과서 음향 LR2 의 성질을 장면 계산으로 확인한다:
+   *   - 교차점에서 각 웨이 = 합 − 6.02 dB, 위상차 0 → 합 평탄 (상쇄 지수 0 dB)
+   *   - 한쪽 극성을 뒤집으면 교차점에서 합 = 0 (깊은 노치)
+   * 허용오차: 실제 슬로프는 정확한 LR2 가 아니라서 (우퍼 ≈ 3차, 트위터 ≈ 4차 음향) 교차점 ±1 dB, 위상 ±20°,
+   * 평탄도는 측정값 ≈ 1.0 dB 에 여유를 둔 1.5 dB (지시서 목표 ±3 dB 보다 엄격), 노치 > 20 dB (측정 ≈ 29 dB).
+   */
+  const spread = (y: Float64Array) => Math.max(...y) - Math.min(...y)
+
+  it('TWO_WAY_SEALED 예제: 축상 200 Hz–15 kHz 평탄 (halfSpace, 최대−최소 < 1.5 dB)', () => {
+    expectValid(TWO_WAY_SEALED)
+    const f = logFrequencies(200, 15000, 24)
+    const s = simulateScene(TWO_WAY_SEALED, f, air)
+    expect(spread(s.splDb)).toBeLessThan(1.5)
+  })
+
+  it('TWO_WAY_SEALED 예제: 음향 교차 ≈ 2.5 kHz 에서 각 웨이 −6 dB·같은 위상, 트위터 반전은 깊은 노치', () => {
+    const f = logFrequencies(1000, 6000, 96)
+    const s = simulateScene(TWO_WAY_SEALED, f, air)
+    const [w, t] = s.radiators
+    let k = 0
+    for (let i = 0; i < f.length; i++) if (Math.abs(w.splDb[i] - t.splDb[i]) < Math.abs(w.splDb[k] - t.splDb[k])) k = i
+    expect(f[k]).toBeGreaterThan(2200)
+    expect(f[k]).toBeLessThan(2800)
+    expect(Math.abs(s.splDb[k] - w.splDb[k] - 6.02)).toBeLessThan(1)
+    const dphi = Math.atan2(t.im[k], t.re[k]) - Math.atan2(w.im[k], w.re[k])
+    expect(Math.abs((Math.atan2(Math.sin(dphi), Math.cos(dphi)) * 180) / Math.PI)).toBeLessThan(20)
+    expect(cancellation(s, k)).toBeLessThan(0.5)
     const flipped = simulateScene(swapTerminals(TWO_WAY_SEALED, 'tweeter'), f, air)
-    for (let i = 0; i < f.length; i++) {
-      // 노치 기준: 상쇄 지수 10 dB 이상
-      expect(cancellation(ex, i)).toBeLessThan(10)
-      expect(cancellation(flipped, i)).toBeLessThan(10)
-    }
+    expect(s.splDb[k] - Math.min(...flipped.splDb)).toBeGreaterThan(20)
     // 트위터 극성만 바꾸면 트위터 기여는 거의 −1 배. 정확히는 아님: 우퍼와 같은 챔버를 공유해서 트위터 뒷면
-    // 체적속도의 부호가 챔버 압력 → 두 드라이버 부하를 바꾼다. 1–5 kHz 에서는 그 결합이 1% 미만.
+    // 체적속도의 부호가 챔버 압력 → 두 드라이버 부하를 바꾼다. 1–6 kHz 에서는 그 결합이 1% 미만.
     let peak = 0
-    for (let i = 0; i < f.length; i++) peak = Math.max(peak, Math.hypot(ex.radiators[1].re[i], ex.radiators[1].im[i]))
-    const flippedNeg = flipped.radiators[1].re.map((x) => -x)
-    expect(maxAbsDiff(ex.radiators[1].re, flippedNeg) / peak).toBeLessThan(0.01)
+    for (let i = 0; i < f.length; i++) peak = Math.max(peak, Math.hypot(t.re[i], t.im[i]))
+    expect(maxAbsDiff(t.re, flipped.radiators[1].re.map((x) => -x)) / peak).toBeLessThan(0.01)
+  })
+
+  it('TWO_WAY_SEALED 예제: freeSpace + 배플 회절은 배플 스텝 (저역이 낮음, 보정 안 함)', () => {
+    // 폭 0.2 m 배플: 저주파 극한 4π (−6 dB). 얇은 모서리 모델이라 전이가 경험식 115/W ≈ 575 Hz 보다 낮아
+    // 200 Hz 에서는 아직 −6 dB 에 다 이르지 않는다 (측정 ≈ −4.3 dB) → 3~6.1 dB 범위.
+    const f = logFrequencies(200, 15000, 24)
+    const half = simulateScene(TWO_WAY_SEALED, f, air)
+    const free = simulateScene(TWO_WAY_SEALED, f, air, { space: 'freeSpace', diffraction: true })
+    expect(half.splDb[0] - free.splDb[0]).toBeGreaterThan(3)
+    expect(half.splDb[0] - free.splDb[0]).toBeLessThan(6.1)
+    expect(spread(free.splDb)).toBeGreaterThan(spread(half.splDb))
   })
 })
 

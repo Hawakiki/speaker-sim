@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { splitFull } from '../../ui/help/helpText'
-import { ACTION_KEYS, EDITOR_HELP, type EditorHelpKey } from './editorHelpText'
+import { ACTION_KEYS, EDITOR_HELP, GRAPH_KEYS, type EditorHelpKey } from './editorHelpText'
 
 /*
  * 에디터용 설명 토글팁. src/ui/help/HelpTip.tsx 와 같은 동작·CSS 클래스 (그 컴포넌트는 HelpKey 만 받아서 따로 둠).
@@ -93,6 +93,7 @@ function useEditorHelpTip(topic: EditorHelpKey): EditorHelpParts {
   )
 
   const action = (ACTION_KEYS as readonly EditorHelpKey[]).includes(topic)
+  const graph = (GRAPH_KEYS as readonly EditorHelpKey[]).includes(topic)
   const { ko, en } = splitFull(entry.full)
   const panel = (
     <div id={panelId} className="helptip-slot" role="status">
@@ -109,10 +110,10 @@ function useEditorHelpTip(topic: EditorHelpKey): EditorHelpParts {
           </p>
           <p>{entry.plain}</p>
           <p>
-            <strong>{action ? '쓰면' : '값이 바뀌면'}</strong> {entry.effect}
+            <strong>{action ? '쓰면' : graph ? '읽는 법' : '값이 바뀌면'}</strong> {entry.effect}
           </p>
           <p>
-            <strong>{action ? '참고' : '흔한 값'}</strong> {entry.typical}
+            <strong>{action || graph ? '참고' : '흔한 값'}</strong> {entry.typical}
           </p>
           <button
             type="button"

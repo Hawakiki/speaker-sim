@@ -12,6 +12,12 @@ export interface ChartSeries {
   /** 범례·끝 라벨 이름 (시리즈가 2개 이상일 때 표시) */
   readonly label: string
   readonly values: Float64Array
+  /** React key (없으면 label). 라벨이 겹칠 수 있을 때 */
+  readonly key?: string
+  /** 선 색 (CSS 색, var(--x) 가능). 없으면 고정 순서 series-1, series-2 클래스 */
+  readonly color?: string
+  /** 굵은 선 (합계 등) */
+  readonly strong?: boolean
 }
 
 interface Props {
@@ -27,6 +33,10 @@ interface Props {
   height?: number
   /** 제목 옆 설명 버튼 (카드는 제목 아래에 펼침) */
   helpTopic?: HelpKey
+  /** helpTopic 대신 바깥에서 만든 설명 버튼·카드 */
+  help?: { readonly button: ReactNode; readonly panel: ReactNode }
+  /** 시리즈 ≥ 2 일 때 오른쪽 끝 직접 라벨 (기본 true) */
+  endLabels?: boolean
 }
 
 const M = { l: 44, r: 14, t: 10, b: 24 }
@@ -47,6 +57,8 @@ export function FrequencyChart({
   references = [],
   height = 190,
   helpTopic,
+  help,
+  endLabels: showEndLabels = true,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(480)
@@ -61,7 +73,8 @@ export function FrequencyChart({
   }, [])
 
   const multi = series.length > 1
-  const mr = M.r + (multi ? END_LABEL_W : 0)
+  const labelled = multi && showEndLabels
+  const mr = M.r + (labelled ? END_LABEL_W : 0)
   const fMin = freqs[0]
   const fMax = freqs[freqs.length - 1]
   const pw = Math.max(10, width - M.l - mr)
@@ -85,16 +98,16 @@ export function FrequencyChart({
 
   // 끝 직접 라벨: 마지막 값 위치, 겹치면 아래로 밀고 플롯 안으로 끼움
   const endLabels = useMemo(() => {
-    if (!multi) return []
+    if (!labelled) return []
     const clamp = (v: number) => Math.min(M.t + ph, Math.max(M.t, v))
     const items = series
-      .map((s, i) => ({ i, label: s.label, y: clamp(M.t + (1 - (s.values[s.values.length - 1] - d0) / (d1 - d0)) * ph) }))
+      .map((s, i) => ({ i, key: s.key ?? s.label, label: s.label, color: s.color, y: clamp(M.t + (1 - (s.values[s.values.length - 1] - d0) / (d1 - d0)) * ph) }))
       .sort((a, b) => a.y - b.y)
     for (let k = 1; k < items.length; k++) items[k].y = Math.max(items[k].y, items[k - 1].y + LABEL_GAP)
     const over = items.length ? items[items.length - 1].y - (M.t + ph) : 0
     if (over > 0) for (const it of items) it.y -= over
     return items
-  }, [multi, series, d0, d1, ph])
+  }, [labelled, series, d0, d1, ph])
 
   const yTicks = niceTicks(d0, d1, 5)
   const yStep = yTicks.length > 1 ? yTicks[1] - yTicks[0] : 1
@@ -140,7 +153,12 @@ export function FrequencyChart({
 
   return (
     <figure className="chart">
-      {helpTopic ? (
+      {help ? (
+        <>
+          {caption(help.button)}
+          {help.panel}
+        </>
+      ) : helpTopic ? (
         <HelpTip topic={helpTopic}>
           {({ button, panel }) => (
             <>
@@ -155,9 +173,9 @@ export function FrequencyChart({
       {multi && (
         <ul className="chart-legend" aria-hidden="true">
           {series.map((s, i) => (
-            <li key={s.label}>
+            <li key={s.key ?? s.label}>
               <svg width="16" height="8" className={`swatch series-${i + 1}`}>
-                <line x1="1" x2="15" y1="4" y2="4" />
+                <line x1="1" x2="15" y1="4" y2="4" style={s.color ? { stroke: s.color } : undefined} />
               </svg>
               {s.label}
             </li>
@@ -218,12 +236,18 @@ export function FrequencyChart({
           )}
 
           {paths.map((d, i) => (
-            <path key={series[i].label} className={`series series-${i + 1}`} d={d} clipPath={`url(#${clipId})`} />
+            <path
+              key={series[i].key ?? series[i].label}
+              className={`series series-${i + 1}${series[i].strong ? ' series-strong' : ''}`}
+              style={series[i].color ? { stroke: series[i].color } : undefined}
+              d={d}
+              clipPath={`url(#${clipId})`}
+            />
           ))}
 
           {endLabels.map((l) => (
-            <g key={l.label} className="end-label">
-              <line className={`series series-${l.i + 1}`} x1={M.l + pw + 4} x2={M.l + pw + 12} y1={l.y} y2={l.y} />
+            <g key={l.key} className="end-label">
+              <line className={`series series-${l.i + 1}`} style={l.color ? { stroke: l.color } : undefined} x1={M.l + pw + 4} x2={M.l + pw + 12} y1={l.y} y2={l.y} />
               <text className="end-label-text" x={M.l + pw + 15} y={l.y} dy="0.32em">
                 {l.label}
               </text>
@@ -236,7 +260,11 @@ export function FrequencyChart({
               {series.map((s, i) => {
                 const v = s.values[hoverIndex]
                 return v >= d0 && v <= d1 ? (
-                  <circle key={s.label} className={`marker series-${i + 1}`} cx={x(freqs[hoverIndex])} cy={y(v)} r={4} />
+                  <circle
+                    key={s.key ?? s.label}
+                    className={`marker series-${i + 1}`}
+                    style={s.color ? { fill: s.color } : undefined}
+                    cx={x(freqs[hoverIndex])} cy={y(v)} r={4} />
                 ) : null
               })}
             </g>

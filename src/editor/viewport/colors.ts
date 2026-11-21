@@ -18,6 +18,8 @@ export interface EditorColors {
   readonly handleHover: string
   readonly gridCell: string
   readonly gridSection: string
+  /** 청취 위치 표시 */
+  readonly listener: string
 }
 
 const VARS: Readonly<Record<keyof EditorColors, string>> = {
@@ -36,6 +38,7 @@ const VARS: Readonly<Record<keyof EditorColors, string>> = {
   handleHover: '--ed-handle-hover',
   gridCell: '--ed-grid-cell',
   gridSection: '--ed-grid-section',
+  listener: '--ed-listener',
 }
 
 /** CSS 변수가 아직 없을 때 쓰는 값 (editor.css 다크 값과 같음) */
@@ -55,6 +58,7 @@ const FALLBACK: EditorColors = {
   handleHover: '#79b0ff',
   gridCell: '#2c2c2a',
   gridSection: '#45443f',
+  listener: '#e8e6df',
 }
 
 function read(el: Element | null): EditorColors {

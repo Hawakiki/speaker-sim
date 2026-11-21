@@ -23,16 +23,46 @@ import {
   uniqueId,
   updateDivider,
 } from './ops'
+import { createDraftStore } from './draft'
+import { CrossoverPanel } from './panels/CrossoverPanel'
 import { InfoBar } from './panels/InfoBar'
 import { Inspector } from './panels/Inspector'
 import { LibraryPanel } from './panels/LibraryPanel'
 import { ObjectList } from './panels/ObjectList'
+import { DrivePanel, ListeningPanel } from './panels/SetupPanels'
 import { exportScene, importSceneJson, loadAutosave, saveAutosave } from './persist'
 import type { PickHit } from './pick'
 import { useLatest } from './useLatest'
-import { EditorViewport } from './viewport/EditorViewport'
+import type { SpaceMode } from './response/compute'
+import { ResponsePanel } from './response/ResponsePanel'
+import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
 
 type Status = { readonly text: string; readonly error: boolean } | null
+
+/** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
+const SPACE_KEY = 'speaker-sim:editor:space:v1'
+
+function initialSpace(): SpaceMode {
+  try {
+    return window.localStorage.getItem(SPACE_KEY) === 'freeSpaceDiffraction' ? 'freeSpaceDiffraction' : 'halfSpace'
+  } catch {
+    return 'halfSpace'
+  }
+}
+
+type Tab = 'selection' | 'listening' | 'drive' | 'crossover'
+const TABS: readonly { readonly id: Tab; readonly label: string }[] = [
+  { id: 'selection', label: '선택' },
+  { id: 'listening', label: '청취·공간' },
+  { id: 'drive', label: '앰프' },
+  { id: 'crossover', label: '크로스오버' },
+]
+
+const CAMERA_VIEWS: readonly { readonly name: CameraViewName; readonly label: string }[] = [
+  { name: 'iso', label: '비스듬히' },
+  { name: 'front', label: '앞' },
+  { name: 'below', label: '아래' },
+]
 
 function initialScene(): SpeakerScene {
   try {
@@ -56,6 +86,18 @@ export default function Editor() {
   const [fitToken, setFitToken] = useState(0)
   const [fitAllToken, setFitAllToken] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
+  const [draftStore] = useState(createDraftStore)
+  const [space, setSpaceState] = useState<SpaceMode>(initialSpace)
+  const [tab, setTab] = useState<Tab>('selection')
+  const [cameraView, setCameraView] = useState<{ name: CameraViewName; token: number }>({ name: 'iso', token: 0 })
+  const setSpace = (v: SpaceMode) => {
+    setSpaceState(v)
+    try {
+      window.localStorage.setItem(SPACE_KEY, v)
+    } catch {
+      // 저장소 없음
+    }
+  }
 
   /** 연산 적용 → 히스토리 1건. 실패하면 상태 줄에 알리고 다시 던짐 */
   const apply = useCallback(
@@ -79,7 +121,11 @@ export default function Editor() {
     setStatus({ text: label, error: false })
   }, [])
 
-  const select = useCallback((sel: Selection) => setSelection(sel), [])
+  // 무언가를 고르면 선택 탭으로 (인스펙터가 보이게)
+  const select = useCallback((sel: Selection) => {
+    setSelection(sel)
+    if (sel) setTab('selection')
+  }, [])
 
   // 자동 저장 (0.4 s 디바운스)
   useEffect(() => {
@@ -389,6 +435,23 @@ export default function Editor() {
             </span>
           )}
         </EditorHelpTip>
+        <EditorHelpTip topic="cameraView">
+          {(h) => (
+            <span className="ed-tool" role="group" aria-label="카메라">
+              {CAMERA_VIEWS.map((v) => (
+                <button
+                  key={v.name}
+                  type="button"
+                  onClick={() => setCameraView((c) => ({ name: v.name, token: c.token + 1 }))}
+                >
+                  {v.label}
+                </button>
+              ))}
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
         <p className={status?.error ? 'ed-status ed-status-error' : 'ed-status'} role="status" aria-live="polite">
           {status?.text ?? ''}
         </p>
@@ -411,6 +474,8 @@ export default function Editor() {
           onCommit={commitScene}
           onDropItem={onDropItem}
           dragMime={DRAG_MIME}
+          onDraft={draftStore.set}
+          cameraView={cameraView}
         />
         <p className="ed-keys" id="ed-keys">
           <kbd>←→↑↓</kbd> 선택 이동 (5 mm, <kbd>Shift</kbd> 50 mm) · <kbd>PageUp/Down</kbd> 상자 높이 · <kbd>F</kbd> 맞춤 ·{' '}
@@ -419,7 +484,51 @@ export default function Editor() {
       </main>
 
       <aside className="ed-right">
-        <Inspector scene={scene} selection={selection} apply={apply} onSelect={select} />
+        <div className="ed-tabs" role="tablist" aria-label="오른쪽 패널">
+          {TABS.map((t, i) => (
+            <button
+              key={t.id}
+              id={`ed-tab-${t.id}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              aria-controls="ed-tabpanel"
+              tabIndex={tab === t.id ? 0 : -1}
+              onClick={() => setTab(t.id)}
+              onKeyDown={(e) => {
+                const k = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+                if (!k) return
+                e.preventDefault()
+                const next = TABS[(i + k + TABS.length) % TABS.length]
+                setTab(next.id)
+                document.getElementById(`ed-tab-${next.id}`)?.focus()
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div id="ed-tabpanel" role="tabpanel" aria-labelledby={`ed-tab-${tab}`}>
+          {tab === 'selection' && <Inspector scene={scene} selection={selection} apply={apply} onSelect={select} />}
+          {tab === 'listening' && (
+            <section className="ed-panel">
+              <h2>청취 · 공간</h2>
+              <ListeningPanel scene={scene} apply={apply} space={space} onSpace={setSpace} />
+            </section>
+          )}
+          {tab === 'drive' && (
+            <section className="ed-panel">
+              <h2>앰프 · 케이블</h2>
+              <DrivePanel scene={scene} apply={apply} />
+            </section>
+          )}
+          {tab === 'crossover' && (
+            <section className="ed-panel">
+              <h2>크로스오버</h2>
+              <CrossoverPanel scene={scene} apply={apply} />
+            </section>
+          )}
+        </div>
         {importErrors && (
           <section className="ed-panel ed-import-errors" aria-labelledby="ed-import-title">
             <h2 id="ed-import-title">가져오기 실패 이유</h2>
@@ -433,6 +542,10 @@ export default function Editor() {
             </button>
           </section>
         )}
+      </aside>
+
+      <aside className="ed-resp">
+        <ResponsePanel scene={scene} draft={draftStore} space={space} />
       </aside>
 
       <footer className="ed-bottom">
