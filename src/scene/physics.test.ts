@@ -6,10 +6,19 @@ import { logFrequencies } from '../sim/sweep'
 import { simulateClosedBox } from '../sim/systems/closedBox'
 import { prTuningFrequency, simulatePassiveRadiator } from '../sim/systems/passiveRadiator'
 import { PORT_END_CORRECTION, portArea, portTuningFrequency, simulateVented } from '../sim/systems/vented'
-import { BANDPASS_4TH, DOWNFIRING_SUB, DRIVER_LIBRARY, ISOBARIC_TUNNEL_SUB, TWO_WAY_SEALED } from './examples'
+import {
+  BANDPASS_4TH,
+  DOWNFIRING_SUB,
+  DRIVER_LIBRARY,
+  HIDDEN_WOOFER_COAX,
+  HIDDEN_WOOFER_DESIGN,
+  ISOBARIC_TUNNEL_SUB,
+  TWO_WAY_SEALED,
+} from './examples'
 import { add, chamberVolume, geometryIssues, mountPose, scale } from './geometry'
-import { buildSceneCircuit, sceneDriver, simulateScene } from './physics'
-import type { Connector, DriverConnector, DriverModel, SpeakerScene, Vec3 } from './types'
+import { Complex } from '../sim/complex'
+import { buildSceneCircuit, HF_WAY_SUFFIX, hfWayId, sceneDriver, simulateScene, type SceneResponse } from './physics'
+import type { AmpChannel, Connector, DriverConnector, DriverModel, SpeakerScene, Vec3 } from './types'
 import { validateSceneRefs } from './validate'
 
 const MDF = 0.018
@@ -781,6 +790,391 @@ describe('출력 · 성능', () => {
     const { circuit } = buildSceneCircuit(THREE_WAY, air)
     console.info(`[perf] 3웨이+포트2: ${f.length} 점, 미지수 ${circuit.size}, ${ms.toFixed(1)} ms/스윕`)
     // 목표 100 ms. CI 기계 편차를 감안해 실패 기준은 넉넉히
+    expect(ms).toBeLessThan(300)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 8. 뒤 밀폐 (sealedRear)
+// ---------------------------------------------------------------------------
+
+describe('뒤 밀폐 (sealedRear)', () => {
+  const tw = (sealedRear: boolean): DriverModel => ({ ...model('tw25'), id: 'tw', sealedRear })
+  /** 2웨이 상자: 우퍼는 앰프 직결, 트위터는 1 GΩ 로만 접지 (사실상 개방 → 전기 제동 없음) */
+  const shared = (sealedRear: boolean): SpeakerScene => ({
+    ...TWO_WAY_SEALED,
+    connectors: TWO_WAY_SEALED.connectors.map((c) =>
+      c.kind !== 'driver' ? c : c.id === 'woofer' ? { ...c, terminals: { plus: 'amp', minus: 'gnd' } } : { ...c, modelId: 'tw' },
+    ),
+    network: { ampNode: 'amp', parts: [{ id: 'Rt', kind: 'R', a: 't+', b: 'gnd', ohms: 1e9 }] },
+    driverModels: [model('pb165'), tw(sealedRear)],
+  })
+
+  it('같은 챔버: 열린 뒤면 저역에서 트위터가 상자 압력에 밀림 (편심 = p·Sd·Cms ±1%), 밀폐면 0', () => {
+    // 정적 극한: 상자 압력 p 가 뒷면을 밀면 힘 p·Sd, 서스펜션 강성 1/Cms → x = p·Sd·Cms.
+    // 20 Hz 는 트위터 Fs (650 Hz) 의 1/32 → 동적 보정 1/(1 − (f/Fs)²) ≈ 1.001, 전기는 개방이라 제동 없음 → ±1%
+    const w = 2 * Math.PI * 20
+    for (const sealed of [false, true]) {
+      const s = shared(sealed)
+      expectValid(s)
+      const { circuit, probes } = buildSceneCircuit(s, air)
+      const sol = circuit.solve(w)
+      const p = sol.voltage('ch:main').abs()
+      const tProbe = probes.drivers.find((d) => d.id === 'tweeter')!
+      const x = sol.current(tProbe.cone).abs() / w
+      const d = sceneDriver(s, driverOf(s, 'tweeter'), air)
+      const xStatic = p * d.Sd * d.Cms
+      if (sealed) expect(x / xStatic).toBeLessThan(1e-9)
+      else expect(Math.abs(x / xStatic - 1)).toBeLessThan(0.01)
+    }
+  })
+
+  it('우퍼 응답은 거의 그대로 (트위터 컴플라이언스 Cms·Sd² ≈ 박스의 0.2 %) — 우퍼 방사 10–200 Hz 차 < 0.02 dB', () => {
+    const f = logFrequencies(10, 200, 24)
+    const a = simulateScene(shared(false), f, air)
+    const b = simulateScene(shared(true), f, air)
+    expect(maxAbsDiff(a.radiators[0].splDb, b.radiators[0].splDb)).toBeLessThan(0.02)
+    // 밀폐면 방사체 목록은 같고 (트위터 앞면은 바깥), 뒷면은 어디로도 방사하지 않음
+    expect(b.radiators.map((r) => `${r.wayId}:${r.side}`)).toEqual(['woofer:A', 'tweeter:A'])
+  })
+
+  /** 밀폐 트위터 하나 (Le = 0) 를 상자에 단 장면. 상자 깊이만 바꿔 본다 */
+  const lone = (depth: number): SpeakerScene => {
+    const m: DriverModel = { ...tw(true), ts: { ...tw(true).ts, Le: 0 } }
+    const t = driverOf(TWO_WAY_SEALED, 'tweeter')
+    return {
+      ...TWO_WAY_SEALED,
+      enclosures: [{ ...TWO_WAY_SEALED.enclosures[0], size: [0.2, 0.34, depth] }],
+      connectors: [{ ...t, modelId: 'tw', terminals: { plus: 'amp', minus: 'gnd' } }],
+      network: { ampNode: 'amp', parts: [] },
+      driverModels: [m],
+    }
+  }
+
+  it('밀폐 유닛 응답은 상자 부피와 무관 (앞면 위치가 같게 상자를 뒤로만 늘림, 1e-9 dB)', () => {
+    const a0 = lone(0.24)
+    const b0 = lone(0.5)
+    // 상자 중심을 옮겨 앞면 z 를 맞춤 → 청취점까지 거리 같음
+    const b: SpeakerScene = { ...b0, enclosures: [{ ...b0.enclosures[0], position: [0, 0.17, 0.12 - 0.25] }] }
+    expectValid(a0)
+    expectValid(b)
+    const ra = simulateScene(a0, F, air)
+    const rb = simulateScene(b, F, air)
+    expect(maxAbsDiff(ra.splDb, rb.splDb)).toBeLessThan(1e-9)
+    expect(maxAbsDiff(ra.impedanceMag, rb.impedanceMag)).toBeLessThan(1e-9)
+  })
+
+  it('반공간에서 T/S 재현: 임피던스 최대 = Fs (±0.5 %), |Z|max = Re + Bl²/Rms (±1 %) — 총 질량 Mms·손실 Qms 유지', () => {
+    // 뒤 = Mab + Fs 에서의 방사 저항, 앞 = 피스톤 방사 → Fs 에서 질량·저항이 무한 배플 양면 방사와 같다.
+    // 남는 차이: 앞면 방사 리액턴스가 ka ≈ 0.19 에서 저주파 질량식과 조금 다름 (< 0.1 %) → 여유 있게 ±0.5 %, ±1 %
+    const f = logFrequencies(400, 1000, 960)
+    const s = lone(0.24)
+    const r = simulateScene(s, f, air)
+    let k = 0
+    for (let i = 0; i < f.length; i++) if (r.impedanceMag[i] > r.impedanceMag[k]) k = i
+    const d = sceneDriver(s, driverOf(s, 'tweeter'), air)
+    expect(Math.abs(f[k] / model('tw25').ts.Fs - 1)).toBeLessThan(0.005)
+    expect(Math.abs(r.impedanceMag[k] / (d.Re + (d.Bl * d.Bl) / d.Rms) - 1)).toBeLessThan(0.01)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 9. 동축 유닛
+// ---------------------------------------------------------------------------
+
+describe('동축 유닛 (coaxial)', () => {
+  const cx = model('cx110')
+  const coaxScene = (reversed = false): SpeakerScene => ({
+    version: 1,
+    name: '동축 단독',
+    enclosures: [
+      { id: 'box', name: 'box', size: [0.2, 0.3, 0.25], position: [0, 0.15, 0], yawDeg: 0, wall: MDF, dividers: [] },
+    ],
+    chambers: [{ id: 'main', enclosureId: 'box', cell: 0 }],
+    connectors: [
+      {
+        id: 'cx',
+        name: 'cx',
+        kind: 'driver',
+        modelId: 'cx110',
+        mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0, 0.03] },
+        sideA: { kind: 'outside' },
+        sideB: { kind: 'chamber', chamberId: 'main' },
+        reversed,
+        terminals: { plus: 'lf', minus: 'gnd' },
+        hfTerminals: { plus: 'hf', minus: 'gnd' },
+      },
+    ],
+    network: {
+      ampNode: 'amp',
+      parts: [
+        { id: 'Rl', kind: 'R', a: 'amp', b: 'lf', ohms: 1 },
+        { id: 'Rh', kind: 'R', a: 'amp', b: 'hf', ohms: 2 },
+      ],
+    },
+    // 공통 소스 저항이 두 웨이를 잇지 않게 거의 0 Ω (DF 1e15 → 8e-15 Ω)
+    drive: { ...IDEAL, amplifier: { dampingFactor: 1e15 } },
+    listening: { position: [0, 0.18, 1.2] },
+    driverModels: [cx],
+  })
+
+  it('웨이 id 규칙: LF = 연결체 id, HF = id + "#hf" — 방사체·드라이버 응답 모두', () => {
+    const s = coaxScene()
+    expectValid(s)
+    const r = simulateScene(s, F, air)
+    expect(r.radiators.map((x) => [x.connectorId, x.wayId, x.side])).toEqual([
+      ['cx', 'cx', 'A'],
+      ['cx', hfWayId('cx'), 'A'],
+    ])
+    expect(hfWayId('cx')).toBe(`cx${HF_WAY_SUFFIX}`)
+    expect(Object.keys(r.drivers).sort()).toEqual(['cx', 'cx#hf'])
+  })
+
+  it('HF 음향 중심 = 장착점에서 법선 반대로 coaxial.acousticCenterDepth (reversed 면 법선 쪽)', () => {
+    for (const rev of [false, true]) {
+      const s = coaxScene(rev)
+      const pose = mountPose(s, s.connectors[0])
+      const rads = buildSceneCircuit(s, air).probes.radiators
+      const sign = rev ? 1 : -1
+      const expHf = add(pose.position, scale(pose.normal, sign * cx.coaxial!.acousticCenterDepth))
+      const expLf = add(pose.position, scale(pose.normal, sign * cx.geometry.acousticCenterDepth))
+      const hf = rads.find((x) => x.wayId === hfWayId('cx'))
+      const lf = rads.find((x) => (x.wayId ?? x.connectorId) === 'cx')
+      // reversed: 진동판 앞이 B면 (챔버) → 두 웨이 모두 챔버로 방사, 바깥 방사체 없음
+      if (rev) {
+        expect(rads).toEqual([])
+        continue
+      }
+      hf!.position.forEach((x, i) => expect(x).toBeCloseTo(expHf[i], 12))
+      lf!.position.forEach((x, i) => expect(x).toBeCloseTo(expLf[i], 12))
+    }
+  })
+
+  it('HF == 같은 T/S·같은 자리의 단독 밀폐 드라이버, LF == coaxial 을 뺀 모델 (서로 결합 없음, 1e-9)', () => {
+    const s = coaxScene()
+    const r = simulateScene(s, F, air)
+    const base = s.connectors[0] as DriverConnector
+    const { coaxial: hfSection, ...lfModel } = cx
+    // HF 만: coaxial T/S 를 같은 자리에 둔 밀폐 모델 (음향 중심 깊이 = HF 값)
+    const hfOnly: DriverModel = {
+      ...lfModel,
+      id: 'hfOnly',
+      ts: hfSection!.ts,
+      geometry: { ...cx.geometry, acousticCenterDepth: hfSection!.acousticCenterDepth },
+      sealedRear: true,
+    }
+    const { hfTerminals: _h, ...plain } = base
+    const sh: SpeakerScene = {
+      ...s,
+      connectors: [{ ...plain, modelId: 'hfOnly', terminals: { plus: 'hf', minus: 'gnd' } }],
+      driverModels: [hfOnly],
+    }
+    const sl: SpeakerScene = { ...s, connectors: [{ ...plain, modelId: 'lfOnly' }], driverModels: [{ ...lfModel, id: 'lfOnly' }] }
+    expectValid(sh)
+    expectValid(sl)
+    const rh = simulateScene(sh, F, air)
+    const rl = simulateScene(sl, F, air)
+    // 위상 기준 거리 d_ref (가장 가까운 방사체) 가 장면마다 달라 크기·편심으로 비교
+    expect(maxAbsDiff(r.radiators[1].splDb, rh.radiators[0].splDb)).toBeLessThan(1e-9)
+    expect(maxAbsDiff(r.radiators[0].splDb, rl.radiators[0].splDb)).toBeLessThan(1e-9)
+    expect(maxAbsDiff(r.drivers['cx#hf'].excursionPeak, rh.drivers.cx.excursionPeak)).toBeLessThan(1e-15)
+    // 입력 어드미턴스 = 두 단독 장면 어드미턴스의 합 (복소)
+    for (let i = 0; i < F.length; i++) {
+      const y = Complex.polar(1 / rl.impedanceMag[i], -rl.impedancePhase[i]).add(
+        Complex.polar(1 / rh.impedanceMag[i], -rh.impedancePhase[i]),
+      )
+      expect(r.impedanceMag[i] * y.abs()).toBeCloseTo(1, 9)
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 10. 액티브 채널
+// ---------------------------------------------------------------------------
+
+describe('액티브 채널 (network.channels)', () => {
+  const R = 8
+  /** 연결체 없이 채널 → 저항 부하만 있는 장면 */
+  const resistive = (channels: readonly AmpChannel[]): SpeakerScene => ({
+    version: 1,
+    name: '저항 부하',
+    enclosures: [],
+    chambers: [],
+    connectors: [],
+    network: {
+      ampNode: 'amp',
+      parts: channels.map((ch) => ({ id: `R_${ch.id}`, kind: 'R' as const, a: ch.node, b: 'gnd', ohms: R })),
+      channels,
+    },
+    drive: IDEAL,
+    listening: { position: [0, 0, 1] },
+    driverModels: [],
+  })
+  const ch = (id: string, extra: Partial<AmpChannel> = {}): AmpChannel => ({
+    id,
+    name: id,
+    node: `${id}+`,
+    dsp: [],
+    gainDb: 0,
+    delay: 0,
+    invert: false,
+    ...extra,
+  })
+  const out = (r: SceneResponse, id: string, i: number) =>
+    Complex.polar(r.channels[id].outputVoltage[i], r.channels[id].outputPhase[i])
+
+  it('저항 부하 LR4 LP + HP 합 평탄 (±0.01 dB) — LR4 는 전역 통과, 소스 저항 8 Ω/1e6 분압은 1e-5 dB', () => {
+    const s = resistive([
+      ch('lo', { dsp: [{ kind: 'lowpass', alignment: 'linkwitz-riley', order: 4, freq: 1200 }] }),
+      ch('hi', { dsp: [{ kind: 'highpass', alignment: 'linkwitz-riley', order: 4, freq: 1200 }] }),
+    ])
+    expect(validateSceneRefs(s)).toEqual([])
+    const r = simulateScene(s, F, air)
+    for (let i = 0; i < F.length; i++) {
+      const sum = out(r, 'lo', i).add(out(r, 'hi', i)).abs()
+      expect(Math.abs(20 * Math.log10(sum / 2.83))).toBeLessThan(0.01)
+    }
+    // 채널 부하 임피던스 = R, 응답 impedanceMag 는 첫 채널 값
+    for (let i = 0; i < F.length; i += 10) {
+      expect(r.channels.hi.impedanceMag[i] / R).toBeCloseTo(1, 9)
+      expect(r.impedanceMag[i]).toBe(r.channels.lo.impedanceMag[i])
+    }
+  })
+
+  it('지연 τ → 출력 위상 −ωτ, 극성 반전 → 부호 반전, 게인 dB, peak EQ 중심 = gainDb', () => {
+    const tau = 0.25e-3
+    const s = resistive([
+      ch('d', { delay: tau }),
+      ch('inv', { invert: true, gainDb: -3 }),
+      ch('eq', { dsp: [{ kind: 'peak', freq: 1000, gainDb: 4, q: 3 }] }),
+    ])
+    const f = new Float64Array([100, 1000, 3000])
+    const r = simulateScene(s, f, air)
+    // 소스 저항 R/1e6 분압 → 크기 k 배, 위상 그대로
+    const k = R / (R + amplifierOutputResistance(1e6))
+    for (let i = 0; i < f.length; i++) {
+      const w = 2 * Math.PI * f[i]
+      expect(out(r, 'd', i).sub(Complex.polar(2.83 * k, -w * tau)).abs()).toBeLessThan(1e-12)
+      expect(out(r, 'inv', i).sub(new Complex(-2.83 * k * 10 ** (-3 / 20))).abs()).toBeLessThan(1e-12)
+    }
+    expect(20 * Math.log10(r.channels.eq.outputVoltage[1] / (2.83 * k))).toBeCloseTo(4, 9)
+  })
+
+  it('채널이 있으면 ampNode 소스는 없음 (ampNode 에 단 소자는 전압 0)', () => {
+    const base = resistive([ch('a')])
+    const s: SpeakerScene = {
+      ...base,
+      network: { ...base.network, parts: [...base.network.parts, { id: 'Rx', kind: 'R', a: 'amp', b: 'gnd', ohms: 4 }] },
+    }
+    const { circuit, probes } = buildSceneCircuit(s, air)
+    expect(probes.channels.map((c) => c.id)).toEqual(['a'])
+    const sol = circuit.solve(2 * Math.PI * 1000)
+    expect(sol.voltage('net:amp').abs()).toBe(0)
+    expect(() => sol.voltage('amp:src')).toThrow()
+  })
+
+  it('DSP 없는 채널 1개 == 패시브 ampNode 구동 (SPL·임피던스 1e-9)', () => {
+    const active: SpeakerScene = { ...SEALED, network: { ampNode: 'amp', parts: [], channels: [ch('m', { node: 'amp' })] } }
+    expect(validateSceneRefs(active)).toEqual([])
+    const a = simulateScene(SEALED, F, air)
+    const b = simulateScene(active, F, air)
+    expect(maxAbsDiff(a.splDb, b.splDb)).toBeLessThan(1e-9)
+    expect(maxAbsDiff(a.impedanceMag, b.impedanceMag)).toBeLessThan(1e-9)
+    expect(maxAbsDiff(a.impedanceMag, b.channels.m.impedanceMag)).toBeLessThan(1e-9)
+    expect(a.channels).toEqual({})
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 11. 숨은 우퍼 동축 모니터 (HIDDEN_WOOFER_COAX)
+// ---------------------------------------------------------------------------
+
+describe('숨은 우퍼 동축 모니터 (HIDDEN_WOOFER_COAX)', () => {
+  const S = HIDDEN_WOOFER_COAX
+  const spread = (y: Float64Array) => Math.max(...y) - Math.min(...y)
+
+  it('형상·참조 문제 없음, 방사체 = 동축 LF·HF + 슬롯 (우퍼는 슬롯 칸에 갇힘)', () => {
+    expectValid(S)
+    const r = simulateScene(S, F, air)
+    expect(r.radiators.map((x) => x.wayId)).toEqual(['coax', hfWayId('coax'), 'slotPort'])
+    expect(Object.keys(r.channels)).toEqual(['chW', 'chL', 'chH'])
+  })
+
+  it('슬롯 칸 + 슬롯 = 음향 로우패스: |U_slot / ΣU_cone| = 1/|1 − (f/fh)²| (fh = portTuningFrequency)', () => {
+    // 슬롯 칸 컴플라이언스 Ca 와 슬롯 질량 Ma (사각 피스톤 끝단 보정) 의 2차 로우패스.
+    // 남는 차이: 누설 QL 7·방사 저항 (공진 근처만), 바깥 끝 방사 리액턴스의 주파수 의존 → fh/2 이하 ±1%, 2–4 fh ±3%
+    const fh = portTuningFrequency(chamberVolume(S, 'slot'), { shape: 'rect', ...HIDDEN_WOOFER_DESIGN.slot, length: MDF }, air)
+    expect(fh).toBeGreaterThan(200)
+    expect(fh).toBeLessThan(330)
+    const { circuit, probes } = buildSceneCircuit(S, air)
+    const Sd = model('lw130').ts.Sd
+    for (const [x, tol] of [[0.1, 0.01], [0.2, 0.01], [0.5, 0.01], [2, 0.03], [3, 0.03], [4, 0.03]] as const) {
+      const sol = circuit.solve(2 * Math.PI * x * fh)
+      let u = new Complex(0)
+      for (const d of probes.drivers) if (d.id.startsWith('woofer')) u = u.add(sol.current(d.cone))
+      const ratio = sol.current(probes.ports[0].branch).abs() / (u.abs() * Sd)
+      expect(Math.abs(ratio * Math.abs(1 - x * x) - 1)).toBeLessThan(tol)
+    }
+  })
+
+  it('반공간 축상 1 m: 50 Hz–15 kHz 최대−최소 < 1.5 dB (설계 목표 ±2 dB, 측정 ≈ 0.8 dB)', () => {
+    const f = logFrequencies(50, 15000, 24)
+    const r = simulateScene(S, f, air)
+    expect(spread(r.splDb)).toBeLessThan(1.5)
+  })
+
+  it('두 교차점 (≈ 170 Hz, ≈ 3.3 kHz) 에서 두 웨이 크기가 같고 합이 각 웨이보다 +5 dB 이상 (같은 쪽 위상)', () => {
+    // 위상차가 0 이면 +6.02 dB, ±45° 면 +5.3 dB. 측정 ≈ −44° (우퍼↔LF), −31° (LF↔HF) → +5.4·+5.5 dB
+    const f = logFrequencies(60, 10000, 96)
+    const r = simulateScene(S, f, air)
+    const [lf, hf, slot] = r.radiators
+    const cross = (a: typeof lf, b: typeof lf, lo: number, hi: number) => {
+      let k = -1
+      for (let i = 0; i < f.length; i++)
+        if (f[i] > lo && f[i] < hi && (k < 0 || Math.abs(a.splDb[i] - b.splDb[i]) < Math.abs(a.splDb[k] - b.splDb[k]))) k = i
+      return k
+    }
+    const k1 = cross(slot, lf, 100, 400)
+    const k2 = cross(hf, lf, 1500, 6000)
+    expect(f[k1]).toBeGreaterThan(140)
+    expect(f[k1]).toBeLessThan(210)
+    expect(f[k2]).toBeGreaterThan(2800)
+    expect(f[k2]).toBeLessThan(3900)
+    for (const [k, w] of [[k1, slot], [k2, hf]] as const) expect(r.splDb[k] - w.splDb[k]).toBeGreaterThan(5)
+  })
+
+  it('2.83 V 에서 우퍼 편심 < Xmax/2, 동축 LF·HF 편심 < Xmax/2 (20 Hz 이상)', () => {
+    const f = logFrequencies(20, 20000, 24)
+    const r = simulateScene(S, f, air)
+    for (const [id, xmax] of [
+      ['woofer1', model('lw130').ts.Xmax],
+      ['woofer2', model('lw130').ts.Xmax],
+      ['coax', model('cx110').ts.Xmax],
+      [hfWayId('coax'), model('cx110').coaxial!.ts.Xmax],
+    ] as const)
+      expect(Math.max(...r.drivers[id].excursionPeak)).toBeLessThan(xmax / 2)
+  })
+
+  it('freeSpace + 배플 회절: 배플 스텝 (저역 4π → 최대 −6 dB) 보정이 없어 폭이 커짐 (보고값 고정)', () => {
+    // 폭 0.24 m 배플 → 저역이 ≈ 6 dB 낮아지고 가장자리 회절 리플이 더해짐 → 50 Hz–15 kHz 폭 ≈ 9.2 dB (측정)
+    const f = logFrequencies(50, 15000, 24)
+    const half = simulateScene(S, f, air)
+    const free = simulateScene(S, f, air, { space: 'freeSpace', diffraction: true })
+    expect(half.splDb[0] - free.splDb[0]).toBeGreaterThan(4.5)
+    expect(half.splDb[0] - free.splDb[0]).toBeLessThan(6.1)
+    expect(spread(free.splDb)).toBeGreaterThan(6)
+    expect(spread(free.splDb)).toBeLessThan(12)
+  })
+
+  it('1/24 옥타브 10 Hz–20 kHz 스윕 시간 (액티브 3채널, 드라이버 4웨이 + 슬롯)', () => {
+    const f = logFrequencies(10, 20000, 24)
+    simulateScene(S, f, air) // 워밍업
+    const runs = 5
+    const t0 = performance.now()
+    for (let k = 0; k < runs; k++) simulateScene(S, f, air)
+    const ms = (performance.now() - t0) / runs
+    const { circuit } = buildSceneCircuit(S, air)
+    console.info(`[perf] 숨은 우퍼 동축: ${f.length} 점, 미지수 ${circuit.size}, ${ms.toFixed(1)} ms/스윕`)
     expect(ms).toBeLessThan(300)
   })
 })
