@@ -238,6 +238,11 @@ export interface DriverModel {
   readonly sealedRear?: boolean
   /** 진동판 재질·두께 (없으면 강체 피스톤) */
   readonly material?: DiaphragmSpec
+  /**
+   * 서라운드 자체 진동 (유닛 설계 창에서 만든 유닛이 채움 — src/design). material 이 있을 때만 쓴다 (강체 피스톤이면 무시).
+   * 없으면 예전처럼 서라운드는 콘 마지막 링 강성 몫 (sim/materials SURROUND_SUSPENSION_SHARE) 뿐.
+   */
+  readonly surround?: SurroundSim
   /** 동축 유닛: 같은 장착점·같은 축에 고역 유닛(HF)이 하나 더 있음. 위 ts/geometry 는 저역 유닛(LF) */
   readonly coaxial?: CoaxialSection
   /**
@@ -252,6 +257,22 @@ export interface DriverModel {
    * — 이 값들은 src/design designDriver(design) 의 결과를 저장한 것 (손으로 고친 파일이면 어긋날 수 있고, 그때도 ts 가 이김).
    */
   readonly design?: DriverDesign
+}
+
+/**
+ * 서라운드 마디 (진동판 링 사다리에 붙는 동흡진기 꼴: 질량 + 굽힘 스프링 하나). 콘은 콘 끝 (마지막 링), 돔은 코일 테두리에 붙는다.
+ * 저주파에서는 진동판과 같이 움직이므로 mass 는 T/S Mms 에, area 는 Sd 에 이미 들어 있다 (진동판 링이 그만큼 덜 가짐).
+ * 자체 공진 √(stiffness/mass)/2π 위에서 반대 위상으로 움직여 체적속도를 깎는다 (서라운드 딥). 물리는 src/sim/materials withBreakup.
+ */
+export interface SurroundSim {
+  /** 마디 질량 [kg] (서라운드 중 함께 움직이는 몫) */
+  readonly mass: number
+  /** 마디 방사 면적 [m²] (서라운드 고리의 유효 몫, < Sd) */
+  readonly area: number
+  /** 붙음 마디 ↔ 서라운드 마디 굽힘 강성 [N/m] */
+  readonly stiffness: number
+  /** 손실계수 η (재질 내부 감쇠) */
+  readonly loss: number
 }
 
 // ---------------------------------------------------------------------------

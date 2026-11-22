@@ -414,6 +414,23 @@ function ribbonAperture(v: unknown, p: string, diaphragm: DriverModel['geometry'
   return { width, height }
 }
 
+/**
+ * 서라운드 마디 (types.ts SurroundSim): 질량·면적·강성 양수, 손실 0–5, 면적 < Sd (진동판 링이 나머지를 가짐).
+ * 질량 ≤ 1 kg, 강성 ≤ 1e9 N/m 는 자릿수 상한 (큰 서브 서라운드 수십 g, 트위터 굽힘 강성 수 MN/m).
+ */
+function surroundSim(v: unknown, p: string, ts: unknown): NonNullable<DriverModel['surround']> {
+  const o = obj(v, p)
+  const area = pos(o.area, `${p}.area`, 1)
+  const Sd = obj(ts, `${p}(ts)`).Sd
+  if (typeof Sd === 'number' && !(area < Sd)) throw new Bad(`${p}.area: Sd (${Sd}) 보다 작아야 합니다`)
+  return {
+    mass: pos(o.mass, `${p}.mass`, 1),
+    area,
+    stiffness: pos(o.stiffness, `${p}.stiffness`, 1e9),
+    loss: num(o.loss, `${p}.loss`, 0, 5),
+  }
+}
+
 function driverModel(v: unknown, p: string): DriverModel {
   const o = obj(v, p)
   const g = obj(o.geometry, `${p}.geometry`)
@@ -427,6 +444,7 @@ function driverModel(v: unknown, p: string): DriverModel {
     ...(o.sealedRear !== undefined ? { sealedRear: bool(o.sealedRear, `${p}.sealedRear`) } : {}),
     ...(o.coaxial !== undefined ? { coaxial: coaxial(o.coaxial, `${p}.coaxial`) } : {}),
     ...(o.material !== undefined ? { material: diaphragmSpec(o.material, `${p}.material`) } : {}),
+    ...(o.surround !== undefined ? { surround: surroundSim(o.surround, `${p}.surround`, o.ts) } : {}),
     ...(o.compression !== undefined ? { compression: compression(o.compression, `${p}.compression`) } : {}),
     ...(o.nonlinear !== undefined ? { nonlinear: nonlinearSpec(o.nonlinear, `${p}.nonlinear`) } : {}),
     geometry: {

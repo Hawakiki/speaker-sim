@@ -66,6 +66,31 @@ export interface DesignDrawing {
   readonly totalDepth: number
   /** 서라운드 단면 (모양은 design.suspension.surroundProfile, 두께는 surroundThickness) — 굴림 높이 (앞 + / 뒤 −) */
   readonly surroundRollHeight: number
+  // 이하 선택 필드 (D1 designDriver 는 늘 채움). z 는 장착면 0, 뒤 + [m]
+  /** 프레임 앞 테두리 두께 (z ∈ [−t, 0], 배플 앞에 얹힘) */
+  readonly flangeThickness?: number
+  /** 진동판 테두리 (서라운드 안쪽 끝) 의 z */
+  readonly rimZ?: number
+  /** 콘 목 (돔이면 돔 테두리) = 보빈 위 끝의 z */
+  readonly neckZ?: number
+  /** 윗판 앞면 z (극 안 자석이면 극판·컵 테두리 앞면 — 극 앞면도 여기) */
+  readonly topPlateZ?: number
+  /** 코일 앞 끝 z (정지 위치, 코일 중심 = 틈 중심) */
+  readonly coilZ?: number
+  /** 코일 감은 두께 (반지름 방향, coilRadius 부터 바깥으로) */
+  readonly windingBuild?: number
+  /** 보빈 두께 (coilRadius 부터 안쪽으로) */
+  readonly formerThickness?: number
+  /** 보빈 길이 (neckZ 부터 뒤로) */
+  readonly formerLength?: number
+  /** 판·컵 바깥 반지름 */
+  readonly motorRadius?: number
+  /** 극 안 자석의 컵 벽 안 반지름 (페라이트 링이면 없음) */
+  readonly cupInnerRadius?: number
+  /** 스파이더 바깥 반지름 (콘만) */
+  readonly spiderRadius?: number
+  /** 자체 밀폐 뒤 공기 방 (모터 뒤끝부터 뒤로 depth) */
+  readonly rearChamber?: { readonly radius: number; readonly depth: number }
 }
 
 /** 설계에서 계산된 값 (SI). 창의 결과 표·그림이 쓴다 */
@@ -111,6 +136,17 @@ export interface DesignDerived {
   /** 서라운드 자체 공진 (서라운드가 콘과 반대로 움직이는 주파수, 응답 딥) [Hz]. 없으면 (모델 밖·대역 밖) NaN */
   readonly surroundResonance: number
   readonly drawing: DesignDrawing
+  // 이하 선택 필드 (D1 designDriver 는 늘 채움)
+  /** 기하 행정 |감은 높이 − 틈 높이|/2 [m] (Xmax 는 Klippel 정의 — 가장자리 자속 때문에 보통 이보다 조금 큼) */
+  readonly XmaxGeometric?: number
+  /** 철 (윗판 안쪽·극) 최대 자속 밀도, 포화 보정 전 [T] (1.6 T 위면 포화 시작) */
+  readonly ironPeakB?: number
+  /** 누설 계수 σ = 자석 자속 / 틈 자속 */
+  readonly leakageFactor?: number
+  /** 자석 동작점 자속 밀도 B_m [T] */
+  readonly magnetB?: number
+  /** 코일 → 자석 열저항 [K/W] (열 회로는 model.nonlinear.thermal) */
+  readonly rthVc?: number
 }
 
 export interface DesignedDriver {
