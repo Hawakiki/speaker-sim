@@ -479,7 +479,7 @@ function driverModel(v: unknown, p: string): DriverModel {
 
 function dspBlock(v: unknown, p: string): DspBlock {
   const o = obj(v, p)
-  const kind = oneOf(o.kind, `${p}.kind`, ['highpass', 'lowpass', 'peak', 'lowshelf', 'highshelf', 'allpass'] as const)
+  const kind = oneOf(o.kind, `${p}.kind`, ['highpass', 'lowpass', 'peak', 'lowshelf', 'highshelf', 'allpass', 'linkwitz'] as const)
   const freq = pos(o.freq, `${p}.freq`, 1e5)
   if (kind === 'highpass' || kind === 'lowpass') {
     const order = num(o.order, `${p}.order`, 1, 8)
@@ -488,6 +488,7 @@ function dspBlock(v: unknown, p: string): DspBlock {
   }
   const q = pos(o.q, `${p}.q`, 100)
   if (kind === 'allpass') return { kind, freq, q }
+  if (kind === 'linkwitz') return { kind, freq, q, targetFreq: pos(o.targetFreq, `${p}.targetFreq`, 1e5), targetQ: pos(o.targetQ, `${p}.targetQ`, 100) }
   return { kind, freq, gainDb: num(o.gainDb, `${p}.gainDb`, -60, 60), q }
 }
 

@@ -815,7 +815,7 @@ export const EDITOR_HELP = {
     term: '블록 종류',
     full: '필터·이퀄라이저 종류 (Block type)',
     plain: '하이·로우패스는 대역을 자르고, 피크는 한 곳을 올리거나 깎습니다. 셸프는 한쪽 끝 전체를 바꿉니다.',
-    effect: '올패스는 크기는 그대로 두고 위상만 돌립니다.',
+    effect: '올패스는 크기는 그대로 두고 위상만 돌립니다. 링크위츠 변환은 밀폐형 저음이 꺾이는 곳을 옮깁니다.',
     typical: '방 울림이나 공진 봉우리는 피크로 깎습니다.',
   },
   dspFreq: {
@@ -838,6 +838,41 @@ export const EDITOR_HELP = {
     plain: '피크나 올패스가 얼마나 좁은 범위에 작동하는지입니다.',
     effect: 'Q 가 크면 좁고 뾰족하게, 작으면 넓고 완만하게 바뀝니다.',
     typical: '0.7~3 이 흔합니다. 범위는 0.1~20 입니다.',
+  },
+  dspLtFreq: {
+    term: '지금 공진',
+    full: '지금 밀폐 상자의 공진 주파수 (Current box resonance)',
+    plain: '우퍼가 이 상자 안에서 출렁이는 주파수입니다. 그 아래로 저음이 꺾입니다.',
+    effect: '목표와 같으면 소리는 그대로입니다. 실제 값과 다르면 저음이 엉뚱하게 바뀝니다.',
+    typical: '밀폐형 북쉘프는 보통 60~120 Hz 입니다. "지금 상자 값 넣기" 로 채울 수 있습니다.',
+  },
+  dspLtQ: {
+    term: '지금 Q',
+    full: '지금 밀폐 상자의 공진 날카로움 (Current box Q)',
+    plain: '공진 근처 저음이 얼마나 솟는지입니다. 0.707 이면 평평하게 꺾입니다.',
+    effect: '1 보다 크면 공진에서 둥 하고 부풉니다.',
+    typical: '밀폐형은 보통 0.6~1.2 입니다.',
+  },
+  dspLtTargetFreq: {
+    term: '목표 공진',
+    full: '옮기고 싶은 공진 주파수 (Target resonance)',
+    plain: '저음이 꺾이는 곳을 여기로 옮깁니다. 낮출수록 저음이 깊어집니다.',
+    effect: '낮출수록 저음 끝을 크게 올립니다. 한 옥타브 내리면 +12 dB, 전력은 16배입니다.',
+    typical: '지금 공진의 절반쯤까지가 흔합니다. 저음 끝 게인은 ±24 dB 까지입니다.',
+  },
+  dspLtTargetQ: {
+    term: '목표 Q',
+    full: '옮긴 뒤의 공진 날카로움 (Target Q)',
+    plain: '옮긴 뒤 저음이 꺾이는 모양입니다. 0.707 이면 가장 평평합니다.',
+    effect: '0.5 는 완만하고 단단하게, 1 이상은 부풀게 꺾입니다.',
+    typical: '0.5~0.707 이 흔합니다.',
+  },
+  dspLtFromBox: {
+    term: '지금 상자 값 넣기',
+    full: '밀폐 상자 공진을 계산해 넣기 (Fill from sealed box)',
+    plain: '이 채널 우퍼와 상자 부피로 지금 공진과 Q 를 계산해 넣습니다. 목표는 직접 정합니다.',
+    effect: '흡음재와 상자 누설은 뺀 단순 공식이라 실제와 조금 다를 수 있습니다.',
+    typical: '밀폐형 우퍼 하나가 채널에 바로 물렸을 때만 보입니다.',
   },
   activeDesign: {
     term: '액티브 한 번에 설계',
@@ -2261,6 +2296,7 @@ export type EditorHelpKey = keyof typeof EDITOR_HELP
 /** 값이 아니라 동작(버튼·끌어 놓기·목록) 항목: effect/typical 을 "쓰면"/"참고" 로 보여 준다 */
 export const ACTION_KEYS = [
   'examples',
+  'dspLtFromBox',
   'history',
   'fileExport',
   'fileImport',

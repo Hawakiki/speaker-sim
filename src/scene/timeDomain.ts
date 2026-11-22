@@ -164,6 +164,12 @@ export function dspSections(blocks: readonly DspBlock[], fs: number): { sections
       case 'allpass':
         add([1, -1 / b.q, 1], [1, 1 / b.q, 1])
         break
+      case 'linkwitz': {
+        // (1 + s'/Q₀ + s'²)/(r² + (r/Q_p)s' + s'²), s' = s/ω₀, r = f_p/f₀ (scene/dsp.ts 와 같은 원형)
+        const r = b.targetFreq / b.freq
+        add([1, 1 / b.q, 1], [r * r, r / b.targetQ, 1])
+        break
+      }
     }
   }
   return { sections, gain }

@@ -7,6 +7,7 @@
  * 모든 편집은 순수 연산 → apply (히스토리 1건, 실패하면 상태 줄·입력칸이 이유를 알림).
  */
 import { useId, useMemo, useState } from 'react'
+import { linkwitzBoostDb } from '../../scene/dsp'
 import type { AmpChannel, CrossoverPart, DriverConnector, DspBlock, SpeakerScene } from '../../scene/types'
 import { StatusIcon } from '../../ui/RealismBadge'
 import {
@@ -24,6 +25,7 @@ import {
   isActive,
   listWays,
   moveDspBlock,
+  sealedBoxResonance,
   setDspBlockKind,
   setNetworkMode,
   updateChannel,
@@ -567,6 +569,7 @@ const DSP_KIND_LABEL: Readonly<Record<DspKind, string>> = {
   lowshelf: '로우 셸프',
   highshelf: '하이 셸프',
   allpass: '올패스 (위상)',
+  linkwitz: '링크위츠 변환 (밀폐 저음)',
 }
 
 function ChannelList(p: { scene: SpeakerScene; apply: Apply }) {
@@ -631,7 +634,7 @@ function ChannelRow(p: { ch: AmpChannel; scene: SpeakerScene; apply: Apply }) {
         </EditorHelpTip>
         <ol className="ed-dsp">
           {ch.dsp.map((b, i) => (
-            <DspRow key={i} ch={ch} index={i} block={b} apply={p.apply} />
+            <DspRow key={i} scene={p.scene} ch={ch} index={i} block={b} apply={p.apply} />
           ))}
         </ol>
         <div className="ed-actions">
@@ -654,7 +657,7 @@ function ChannelRow(p: { ch: AmpChannel; scene: SpeakerScene; apply: Apply }) {
   )
 }
 
-function DspRow(p: { ch: AmpChannel; index: number; block: DspBlock; apply: Apply }) {
+function DspRow(p: { scene: SpeakerScene; ch: AmpChannel; index: number; block: DspBlock; apply: Apply }) {
   const { ch, index: i, block: b } = p
   const key = `dsp:${ch.id}:${i}`
   const up = (patch: Parameters<typeof updateDspBlock>[3], what: string) =>
@@ -668,7 +671,11 @@ function DspRow(p: { ch: AmpChannel; index: number; block: DspBlock; apply: Appl
         options={(Object.keys(DSP_KIND_LABEL) as DspKind[]).map((k) => ({ value: k, label: DSP_KIND_LABEL[k] }))}
         onChange={(k) => p.apply((s) => setDspBlockKind(s, ch.id, i, k), `${ch.name} 블록 ${i + 1}: ${DSP_KIND_LABEL[k]}`)}
       />
-      <NumberField label="주파수" help="dspFreq" value={b.freq} unit={HZ} min={10} max={40000} step={10} digits={1} onCommit={(freq) => up({ freq }, `${freq} Hz`)} />
+      {b.kind === 'linkwitz' ? (
+        <LinkwitzFields scene={p.scene} ch={ch} block={b} up={up} />
+      ) : (
+        <NumberField label="주파수" help="dspFreq" value={b.freq} unit={HZ} min={10} max={40000} step={10} digits={1} onCommit={(freq) => up({ freq }, `${freq} Hz`)} />
+      )}
       {(b.kind === 'highpass' || b.kind === 'lowpass') && (
         <>
           <SelectField<DspAlignment>
@@ -690,7 +697,7 @@ function DspRow(p: { ch: AmpChannel; index: number; block: DspBlock; apply: Appl
       {(b.kind === 'peak' || b.kind === 'lowshelf' || b.kind === 'highshelf') && (
         <NumberField label="게인" help="dspGain" value={b.gainDb} unit={DB} min={-24} max={24} step={0.5} digits={2} onCommit={(gainDb) => up({ gainDb }, `${gainDb} dB`)} />
       )}
-      {'q' in b && (
+      {'q' in b && b.kind !== 'linkwitz' && (
         <NumberField label="Q" help="dspQ" value={b.q} unit={NONE} min={0.1} max={20} step={0.1} digits={3} onCommit={(q) => up({ q }, `Q ${q}`)} />
       )}
       <div className="ed-actions" role="group" aria-label={`블록 ${i + 1} 순서·삭제`}>
@@ -705,6 +712,53 @@ function DspRow(p: { ch: AmpChannel; index: number; block: DspBlock; apply: Appl
         </button>
       </div>
     </li>
+  )
+}
+
+/**
+ * 링크위츠 변환 칸: 지금 공진·Q (밀폐 상자 값) → 목표 공진·Q. 저음 끝 게인을 함께 보여 준다 (올린 만큼 와트·편심 청구서).
+ * "지금 상자 값 넣기" 는 채널에 밀폐형 유닛 하나가 바로 물렸을 때만 (단순 밀폐 공식, 목표는 사용자가 정함).
+ */
+function LinkwitzFields(p: {
+  scene: SpeakerScene
+  ch: AmpChannel
+  block: Extract<DspBlock, { kind: 'linkwitz' }>
+  up: (patch: Parameters<typeof updateDspBlock>[3], what: string) => void
+}) {
+  const { block: b, up } = p
+  const box = sealedBoxResonance(p.scene, p.ch)
+  const boost = linkwitzBoostDb(b)
+  return (
+    <>
+      <NumberField label="지금 공진" help="dspLtFreq" value={b.freq} unit={HZ} min={10} max={1000} step={1} digits={1} onCommit={(freq) => up({ freq }, `지금 공진 ${freq} Hz`)} />
+      <NumberField label="지금 Q" help="dspLtQ" value={b.q} unit={NONE} min={0.1} max={20} step={0.05} digits={3} onCommit={(q) => up({ q }, `지금 Q ${q}`)} />
+      <NumberField
+        label="목표 공진"
+        help="dspLtTargetFreq"
+        value={b.targetFreq}
+        unit={HZ}
+        min={10}
+        max={1000}
+        step={1}
+        digits={1}
+        hint={`저음 끝 ${boost >= 0 ? '+' : ''}${boost.toFixed(1)} dB`}
+        onCommit={(targetFreq) => up({ targetFreq }, `목표 공진 ${targetFreq} Hz`)}
+      />
+      <NumberField label="목표 Q" help="dspLtTargetQ" value={b.targetQ} unit={NONE} min={0.1} max={20} step={0.05} digits={3} onCommit={(targetQ) => up({ targetQ }, `목표 Q ${targetQ}`)} />
+      {box && (
+        <EditorHelpTip topic="dspLtFromBox">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={() => act(() => up({ freq: Number(box.f.toFixed(1)), q: Number(box.q.toFixed(3)) }, `지금 값 = ${box.name} 밀폐 상자`))}>
+                지금 상자 값 넣기 (≈ {box.f.toFixed(0)} Hz, Q {box.q.toFixed(2)})
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+      )}
+    </>
   )
 }
 
