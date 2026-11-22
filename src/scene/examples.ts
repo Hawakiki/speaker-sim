@@ -323,6 +323,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     },
     sealedRear: true,
     material: { material: 'aluminum', thickness: 10e-6 },
+    // 리본 박은 자기 틈 안을 움직이는 평평한 도체 — 코일이 철심 안팎을 드나들지 않아 Le 가 위치와 무관 (기본 곡선은 콘 코일용)
+    nonlinear: { le: [1] },
   },
   {
     // AMT (에어 모션 트랜스포머, Heil 방식): 폴리이미드 25 µm 막에 알루미늄 띠 (12 µm) 를 붙여 세로 주름 20 장으로 접음.
@@ -355,6 +357,8 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
       ribbon: { width: 0.025, height: 0.04 },
     },
     sealedRear: true,
+    // 주름 막의 띠 도체도 자석 틈 안 평면 운동 — Le 가 위치와 무관 (리본과 같은 이유)
+    nonlinear: { le: [1] },
   },
 ]
 

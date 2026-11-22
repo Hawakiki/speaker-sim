@@ -83,6 +83,35 @@ describe('내보내기/가져오기', () => {
     expect(at((g) => (g.ribbon.height = 0.12))).toMatch(/driverModels\[2\]\.geometry\.ribbon: 개구 대각선/)
   })
 
+  it('큰 신호 파라미터 (nonlinear): 모델·동축 HF 왕복 동일, 첫 계수 1 아님·항 수 초과·음수 열저항은 거부', () => {
+    const nl = {
+      bl: [1, 0.05, -0.3],
+      kms: [1, 0, 0.4],
+      le: [1, -0.2],
+      xmech: 0.02,
+      powerRating: 150,
+      thermal: { rthVc: 3, cthVc: 20, rthMag: 1.2, cthMag: 800 },
+    }
+    const [m0, ...rest] = HIDDEN_WOOFER_COAX.driverModels
+    const coax = HIDDEN_WOOFER_COAX.driverModels.find((m) => m.coaxial)!
+    const s: SpeakerScene = {
+      ...HIDDEN_WOOFER_COAX,
+      driverModels: [
+        { ...m0, nonlinear: nl },
+        ...rest.map((m) => (m.id === coax.id && m.coaxial ? { ...m, coaxial: { ...m.coaxial, nonlinear: { le: [1] } } } : m)),
+      ],
+    }
+    expect(importSceneJson(exportScene(s))).toEqual({ ok: true, scene: s })
+    const at = (mutate: (n: Record<string, unknown>) => void) => {
+      const j = JSON.parse(exportScene(s))
+      mutate(j.driverModels[0].nonlinear)
+      return fail(JSON.stringify(j))[0]
+    }
+    expect(at((n) => (n.bl = [0.9, 0.1]))).toMatch(/driverModels\[0\]\.nonlinear\.bl\[0\]: 첫 계수는 1/)
+    expect(at((n) => (n.kms = Array.from({ length: 10 }, (_, i) => (i === 0 ? 1 : 0))))).toMatch(/nonlinear\.kms: 계수는 1~9개/)
+    expect(at((n) => ((n.thermal as { rthVc: number }).rthVc = -1))).toMatch(/nonlinear\.thermal\.rthVc/)
+  })
+
   it('JSON 아님 / 너무 큼 / 모양 틀림 → 이유와 함께 거부', () => {
     expect(fail('{')[0]).toMatch(/JSON 형식/)
     expect(fail(' '.repeat(MAX_IMPORT_BYTES + 1))[0]).toMatch(/너무 큽니다/)

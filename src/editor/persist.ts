@@ -27,6 +27,7 @@ import type {
   HornSection,
   HornSpec,
   Mount,
+  NonlinearSpec,
   RoomFurniture,
   RoomSpec,
   Side,
@@ -338,6 +339,41 @@ function diaphragmSpec(v: unknown, p: string): DiaphragmSpec {
   }
 }
 
+/** 큰 신호 다항식 최대 항 수 (u⁰ … u⁸) */
+const NL_MAX_TERMS = 9
+
+/** 정규화 다항식 계수 [c₀, c₁, …]: c₀ = 1 (작은 신호 값으로 정규화 — types.ts NonlinearSpec), 유한, 항 수 1–9 */
+function nlPoly(v: unknown, p: string): readonly number[] {
+  const a = arr(v, p)
+  if (a.length < 1 || a.length > NL_MAX_TERMS) throw new Bad(`${p}: 계수는 1~${NL_MAX_TERMS}개여야 합니다`)
+  const c = a.map((x, i) => num(x, `${p}[${i}]`, -1e3, 1e3))
+  if (c[0] !== 1) throw new Bad(`${p}[0]: 첫 계수는 1 이어야 합니다 (작은 신호 값으로 정규화)`)
+  return c
+}
+
+/** 큰 신호 파라미터 (types.ts NonlinearSpec). 비운 항목은 기본 곡선 (sim/nonlinear) */
+function nonlinearSpec(v: unknown, p: string): NonlinearSpec {
+  const o = obj(v, p)
+  const t = o.thermal !== undefined ? obj(o.thermal, `${p}.thermal`) : null
+  return {
+    ...(o.bl !== undefined ? { bl: nlPoly(o.bl, `${p}.bl`) } : {}),
+    ...(o.kms !== undefined ? { kms: nlPoly(o.kms, `${p}.kms`) } : {}),
+    ...(o.le !== undefined ? { le: nlPoly(o.le, `${p}.le`) } : {}),
+    ...(o.xmech !== undefined ? { xmech: pos(o.xmech, `${p}.xmech`, 0.2) } : {}),
+    ...(o.powerRating !== undefined ? { powerRating: pos(o.powerRating, `${p}.powerRating`, 1e5) } : {}),
+    ...(t
+      ? {
+          thermal: {
+            rthVc: pos(t.rthVc, `${p}.thermal.rthVc`, 1e3),
+            cthVc: pos(t.cthVc, `${p}.thermal.cthVc`, 1e5),
+            rthMag: pos(t.rthMag, `${p}.thermal.rthMag`, 1e3),
+            cthMag: pos(t.cthMag, `${p}.thermal.cthMag`, 1e6),
+          },
+        }
+      : {}),
+  }
+}
+
 function tsParams(v: unknown, p: string): DriverModel['ts'] {
   const ts = obj(v, p)
   return {
@@ -361,6 +397,7 @@ function coaxial(v: unknown, p: string): CoaxialSection {
     diaphragm: oneOf(o.diaphragm, `${p}.diaphragm`, DIAPHRAGMS),
     acousticCenterDepth: num(o.acousticCenterDepth, `${p}.acousticCenterDepth`, 0, 1),
     ...(o.material !== undefined ? { material: diaphragmSpec(o.material, `${p}.material`) } : {}),
+    ...(o.nonlinear !== undefined ? { nonlinear: nonlinearSpec(o.nonlinear, `${p}.nonlinear`) } : {}),
   }
 }
 
@@ -391,6 +428,7 @@ function driverModel(v: unknown, p: string): DriverModel {
     ...(o.coaxial !== undefined ? { coaxial: coaxial(o.coaxial, `${p}.coaxial`) } : {}),
     ...(o.material !== undefined ? { material: diaphragmSpec(o.material, `${p}.material`) } : {}),
     ...(o.compression !== undefined ? { compression: compression(o.compression, `${p}.compression`) } : {}),
+    ...(o.nonlinear !== undefined ? { nonlinear: nonlinearSpec(o.nonlinear, `${p}.nonlinear`) } : {}),
     geometry: {
       frameDiameter,
       cutoutDiameter: pos(g.cutoutDiameter, `${p}.geometry.cutoutDiameter`, 3),
