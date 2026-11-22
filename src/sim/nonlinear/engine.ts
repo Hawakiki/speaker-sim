@@ -14,10 +14,21 @@
  * 열 (드라이버마다): P = i²·Re(T) → thermal.ts 정확 이산화, ΔRe = Re₀·α_Cu·ΔT_코일 (다음 샘플부터)
  * 도플러 (출력마다 선택): 방사체가 드라이버 변위 x 만큼 움직임 → 지연 D = D₀ − x·κ (κ = 청취 방향 성분·fs/c [샘플/m]),
  *   4점 라그랑주 분수 지연. 정지 상태 (x = 0) 에서 D = D₀ (정수) 라 보간이 정확히 항등 → 선형 응답은 z^{−D₀} 뿐.
+ * 워크릿용: blueprint()/fromBlueprint (이산화한 계 + 곡선 값을 구조적 복제로), 블록 뉴턴 예산 (blockBudget),
+ *   프로브 탭 (createBuffers taps), 조용한 구간 식기 (cool).
  */
 import { Complex } from '../complex'
 import { solveComplexInPlace } from '../linalg'
-import { ALPHA_CU, wallForce, type Curve, type DriverNonlinearity } from './curves'
+import {
+  ALPHA_CU,
+  Curve,
+  nonlinearityData,
+  nonlinearityFrom,
+  wallForce,
+  type CurveParams,
+  type DriverNonlinearity,
+  type DriverNonlinearityData,
+} from './curves'
 import { SosChain, type Biquad } from './iir'
 import { discretize, type DiscreteSystem, type TdNetwork, type TdProbe } from './netlist'
 import { thermalStep, type ThermalStep } from './thermal'
@@ -74,7 +85,8 @@ export interface EngineOutput {
 }
 
 export interface EngineSpec {
-  readonly net: TdNetwork
+  /** 회로 (이산화 전). 미리 이산화한 DiscreteSystem 을 생성자에 주면 없어도 됨 (워크릿) */
+  readonly net?: TdNetwork
   readonly probes: readonly TdProbe[]
   /** 회로 입력 전압원마다 (net.source 순서): 입력 신호 → 구간 사슬 → 게인 */
   readonly inputs: readonly { readonly sections: readonly Biquad[]; readonly gain: number }[]
@@ -92,6 +104,13 @@ export interface EngineOptions {
   readonly doppler?: boolean
   /** 샘플당 뉴턴 최대 횟수 (기본 40 — 보통 2–3 회, 벽·코일 과열 같은 극단에서만 많아짐) */
   readonly maxIterations?: number
+  /**
+   * process 한 번 (블록) 의 뉴턴 예산 = 이 값 × 샘플 수 (기본 0 = 제한 없음). 다 쓰면 블록의 나머지 샘플은
+   * degradedIterations 회까지만 (실시간 워크릿이 끊기지 않게 — 품질 저하는 stats.degraded 로 셈).
+   */
+  readonly blockBudget?: number
+  /** 예산을 넘긴 뒤 샘플당 뉴턴 최대 횟수 (기본 3) */
+  readonly degradedIterations?: number
 }
 
 /** process 결과 버퍼 (길이 ≥ 블록) */
@@ -102,6 +121,20 @@ export interface EngineBuffers {
   readonly excursion: SampleArray[]
   /** 드라이버별 코일 온도 상승 [K] */
   readonly coilTemp: SampleArray[]
+  /** 고른 프로브의 값 (도플러 지연 없음 — excursion 과 같은 시각). tapProbes 와 같은 순서 */
+  readonly taps?: SampleArray[]
+  readonly tapProbes?: Int32Array
+}
+
+/** 엔진 직렬화 (워크릿으로 보냄 — 구조적 복제 가능, 이산화는 보낸 쪽에서 끝냄) */
+export interface EngineBlueprint {
+  readonly sys: DiscreteSystem
+  readonly inputs: EngineSpec['inputs']
+  readonly drivers: readonly (Omit<EngineDriver, 'nl'> & { readonly nl: DriverNonlinearityData })[]
+  readonly ports: readonly EnginePort[]
+  readonly springs: readonly (Omit<EngineSpring, 'kms'> & { readonly kms: CurveParams })[]
+  readonly outputs: readonly EngineOutput[]
+  readonly options: EngineOptions
 }
 
 /** 복소 스펙트럼 */
@@ -119,11 +152,16 @@ export class NonlinearEngine {
   readonly spec: EngineSpec
   /** 도플러 기본 지연 [샘플] (모든 출력 공통, 정지 상태 지연) */
   readonly latency: number
-  /** 누적 통계: 처리한 샘플, 뉴턴 반복 합, 수렴 실패 샘플 */
-  readonly stats = { samples: 0, iterations: 0, failures: 0 }
+  /** 누적 통계: 처리한 샘플, 뉴턴 반복 합, 수렴 실패 샘플, 블록 예산을 넘겨 반복을 줄인 샘플 */
+  readonly stats = { samples: 0, iterations: 0, failures: 0, degraded: 0 }
 
+  private readonly opts: EngineOptions
   private readonly thermalOn: boolean
   private readonly maxIt: number
+  private readonly blockBudget: number
+  private readonly degradedIt: number
+  /** 이번 샘플의 뉴턴 최대 횟수 (예산 안 = maxIt) */
+  private itCap: number
   private readonly chains: SosChain[]
   private readonly gains: Float64Array
   private readonly h: Float64Array
@@ -161,14 +199,21 @@ export class NonlinearEngine {
   private readonly motionDriver: Int32Array
   private readonly motionK: Float64Array
 
-  constructor(spec: EngineSpec, opts: EngineOptions) {
+  /** sys: 미리 이산화한 계 (fromBlueprint) — 없으면 spec.net 을 이산화 */
+  constructor(spec: EngineSpec, opts: EngineOptions, sys?: DiscreteSystem) {
     this.spec = spec
     this.fs = opts.fs
-    this.sys = discretize(spec.net, opts.fs, spec.probes)
+    this.opts = opts
+    if (sys && sys.fs !== opts.fs) throw new Error(`이산화 fs ${sys.fs} ≠ ${opts.fs}`)
+    if (!sys && !spec.net) throw new Error('회로 (net) 나 이산화한 계 (sys) 가 필요합니다')
+    this.sys = sys ?? discretize(spec.net!, opts.fs, spec.probes)
     const { ns, nu, nq, np } = this.sys
     if (spec.inputs.length !== nu) throw new Error(`입력 필터 ${spec.inputs.length}개 ≠ 회로 입력 ${nu}개`)
     this.thermalOn = opts.thermal ?? true
     this.maxIt = opts.maxIterations ?? 40
+    this.blockBudget = opts.blockBudget ?? 0
+    this.degradedIt = Math.max(1, opts.degradedIterations ?? 3)
+    this.itCap = this.maxIt
     this.chains = spec.inputs.map((x) => new SosChain(x.sections))
     this.gains = Float64Array.from(spec.inputs.map((x) => x.gain))
     this.h = new Float64Array(ns)
@@ -230,15 +275,74 @@ export class NonlinearEngine {
 
   /** 모든 상태 0 (온도 포함) */
   reset(): void {
-    this.h.fill(0)
-    this.q.fill(0)
-    this.psiPrev.fill(0)
+    this.resetSignal()
     this.tVc.fill(0)
     this.tMag.fill(0)
     this.dRe.fill(0)
+  }
+
+  /** 신호 상태만 0 (회로·필터·지연선), 온도는 그대로 — 조용한 구간을 건너뛸 때 */
+  resetSignal(): void {
+    this.h.fill(0)
+    this.q.fill(0)
+    this.psiPrev.fill(0)
     for (const c of this.chains) c.reset()
     for (const b of this.delayBuf) b.fill(0)
     this.delayPos = 0
+  }
+
+  /**
+   * 입력 없이 n 샘플 동안 식기 (열 회로만 P = 0 으로 정확히 진행, 신호 상태는 건드리지 않음).
+   * 신호가 다 사라진 조용한 구간에서 process 대신 불러 계산을 아낀다 (P = i²·Re 이 0 이라 같은 결과).
+   */
+  cool(n: number): void {
+    if (!this.thermalOn) return
+    const drivers = this.spec.drivers
+    for (let d = 0; d < drivers.length; d++) {
+      const st = this.thermalSteps[d]
+      let tv = this.tVc[d]
+      let tm = this.tMag[d]
+      for (let k = 0; k < n; k++) {
+        const a = st.f11 * tv + st.f12 * tm
+        tm = st.f21 * tv + st.f22 * tm
+        tv = a
+      }
+      this.tVc[d] = tv
+      this.tMag[d] = tm
+      this.dRe[d] = drivers[d].Re * ALPHA_CU * tv
+    }
+  }
+
+  /** 드라이버 자석 온도 상승 [K] */
+  magnetTemperature(driver: number): number {
+    return this.tMag[driver]
+  }
+
+  /** 직렬화 (fromBlueprint 로 같은 엔진을 다시 만든다 — 상태는 새로) */
+  blueprint(): EngineBlueprint {
+    const s = this.spec
+    return {
+      sys: this.sys,
+      inputs: s.inputs,
+      drivers: s.drivers.map((d) => ({ ...d, nl: nonlinearityData(d.nl) })),
+      ports: s.ports,
+      springs: s.springs.map((x) => ({ ...x, kms: x.kms.params })),
+      outputs: s.outputs,
+      options: this.opts,
+    }
+  }
+
+  /** 직렬화 값 → 엔진 (곡선 객체는 새로 — 엔진끼리 상태를 나누지 않음). opts 는 blueprint 의 옵션을 덮어씀 */
+  static fromBlueprint(bp: EngineBlueprint, opts: Partial<EngineOptions> = {}): NonlinearEngine {
+    const spec: EngineSpec = {
+      probes: [],
+      inputs: bp.inputs,
+      drivers: bp.drivers.map((d) => ({ ...d, nl: nonlinearityFrom(d.nl) })),
+      ports: bp.ports,
+      springs: bp.springs.map((x) => ({ ...x, kms: Curve.from(x.kms) })),
+      outputs: bp.outputs,
+    }
+    return new NonlinearEngine(spec, { ...bp.options, ...opts, fs: bp.sys.fs }, bp.sys)
   }
 
   /** 드라이버 코일·자석 온도 상승 [K] 설정 (열 정상 상태 분석·시험용) */
@@ -253,13 +357,15 @@ export class NonlinearEngine {
     return this.tVc[driver]
   }
 
-  /** 블록 크기 n 의 결과 버퍼 (Float32 = AudioWorklet, Float64 = 분석) */
-  createBuffers(n: number, precision: 32 | 64 = 32): EngineBuffers {
+  /** 블록 크기 n 의 결과 버퍼 (Float32 = AudioWorklet, Float64 = 분석). taps: 값을 받을 프로브 번호 */
+  createBuffers(n: number, precision: 32 | 64 = 32, taps: readonly number[] = []): EngineBuffers {
     const mk = () => (precision === 32 ? new Float32Array(n) : new Float64Array(n))
+    for (const p of taps) if (!(p >= 0 && p < this.sys.np)) throw new Error(`프로브 번호 ${p} 가 범위 밖`)
     return {
       outputs: this.spec.outputs.map(mk),
       excursion: this.spec.drivers.map(mk),
       coilTemp: this.spec.drivers.map(mk),
+      ...(taps.length > 0 ? { taps: taps.map(mk), tapProbes: Int32Array.from(taps) } : {}),
     }
   }
 
@@ -272,7 +378,16 @@ export class NonlinearEngine {
     const nd = drivers.length
     const outs = spec.outputs
     const T = 1 / this.fs
+    const budget = this.blockBudget > 0 ? this.blockBudget * n : Infinity
+    const it0 = this.stats.iterations
+    const taps = out.taps
+    const tapP = out.tapProbes
     for (let t = 0; t < n; t++) {
+      // 블록 예산: 다 쓰면 남은 샘플은 반복을 줄인다
+      if (this.stats.iterations - it0 > budget) {
+        this.itCap = this.degradedIt
+        this.stats.degraded++
+      } else this.itCap = this.maxIt
       const x = input[t]
       for (let k = 0; k < nu; k++) u[k] = this.gains[k] * this.chains[k].tick(x)
       // y₀ = Ph·h + Pu·u (모든 프로브)
@@ -344,6 +459,7 @@ export class NonlinearEngine {
         out.excursion[d][t] = xd
         out.coilTemp[d][t] = this.tVc[d]
       }
+      if (taps && tapP) for (let k = 0; k < taps.length; k++) taps[k][t] = y[tapP[k]]
       // 상태 갱신 h' = A·h + B·u + Cq·q
       for (let s = 0; s < ns; s++) {
         let v = 0
@@ -503,7 +619,7 @@ export class NonlinearEngine {
     let ok = false
     this.residual(T)
     if (this.newtonStep()) ok = true
-    for (it = 1; !ok && it < this.maxIt; it++) {
+    for (it = 1; !ok && it < this.itCap; it++) {
       this.residual(T)
       // 옛 야코비안으로 단순 보정
       this.Jwork.set(this.Jold)
