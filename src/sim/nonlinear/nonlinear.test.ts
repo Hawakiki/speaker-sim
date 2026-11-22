@@ -488,6 +488,7 @@ describe('DSP 구간 (쌍선형 + 사전 워핑)', () => {
       { kind: 'highshelf', freq: 7000, gainDb: 8.5, q: 0.7 },
       { kind: 'allpass', freq: 1000, q: 0.5 },
       { kind: 'highpass', alignment: 'bessel', order: 1, freq: 40 },
+      { kind: 'linkwitz', freq: 70, q: 1.1, targetFreq: 35, targetQ: 0.707 },
     ]
     for (const b of blocks) {
       const { sections, gain } = dspSections([b], fs)

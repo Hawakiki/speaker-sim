@@ -605,6 +605,8 @@ export interface AmpChannel {
  *   highpass/lowpass: alignment·order 로 정렬 (linkwitz-riley 는 짝수 차수)
  *   peak/lowshelf/highshelf: 이퀄라이저 (RBJ 쿡북 아날로그 원형)
  *   allpass: 2차 올패스 (위상만)
+ *   linkwitz: 링크위츠 변환 — 밀폐형의 지금 공진 (freq = f₀, q = Q₀) 을 목표 (targetFreq, targetQ) 로 옮기는 2차 EQ
+ *     H(s) = (s² + (ω₀/Q₀)s + ω₀²)/(s² + (ω_p/Q_p)s + ω_p²). 저음 끝 게인 (f₀/f_p)² (= 40·log₁₀(f₀/f_p) dB), 고음 끝 1.
  */
 export type DspBlock =
   | {
@@ -617,6 +619,17 @@ export type DspBlock =
   | { readonly kind: 'peak'; readonly freq: number; readonly gainDb: number; readonly q: number }
   | { readonly kind: 'lowshelf' | 'highshelf'; readonly freq: number; readonly gainDb: number; readonly q: number }
   | { readonly kind: 'allpass'; readonly freq: number; readonly q: number }
+  | {
+      readonly kind: 'linkwitz'
+      /** 지금 공진 f₀ [Hz] (밀폐 상자 안 우퍼의 fc) */
+      readonly freq: number
+      /** 지금 Q₀ (밀폐 상자의 Qtc) */
+      readonly q: number
+      /** 목표 공진 f_p [Hz] */
+      readonly targetFreq: number
+      /** 목표 Q_p */
+      readonly targetQ: number
+    }
 
 export interface DriveSetup {
   /** 앰프 출력 전압 [V RMS] */

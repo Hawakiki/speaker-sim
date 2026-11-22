@@ -55,6 +55,7 @@ export function validateSceneRefs(s: SpeakerScene): string[] {
         if (b.alignment === 'linkwitz-riley' && b.order % 2 !== 0) issues.push(`${ch.id}: DSP ${i + 1} 링크위츠-라일리는 짝수 차수`)
         if (b.alignment === 'bessel' && b.order > 2) issues.push(`${ch.id}: DSP ${i + 1} 베셀은 2차까지 지원`)
       } else if ('q' in b && !(b.q > 0)) issues.push(`${ch.id}: DSP ${i + 1} Q 는 0 보다 커야 함`)
+      if (b.kind === 'linkwitz' && !(b.targetFreq > 0 && b.targetQ > 0)) issues.push(`${ch.id}: DSP ${i + 1} 링크위츠 변환 목표 주파수·Q 는 0 보다 커야 함`)
     })
   }
 

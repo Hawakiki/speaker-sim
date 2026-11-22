@@ -4,6 +4,8 @@
  * 검사는 scene/validate.ts 의 채널 규칙과 같다 (실패하면 한국어 Error → UI 가 보여 줌).
  * 단위 SI (Hz, s, dB).
  */
+import { linkwitzBoostDb } from '../scene/dsp'
+import { chamberVolume } from '../scene/geometry'
 import type { AmpChannel, Connector, DriverConnector, DspBlock, SpeakerScene } from '../scene/types'
 import { allIds, checkTerminalsKept, cleanNodeName, freshNode, networkNodes, terminalPairs, uniqueId, type DriverWay } from './ops'
 
@@ -73,8 +75,43 @@ export function checkDspBlock(b: DspBlock): void {
       break
     case 'allpass':
       break
+    case 'linkwitz': {
+      if (!inRange(b.targetFreq, DSP_FREQ_RANGE)) throw new Error(`목표 공진은 ${DSP_FREQ_RANGE[0]}~${DSP_FREQ_RANGE[1]} Hz 입니다`)
+      if (!inRange(b.targetQ, Q_RANGE)) throw new Error(`목표 Q 는 ${Q_RANGE[0]}~${Q_RANGE[1]} 입니다`)
+      const boost = linkwitzBoostDb(b)
+      if (!inRange(boost, EQ_GAIN_RANGE))
+        throw new Error(`저음 끝 게인 ${boost.toFixed(1)} dB 가 ${EQ_GAIN_RANGE[0]}~${EQ_GAIN_RANGE[1]} dB 를 넘습니다. 목표 공진을 지금 공진에 더 가깝게 잡으세요`)
+      break
+    }
   }
   if (!inRange(b.q, Q_RANGE)) throw new Error(`Q 는 ${Q_RANGE[0]}~${Q_RANGE[1]} 입니다`)
+}
+
+/**
+ * 채널에 바로 물린 밀폐형 유닛 하나의 상자 공진 (링크위츠 변환 "지금 값" 넣기용, 단순 밀폐 공식):
+ *   α = Vas/Vb, fc = Fs·√(1 + α), Qtc = Qts·√(1 + α). 흡음재·상자 누설·공기 부하 변화는 뺀 근사.
+ * 조건: 채널 노드에 단자가 바로 달린 드라이버 (LF 웨이) 가 하나, 앞은 바깥·뒤는 챔버 (자체 밀폐 아님),
+ *   그 챔버에 포트·PR·혼 통로가 없고 뒤가 열린 다른 드라이버도 없음. 아니면 null.
+ */
+export function sealedBoxResonance(scene: SpeakerScene, ch: AmpChannel): { readonly f: number; readonly q: number; readonly name: string } | null {
+  const on = scene.connectors.filter((c): c is DriverConnector => c.kind === 'driver' && (c.terminals.plus === ch.node || c.terminals.minus === ch.node))
+  if (on.length !== 1) return null
+  const c = on[0]
+  const m = scene.driverModels.find((x) => x.id === c.modelId)
+  if (!m || m.sealedRear) return null
+  const sides = [c.sideA, c.sideB]
+  const rear = sides.find((s) => s.kind === 'chamber')
+  if (!rear || rear.kind !== 'chamber' || !sides.some((s) => s.kind === 'outside')) return null
+  const opensInto = (x: Connector) =>
+    (x.sideA.kind === 'chamber' && x.sideA.chamberId === rear.chamberId) || (x.sideB.kind === 'chamber' && x.sideB.chamberId === rear.chamberId)
+  for (const x of scene.connectors) {
+    if (x.id === c.id || !opensInto(x)) continue
+    if (x.kind !== 'driver') return null
+    if (!scene.driverModels.find((y) => y.id === x.modelId)?.sealedRear) return null
+  }
+  const { Fs, Qms, Qes, Vas } = m.ts
+  const k = Math.sqrt(1 + Vas / chamberVolume(scene, rear.chamberId))
+  return { f: Fs * k, q: ((Qms * Qes) / (Qms + Qes)) * k, name: c.name }
 }
 
 // ---------------------------------------------------------------------------
@@ -213,6 +250,11 @@ export function defaultDspBlock(kind: DspKind, freq = 1000): DspBlock {
       return { kind, freq, gainDb: 0, q: 0.707 }
     case 'allpass':
       return { kind, freq, q: 0.707 }
+    case 'linkwitz': {
+      // 처음엔 목표 = 지금 (소리 변화 없음). 저음 블록이라 1 kHz 같은 기본 주파수면 60 Hz 로
+      const f0 = freq <= 300 ? freq : 60
+      return { kind, freq: f0, q: 0.707, targetFreq: f0, targetQ: 0.707 }
+    }
   }
 }
 
@@ -261,6 +303,10 @@ export interface DspBlockPatch {
   readonly freq?: number
   readonly gainDb?: number
   readonly q?: number
+  /** 링크위츠 변환 목표 공진 [Hz] */
+  readonly targetFreq?: number
+  /** 링크위츠 변환 목표 Q */
+  readonly targetQ?: number
 }
 
 /**
@@ -290,6 +336,9 @@ export function updateDspBlock(scene: SpeakerScene, channelId: string, index: nu
       break
     case 'allpass':
       n = { ...n, q: patch.q ?? n.q }
+      break
+    case 'linkwitz':
+      n = { ...n, q: patch.q ?? n.q, targetFreq: patch.targetFreq ?? n.targetFreq, targetQ: patch.targetQ ?? n.targetQ }
       break
   }
   const before = b as Readonly<Record<string, unknown>>

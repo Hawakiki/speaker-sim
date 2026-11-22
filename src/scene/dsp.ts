@@ -91,7 +91,17 @@ export function dspBlockResponse(b: DspBlock, omega: number): Complex {
     }
     case 'allpass':
       return biquad(x, 1, -1 / b.q, 1, 1, 1 / b.q, 1)
+    case 'linkwitz': {
+      // x = ω/ω₀: (s² + s/Q₀ + 1)/(s² + (r/Q_p)s + r²), r = f_p/f₀ → DC 1/r², ∞ 1
+      const r = b.targetFreq / b.freq
+      return biquad(x, 1, 1 / b.q, 1, 1, r / b.targetQ, r * r)
+    }
   }
+}
+
+/** 링크위츠 변환의 저음 끝 게인 [dB] = 40·log₁₀(f₀/f_p) (목표가 낮을수록 +) */
+export function linkwitzBoostDb(b: { readonly freq: number; readonly targetFreq: number }): number {
+  return 40 * Math.log10(b.freq / b.targetFreq)
 }
 
 /** 블록 체인 ΠH_i(jω) */
