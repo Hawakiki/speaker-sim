@@ -1666,3 +1666,23 @@
   flex: 1;
   min-width: 140px;
 }
+
+/* ---- 혼 ---- */
+.ed-horn-note {
+  margin: 4px 0;
+  color: var(--ed-text-muted);
+}
+
+.ed-horn-profile {
+  margin: 0 0 6px;
+}
+
+.ed-horn-sections > summary {
+  cursor: pointer;
+  margin: 6px 0;
+}
+
+.ed-horn-section-list {
+  margin: 0;
+  padding-left: 18px;
+}

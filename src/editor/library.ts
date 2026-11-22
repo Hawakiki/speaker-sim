@@ -2,13 +2,26 @@
  * 라이브러리 항목 (왼쪽 패널) 과 "추가" 동작 — 클릭(선택한 면에 추가)과 끌어 놓기가 같은 함수를 쓴다.
  */
 import { DRIVER_LIBRARY } from '../scene/examples'
-import { innerSize, worldToLocal } from '../scene/geometry'
-import type { Enclosure, SpeakerScene, Vec3 } from '../scene/types'
+import { footprintHalfSpan, innerSize, worldToLocal } from '../scene/geometry'
+import { DRIVER_HORN_PRESETS, HORN_PASSAGE_PRESETS } from '../scene/hornPresets'
+import type { DriverHorn, Enclosure, HornSpec, SpeakerScene, Vec3 } from '../scene/types'
 import { diaphragmLabel } from './diaphragm'
 import { addGrille } from './grille/ops'
 import type { EditorHelpKey } from './help/editorHelpText'
+import { HORN_PROFILE_TEXT } from './horn/profiles'
 import { DEFAULT_PR, DEFAULT_RECT_PORT, DEFAULT_ROUND_PORT, SNAP, type ConnectorTemplate, type MountTarget, type Selection } from './model'
-import { addConnector, addDivider, addEnclosure, allIds, snap, suggestDividerAt, targetOf, uniqueId } from './ops'
+import {
+  addConnector,
+  addDivider,
+  addEnclosure,
+  allIds,
+  attachDriverHorn,
+  footprintOf,
+  snap,
+  suggestDividerAt,
+  targetOf,
+  uniqueId,
+} from './ops'
 import type { PickHit } from './pick'
 
 export interface LibraryItem {
@@ -17,11 +30,37 @@ export interface LibraryItem {
   /** 한 줄 요약 (크기 등) */
   readonly detail: string
   readonly help: EditorHelpKey
-  readonly kind: 'connector' | 'box' | 'divider' | 'grille'
+  /** driverHorn = 고른 드라이버 (또는 놓은 자리의 드라이버) 에 혼 달기 */
+  readonly kind: 'connector' | 'box' | 'divider' | 'grille' | 'driverHorn'
   readonly template?: ConnectorTemplate
+  /** driverHorn 항목의 혼 */
+  readonly horn?: DriverHorn
 }
 
 const mm = (m: number) => `${Math.round(m * 1000)} mm`
+
+const hornSize = (s: HornSpec) =>
+  `${s.mouthWidth === s.mouthHeight ? `입 ⌀${mm(s.mouthWidth)}` : `입 ${Math.round(s.mouthWidth * 1000)} × ${mm(s.mouthHeight)}`} · 목 ⌀${mm(s.throatDiameter)}`
+
+/** 드라이버 앞 혼 항목 (고른 드라이버에 "혼 달기") */
+const DRIVER_HORN_ITEMS: readonly LibraryItem[] = DRIVER_HORN_PRESETS.map((p) => ({
+  id: `horn:${p.id}`,
+  label: p.label,
+  detail: `${HORN_PROFILE_TEXT[p.horn.spec.profile].label} · ${hornSize(p.horn.spec)} · 길이 ${mm(p.horn.spec.length)}${p.horn.protrusion > 0 ? ` · 돌출 ${mm(p.horn.protrusion)}` : ''}`,
+  help: 'libDriverHorn',
+  kind: 'driverHorn',
+  horn: p.horn,
+}))
+
+/** 상자 속 혼 통로 항목 (끌어 놓기·추가) */
+const HORN_PASSAGE_ITEMS: readonly LibraryItem[] = HORN_PASSAGE_PRESETS.map((p) => ({
+  id: `hornPassage:${p.id}`,
+  label: p.label,
+  detail: `${HORN_PROFILE_TEXT[p.spec.profile].label} · ${hornSize(p.spec)} · 길이 ${mm(p.spec.length)}${p.spec.folded ? ' · 접음' : ''}`,
+  help: 'libHornPassage',
+  kind: 'connector',
+  template: { kind: 'horn', spec: p.spec },
+}))
 
 export const LIBRARY: readonly LibraryItem[] = [
   ...DRIVER_LIBRARY.map(
@@ -42,7 +81,28 @@ export const LIBRARY: readonly LibraryItem[] = [
   { id: 'box', label: '상자', detail: '300 × 400 × 300 mm · MDF 18 mm', help: 'libBox', kind: 'box' },
   { id: 'divider', label: '칸막이', detail: '상자 안을 둘로 나눔', help: 'libDivider', kind: 'divider' },
   { id: 'grille', label: '그릴', detail: '면 전체 · 천 · 깊이 15 mm · 프레임 15 mm', help: 'libGrille', kind: 'grille' },
+  ...DRIVER_HORN_ITEMS,
+  ...HORN_PASSAGE_ITEMS,
 ]
+
+/** 드라이버에 혼 달기 → 그 드라이버 선택 유지 */
+function attachHornTo(scene: SpeakerScene, item: LibraryItem, driverId: string): AddResult {
+  if (!item.horn) throw new Error('혼 정보가 없습니다')
+  const c = scene.connectors.find((x) => x.id === driverId)
+  const next = attachDriverHorn(scene, driverId, item.horn)
+  return { scene: next, selection: { kind: 'connector', id: driverId }, message: `${c?.name ?? driverId} 에 ${item.label} 을(를) 달았습니다` }
+}
+
+/** 놓은 자리 (같은 면, uv 가 프레임 안) 의 드라이버 */
+function driverAt(scene: SpeakerScene, hit: PickHit): string | null {
+  const key = (t: MountTarget) => (t.kind === 'face' ? `${t.enclosureId}:${t.face}` : `${t.enclosureId}:${t.dividerId}`)
+  for (const c of scene.connectors) {
+    if (c.kind !== 'driver' || key(targetOf(c.mount)) !== key(hit.target)) continue
+    const r = footprintHalfSpan(footprintOf(scene, c))[0]
+    if (Math.hypot(hit.uv[0] - c.mount.uv[0], hit.uv[1] - c.mount.uv[1]) <= r) return c.id
+  }
+  return null
+}
 
 /** 끌어 놓기 dataTransfer 형식 */
 export const DRAG_MIME = 'application/x-speaker-sim-item'
@@ -129,6 +189,11 @@ function addGrilleAt(scene: SpeakerScene, target: MountTarget): AddResult {
 /** 클릭: 선택한 면(또는 선택한 상자)에 추가 */
 export function addFromLibrary(scene: SpeakerScene, item: LibraryItem, sel: Selection): AddResult {
   if (item.kind === 'box') return addBox(scene)
+  if (item.kind === 'driverHorn') {
+    const c = sel?.kind === 'connector' ? scene.connectors.find((x) => x.id === sel.id) : undefined
+    if (c?.kind !== 'driver') throw new Error('혼을 달 드라이버를 먼저 고르세요')
+    return attachHornTo(scene, item, c.id)
+  }
   if (item.kind === 'grille') {
     const target = addTargetFor(scene, sel)
     if (!target) throw new Error('그릴을 달 상자가 없습니다. 먼저 상자를 추가하세요')
@@ -151,6 +216,11 @@ export function dropFromLibrary(scene: SpeakerScene, item: LibraryItem, hit: Pic
   if (item.kind === 'box') {
     if (!floor) throw new Error('상자는 바닥 위에 놓아 주세요')
     return addBox(scene, floor)
+  }
+  if (item.kind === 'driverHorn') {
+    const id = hit ? driverAt(scene, hit) : null
+    if (!id) throw new Error('혼은 드라이버 위에 놓아 주세요')
+    return attachHornTo(scene, item, id)
   }
   if (!hit) throw new Error('상자 면 위에 놓아 주세요')
   if (item.kind === 'connector') return addConn(scene, item, hit.target, hit.uv)

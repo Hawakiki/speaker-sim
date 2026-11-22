@@ -9,7 +9,8 @@ import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BackSide, DoubleSide, Matrix4, Quaternion, Vector3, type Group } from 'three'
 import { dividerFrame, faceFrame, innerSize, type Frame } from '../../scene/geometry'
 import { hfWayId } from '../../scene/physics'
-import type { Connector, DriverModel, Enclosure, FaceId, Vec3 } from '../../scene/types'
+import type { Connector, DriverModel, Enclosure, FaceId, HornSpec, Vec3 } from '../../scene/types'
+import { FoldedHornBody, HornShell } from '../horn/HornView'
 import { FACES } from '../model'
 import type { EditorColors } from './colors'
 import { localEnclosure, localMountFrame, SECTION_HIDDEN } from './local'
@@ -331,9 +332,33 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
   let body: ReactNode = null
   let outline = 0.05
   let rectOutline: readonly [number, number] | null = null
+  /** 선택 윤곽 z (혼이 돌출하면 입 높이) */
+  let outlineZ = 0
+  const mouthOutline = (s: HornSpec) => {
+    if (s.mouthWidth === s.mouthHeight) outline = s.mouthWidth / 2 + 0.004
+    else rectOutline = [s.mouthWidth / 2 + 0.004, s.mouthHeight / 2 + 0.004]
+  }
   if (c.kind === 'driver') {
     const m = p.models.find((x) => x.id === c.modelId)
-    if (m) {
+    if (m && c.horn) {
+      // 혼 단 드라이버: 혼 목 (z = 돌출 − 길이) 에 드라이버 → 진동판도 목 깊이에서 움직인다
+      const h = c.horn
+      const zT = h.protrusion - h.spec.length
+      body = (
+        <>
+          <HornShell spec={h.spec} throatZ={zT} color={p.colors.frame} colors={p.colors} glow={sel} />
+          <group position={[0, 0, zT]}>
+            {m.compression ? (
+              <CompressionBody id={c.id} model={m} throat={h.spec.throatDiameter} colors={p.colors} glow={sel} />
+            ) : (
+              <DriverBody id={c.id} model={m} reversed={false} colors={p.colors} glow={sel} />
+            )}
+          </group>
+        </>
+      )
+      mouthOutline(h.spec)
+      outlineZ = h.protrusion
+    } else if (m) {
       body = <DriverBody id={c.id} model={m} reversed={c.reversed} colors={p.colors} glow={sel} />
       outline = m.geometry.frameDiameter / 2
     }
@@ -345,9 +370,13 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
     body = <PrBody id={c.id} Sd={c.Sd} frameDiameter={c.frameDiameter} colors={p.colors} glow={sel} />
     outline = c.frameDiameter / 2
   } else {
-    // TODO(혼 에디터 작업): 혼 통로 3D (입 윤곽만 임시로)
-    if (c.spec.mouthWidth === c.spec.mouthHeight) outline = c.spec.mouthWidth / 2
-    else rectOutline = [c.spec.mouthWidth / 2, c.spec.mouthHeight / 2]
+    // 혼 통로: 입 = 장착 표면, 몸통은 상자 안 (접었으면 단순 상자)
+    body = c.spec.folded ? (
+      <FoldedHornBody spec={c.spec} maxDepth={innerDepth(p.enclosure, c)} colors={p.colors} glow={sel} />
+    ) : (
+      <HornShell spec={c.spec} throatZ={-c.spec.length} color={p.colors.port} colors={p.colors} glow={sel} />
+    )
+    mouthOutline(c.spec)
   }
   return (
     <group
@@ -365,13 +394,15 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
       }}
     >
       {body}
-      {p.selected && rectOutline && <RectOutline hu={rectOutline[0]} hv={rectOutline[1]} color={p.colors.select} />}
-      {p.selected && !rectOutline && (
-        <mesh position={[0, 0, 0.004]} raycast={noRaycast}>
-          <ringGeometry args={[outline * 1.04, outline * 1.04 + 0.004, 64]} />
-          <meshBasicMaterial color={p.colors.select} side={DoubleSide} depthTest={false} transparent />
-        </mesh>
-      )}
+      <group position={[0, 0, outlineZ]}>
+        {p.selected && rectOutline && <RectOutline hu={rectOutline[0]} hv={rectOutline[1]} color={p.colors.select} />}
+        {p.selected && !rectOutline && (
+          <mesh position={[0, 0, 0.004]} raycast={noRaycast}>
+            <ringGeometry args={[outline * 1.04, outline * 1.04 + 0.004, 64]} />
+            <meshBasicMaterial color={p.colors.select} side={DoubleSide} depthTest={false} transparent />
+          </mesh>
+        )}
+      </group>
     </group>
   )
 })
@@ -504,6 +535,49 @@ function DriverBody(p: { id: string; model: DriverModel; reversed: boolean; colo
       </group>
     </group>
   )
+}
+
+/**
+ * 압축 드라이버 (혼 목에 물림): 목 뒤 (−z) 원통 몸통 + 목 판, 진동판은 목 바로 뒤 (움직임도 거기서).
+ * 원점 = 혼 목. 몸통 반경 = 프레임 반경 (목의 1.6 배 이상), 길이 = 장착 깊이.
+ */
+function CompressionBody(p: { id: string; model: DriverModel; throat: number; colors: EditorColors; glow: string | null }) {
+  const g = p.model.geometry
+  const rT = p.throat / 2
+  const rB = Math.max(g.frameDiameter / 2, rT * 1.6)
+  const L = Math.max(0.01, g.depth)
+  const rD = Math.min(Math.sqrt(p.model.ts.Sd / Math.PI), rB * 0.9)
+  const c = p.colors
+  return (
+    <group>
+      {/* 목 판 (혼과 맞닿는 고리) */}
+      <mesh position={[0, 0, -0.001]}>
+        <ringGeometry args={[rT, rB, 48]} />
+        <Mat color={c.magnet} glow={p.glow} metal={0.6} rough={0.4} side />
+      </mesh>
+      <mesh position={[0, 0, -L / 2 - 0.002]} rotation={ROT_X_POS}>
+        <cylinderGeometry args={[rB, rB, L, 40]} />
+        <Mat color={c.magnet} glow={p.glow} metal={0.7} rough={0.35} />
+      </mesh>
+      {/* 진동판 (목 안으로 보이는 돔) */}
+      <MotionDiaphragm id={p.id} radius={Math.min(rD, rT)} z0={-0.0015} colors={c}>
+        <mesh position={[0, 0, -0.0015]} rotation={ROT_X_POS} scale={[1, 0.5, 1]}>
+          <sphereGeometry args={[Math.min(rD, rT * 0.98), 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <Mat color={c.dome} glow={p.glow} metal={0.4} rough={0.3} />
+        </mesh>
+      </MotionDiaphragm>
+    </group>
+  )
+}
+
+/** 장착면에서 상자 안쪽 반대 벽까지 [m] (접힌 혼 몸통 깊이 한도, 칸막이 무시) */
+function innerDepth(e: Enclosure, c: Connector): number {
+  const inner = innerSize(e)
+  const m = c.mount
+  if (m.kind === 'face') return inner[m.face[1] === 'x' ? 0 : m.face[1] === 'y' ? 1 : 2] - 0.002
+  const d = e.dividers.find((x) => x.id === m.dividerId)
+  const a = d?.axis === 'x' ? 0 : d?.axis === 'y' ? 1 : 2
+  return inner[a] / 2
 }
 
 /** 포트: 장착 표면에서 −z(B면 쪽) 으로 관 길이만큼 + 입구 플랜지 */

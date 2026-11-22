@@ -9,11 +9,13 @@ import type {
   AmpChannel,
   Chamber,
   CoaxialSection,
+  CompressionSection,
   Connector,
   CrossoverPart,
   DiaphragmMaterialId,
   DiaphragmSpec,
   Divider,
+  DriverHorn,
   DriverModel,
   DriverRole,
   DspBlock,
@@ -22,6 +24,8 @@ import type {
   Grille,
   GrilleMaterialSpec,
   GrilleShape,
+  HornSection,
+  HornSpec,
   Mount,
   RoomFurniture,
   RoomSpec,
@@ -34,6 +38,9 @@ import { FURNITURE_IDS, FURNITURE_MAX_COUNT } from '../room/furniture'
 import { ROOM_MATERIAL_IDS } from '../room/materials'
 import { ROOM_ORIGIN_LIMIT, ROOM_SIZE_RANGE } from './ops'
 import { grilleIssues } from './grille/ops'
+import { COVERAGE_RANGE, HORN_PROFILES, MAX_SECTIONS, SECTION_PROFILES } from './horn/section'
+import { normalizeSections } from './horn/sections'
+import { hornProblems } from './problems'
 import type { BoxFill, FillMaterial } from '../sim/boxFill'
 import { DIAPHRAGM_MATERIALS } from '../sim/materials'
 import type { CableSpec, Stranding } from '../sim/cable'
@@ -198,6 +205,75 @@ function crossSection(v: unknown, p: string): PortCrossSection {
   }
 }
 
+/**
+ * 혼 값: 지름·길이 > 0 (지름 3 m, 길이 10 m 이하), 입 ≥ 목, hyperbolicT 0–1, 덮는 각 10–180°.
+ * 선택 필드는 있을 때만 넣는다 (왕복해도 같은 모양).
+ */
+function hornSpec(v: unknown, p: string): HornSpec {
+  const o = obj(v, p)
+  const s: { -readonly [K in keyof HornSpec]: HornSpec[K] } = {
+    profile: oneOf(o.profile, `${p}.profile`, HORN_PROFILES),
+    throatDiameter: pos(o.throatDiameter, `${p}.throatDiameter`, 3),
+    mouthWidth: pos(o.mouthWidth, `${p}.mouthWidth`, 3),
+    mouthHeight: pos(o.mouthHeight, `${p}.mouthHeight`, 3),
+    length: pos(o.length, `${p}.length`, 10),
+  }
+  if (o.sections === undefined && (s.mouthWidth < s.throatDiameter || s.mouthHeight < s.throatDiameter)) throw new Bad(`${p}: 입은 목보다 작을 수 없습니다`)
+  if (o.hyperbolicT !== undefined) s.hyperbolicT = num(o.hyperbolicT, `${p}.hyperbolicT`, 0, 1)
+  if (o.coverage !== undefined) {
+    const a = arr(o.coverage, `${p}.coverage`)
+    if (a.length !== 2) throw new Bad(`${p}.coverage: 숫자 2개여야 합니다`)
+    const [lo, hi] = COVERAGE_RANGE
+    s.coverage = [num(a[0], `${p}.coverage[0]`, lo, hi), num(a[1], `${p}.coverage[1]`, lo, hi)]
+  }
+  if (o.folded !== undefined) s.folded = bool(o.folded, `${p}.folded`)
+  if (o.sections !== undefined) {
+    const a = arr(o.sections, `${p}.sections`)
+    if (a.length < 1 || a.length > MAX_SECTIONS) throw new Bad(`${p}.sections: 구간 1~${MAX_SECTIONS}개여야 합니다`)
+    s.sections = a.map((x, i) => hornSection(x, `${p}.sections[${i}]`))
+    // 일관성 (length = Σ, 입 = 마지막 끝, 첫 시작 = 목) 은 맞춰 준다 — 그다음 입 ≥ 목 다시 확인
+    const n = normalizeSections(s)
+    if (n.mouthWidth < n.throatDiameter || n.mouthHeight < n.throatDiameter)
+      throw new Bad(`${p}: 마지막 구간 끝 (입) 은 목보다 작을 수 없습니다`)
+    if (n.length > 10) throw new Bad(`${p}: 구간 길이 합은 10 m 이하여야 합니다`)
+    return n
+  }
+  return s
+}
+
+/** 혼 구간 하나 */
+function hornSection(v: unknown, p: string): HornSection {
+  const o = obj(v, p)
+  const s: { -readonly [K in keyof HornSection]: HornSection[K] } = {
+    profile: oneOf(o.profile, `${p}.profile`, SECTION_PROFILES),
+    length: pos(o.length, `${p}.length`, 10),
+    endWidth: pos(o.endWidth, `${p}.endWidth`, 3),
+    endHeight: pos(o.endHeight, `${p}.endHeight`, 3),
+  }
+  if (o.startWidth !== undefined) s.startWidth = pos(o.startWidth, `${p}.startWidth`, 3)
+  if (o.startHeight !== undefined) s.startHeight = pos(o.startHeight, `${p}.startHeight`, 3)
+  if (o.hyperbolicT !== undefined) s.hyperbolicT = num(o.hyperbolicT, `${p}.hyperbolicT`, 0, 1)
+  return s
+}
+
+/** 드라이버 앞 혼: 0 ≤ protrusion ≤ length */
+function driverHorn(v: unknown, p: string): DriverHorn {
+  const o = obj(v, p)
+  const spec = hornSpec(o.spec, `${p}.spec`)
+  const protrusion = num(o.protrusion, `${p}.protrusion`, 0, spec.length)
+  return { spec, protrusion }
+}
+
+/** 압축 드라이버 앞부분 */
+function compression(v: unknown, p: string): CompressionSection {
+  const o = obj(v, p)
+  return {
+    exitDiameter: pos(o.exitDiameter, `${p}.exitDiameter`, 1),
+    chamberVolume: pos(o.chamberVolume, `${p}.chamberVolume`, 0.01),
+    phasePlugLength: pos(o.phasePlugLength, `${p}.phasePlugLength`, 1),
+  }
+}
+
 function connector(v: unknown, p: string): Connector {
   const o = obj(v, p)
   const base = {
@@ -207,7 +283,7 @@ function connector(v: unknown, p: string): Connector {
     sideA: side(o.sideA, `${p}.sideA`),
     sideB: side(o.sideB, `${p}.sideB`),
   }
-  const kind = oneOf(o.kind, `${p}.kind`, ['driver', 'port', 'pr'] as const)
+  const kind = oneOf(o.kind, `${p}.kind`, ['driver', 'port', 'pr', 'horn'] as const)
   if (kind === 'driver') {
     const t = obj(o.terminals, `${p}.terminals`)
     const pair = (v: unknown, q: string) => {
@@ -221,10 +297,12 @@ function connector(v: unknown, p: string): Connector {
       reversed: bool(o.reversed, `${p}.reversed`),
       terminals: { plus: id(t.plus, `${p}.terminals.plus`), minus: id(t.minus, `${p}.terminals.minus`) },
       ...(o.hfTerminals !== undefined ? { hfTerminals: pair(o.hfTerminals, `${p}.hfTerminals`) } : {}),
+      ...(o.horn !== undefined ? { horn: driverHorn(o.horn, `${p}.horn`) } : {}),
     }
   }
   if (kind === 'port')
     return { ...base, kind, crossSection: crossSection(o.crossSection, `${p}.crossSection`), length: pos(o.length, `${p}.length`, 5) }
+  if (kind === 'horn') return { ...base, kind, spec: hornSpec(o.spec, `${p}.spec`) }
   return {
     ...base,
     kind,
@@ -297,6 +375,7 @@ function driverModel(v: unknown, p: string): DriverModel {
     ...(o.sealedRear !== undefined ? { sealedRear: bool(o.sealedRear, `${p}.sealedRear`) } : {}),
     ...(o.coaxial !== undefined ? { coaxial: coaxial(o.coaxial, `${p}.coaxial`) } : {}),
     ...(o.material !== undefined ? { material: diaphragmSpec(o.material, `${p}.material`) } : {}),
+    ...(o.compression !== undefined ? { compression: compression(o.compression, `${p}.compression`) } : {}),
     geometry: {
       frameDiameter: pos(g.frameDiameter, `${p}.geometry.frameDiameter`, 3),
       cutoutDiameter: pos(g.cutoutDiameter, `${p}.geometry.cutoutDiameter`, 3),
@@ -487,7 +566,7 @@ export function parseScene(v: unknown, strict = true): ParseResult {
   if (!strict) return { ok: true, scene }
   let geo: string[]
   try {
-    geo = [...geometryIssues(scene), ...(scene.grilles ?? []).flatMap((g) => grilleIssues(scene, g))]
+    geo = [...geometryIssues(scene), ...(scene.grilles ?? []).flatMap((g) => grilleIssues(scene, g)), ...hornProblems(scene)]
   } catch (e) {
     geo = [(e as Error).message]
   }

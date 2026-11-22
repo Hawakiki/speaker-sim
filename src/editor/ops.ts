@@ -31,9 +31,12 @@ import type {
   Connector,
   CrossoverPart,
   Divider,
+  DriverConnector,
+  DriverHorn,
   DriverRole,
   Enclosure,
   FaceId,
+  HornSpec,
   Mount,
   RoomSpec,
   RoomSurfaceMaterialId,
@@ -44,6 +47,8 @@ import type {
 import type { BoxFill } from '../sim/boxFill'
 import type { CableSpec } from '../sim/cable'
 import type { PortCrossSection } from '../sim/systems/vented'
+import { hornSpecIssues } from './horn/section'
+import { normalizeSections } from './horn/sections'
 import type { ConnectorTemplate, MountTarget } from './model'
 
 type UV = readonly [number, number]
@@ -279,13 +284,30 @@ export function rebuildChambers(before: SpeakerScene, after: SpeakerScene, enclo
 // 배치 clamp · 빈 자리 찾기
 // ---------------------------------------------------------------------------
 
-/** 장착면 위 차지 영역 (사각 포트는 사각형). 모델이 없으면 반경 0 원 */
+/**
+ * 장착면 위 차지 영역 (사각 포트는 사각형). 모델이 없으면 반경 0 원.
+ * 드라이버 앞 혼이 있으면 프레임과 혼 입을 함께 덮는 영역 (둥근 입 = 큰 원, 사각 입 = 둘을 덮는 사각형).
+ */
 export function footprintOf(scene: SpeakerScene, c: Connector): Footprint {
+  let fp: Footprint
   try {
-    return footprint(scene, c)
+    fp = footprint(scene, c)
   } catch {
-    return { kind: 'circle', r: 0 }
+    fp = { kind: 'circle', r: 0 }
   }
+  if (c.kind !== 'driver' || !c.horn) return fp
+  const mouth = mouthFootprint(c.horn.spec)
+  const [fu, fv] = footprintHalfSpan(fp)
+  if (mouth.kind === 'circle' && fp.kind === 'circle') return { kind: 'circle', r: Math.max(mouth.r, fp.r) }
+  const [mu, mv] = footprintHalfSpan(mouth)
+  return { kind: 'rect', hu: Math.max(mu, fu), hv: Math.max(mv, fv) }
+}
+
+/** 혼 입의 차지 영역: 둥근 입 (가로 = 세로) 은 원, 아니면 사각 (geometry.footprint 의 혼 통로 규약과 같음) */
+export function mouthFootprint(spec: HornSpec): Footprint {
+  return spec.mouthWidth === spec.mouthHeight
+    ? { kind: 'circle', r: spec.mouthWidth / 2 }
+    : { kind: 'rect', hu: spec.mouthWidth / 2, hv: spec.mouthHeight / 2 }
 }
 
 /** 차지 영역 지정: 반경 (원) 또는 Footprint */
@@ -717,7 +739,7 @@ export function templateName(scene: SpeakerScene, t: ConnectorTemplate): string 
     const m = scene.driverModels.find((x) => x.id === t.modelId) ?? DRIVER_LIBRARY.find((x) => x.id === t.modelId)
     return m ? ROLE_NAME[m.role] : '드라이버'
   }
-  return t.kind === 'port' ? '포트' : '패시브 라디에이터'
+  return t.kind === 'port' ? '포트' : t.kind === 'horn' ? '혼 통로' : '패시브 라디에이터'
 }
 
 /** 라이브러리 모델을 장면 사본에 넣기 (이미 있으면 그대로) */
@@ -830,7 +852,11 @@ export function addConnector(scene: SpeakerScene, args: AddConnectorArgs): Speak
       terminals: { plus: lf, minus: 'gnd' },
     }, hf)
   } else if (t.kind === 'port') c = { id, name, kind: 'port', mount: mount0, ...sides0, crossSection: t.crossSection, length: t.length }
-  else c = { id, name, ...t, kind: 'pr', mount: mount0, ...sides0 }
+  else if (t.kind === 'horn') {
+    const spec = normalizeSections(t.spec)
+    checkHornSpec(spec)
+    c = { id, name, kind: 'horn', mount: mount0, ...sides0, spec }
+  } else c = { id, name, ...t, kind: 'pr', mount: mount0, ...sides0 }
   const r = footprintOf(next, c)
   const uv =
     args.avoidOverlap === false
@@ -873,7 +899,9 @@ export function remountConnector(scene: SpeakerScene, id: string, target: MountT
 /** 드라이버 뒤집기 (자석이 A면 쪽으로). 드라이버가 아니면 그대로 */
 export function flipConnector(scene: SpeakerScene, id: string): SpeakerScene {
   const c = findConnector(scene, id)
-  return c.kind === 'driver' ? replaceConnector(scene, { ...c, reversed: !c.reversed }) : scene
+  if (c.kind !== 'driver') return scene
+  if (c.horn) throw new Error('혼을 단 드라이버는 뒤집을 수 없습니다. 혼을 먼저 떼세요')
+  return replaceConnector(scene, { ...c, reversed: !c.reversed })
 }
 
 /** 연결체 복제 → 같은 자리 옆 빈 곳 */
@@ -905,6 +933,103 @@ export interface ConnectorPatch {
   readonly addedMass?: number
   readonly Xmax?: number
   readonly frameDiameter?: number
+  /** 드라이버 앞 혼: 값 = 달기·바꾸기, null = 떼기 (동축·뒤집은 드라이버는 거부) */
+  readonly horn?: DriverHorn | null
+  /** 혼 통로 단면·길이·접음 */
+  readonly spec?: HornSpec
+}
+
+/** 혼 값이 잘못이면 첫 문제를 Error 로 */
+export function checkHornSpec(spec: HornSpec): void {
+  const issues = hornSpecIssues(spec)
+  if (issues.length > 0) throw new Error(issues[0])
+}
+
+/** 드라이버 앞 혼 검사: 값 범위 + 0 ≤ 돌출 ≤ 길이 */
+export function checkDriverHorn(h: DriverHorn): void {
+  checkHornSpec(h.spec)
+  if (!(Number.isFinite(h.protrusion) && h.protrusion >= 0)) throw new Error('돌출 길이는 0 이상이어야 합니다')
+  if (h.protrusion > h.spec.length + 1e-12) throw new Error('돌출 길이는 혼 길이보다 길 수 없습니다')
+}
+
+/** 이 드라이버에 혼을 달 수 있는지 — 못 달면 이유 (동축 유닛, 뒤집어 장착) */
+export function hornBlockReason(scene: SpeakerScene, c: DriverConnector): string | null {
+  if (scene.driverModels.find((m) => m.id === c.modelId)?.coaxial) return '동축 유닛에는 혼을 달 수 없습니다'
+  if (c.reversed) return '뒤집어 장착한 드라이버에는 혼을 달 수 없습니다'
+  return null
+}
+
+/** 드라이버에서 horn 필드 빼기 */
+function withoutHorn(c: DriverConnector): DriverConnector {
+  const rest: { -readonly [K in keyof DriverConnector]: DriverConnector[K] } = { ...c }
+  delete rest.horn
+  return rest
+}
+
+/** 드라이버에 혼 달기 (이미 있으면 바꿈) — updateConnector 의 horn 패치 */
+export function attachDriverHorn(scene: SpeakerScene, id: string, horn: DriverHorn): SpeakerScene {
+  const c = findConnector(scene, id)
+  if (c.kind !== 'driver') throw new Error('혼은 드라이버에만 달 수 있습니다')
+  return updateConnector(scene, id, { horn })
+}
+
+/** 드라이버 혼 떼기 */
+export function detachDriverHorn(scene: SpeakerScene, id: string): SpeakerScene {
+  return updateConnector(scene, id, { horn: null })
+}
+
+/** 혼 값 일부 바꾸기 (빈 칸은 그대로). 길이가 돌출보다 짧아지면 돌출을 길이로 줄인다 (통째 돌출 유지) */
+export interface HornPatch {
+  readonly profile?: HornSpec['profile']
+  readonly throatDiameter?: number
+  readonly mouthWidth?: number
+  readonly mouthHeight?: number
+  readonly length?: number
+  readonly hyperbolicT?: number
+  readonly coverage?: readonly [number, number]
+  readonly folded?: boolean
+  readonly protrusion?: number
+}
+
+/** HornSpec 에 패치 (검사는 부르는 쪽 — update 가 한다) */
+export function patchHornSpec(spec: HornSpec, p: HornPatch): HornSpec {
+  let s: { -readonly [K in keyof HornSpec]: HornSpec[K] } = { ...spec }
+  const keys = ['profile', 'throatDiameter', 'mouthWidth', 'mouthHeight', 'length', 'hyperbolicT', 'coverage'] as const
+  for (const k of keys) if (p[k] !== undefined) s = { ...s, [k]: p[k] }
+  if (p.folded !== undefined) {
+    if (p.folded) s.folded = true
+    else delete s.folded
+  }
+  // 구간 혼이면 길이·입은 구간이 정한다 (직접 고친 값은 구간 값으로 되돌아감)
+  return normalizeSections(s)
+}
+
+/**
+ * 혼 값을 함수로 바꾸기 (구간 편집 등) — 드라이버 혼이든 혼 통로든. 드라이버는 길이가 돌출보다 짧아지면 돌출 = 길이.
+ */
+export function editHornSpec(scene: SpeakerScene, id: string, fn: (spec: HornSpec) => HornSpec): SpeakerScene {
+  const c = findConnector(scene, id)
+  if (c.kind === 'horn') return updateConnector(scene, id, { spec: fn(c.spec) })
+  if (c.kind !== 'driver' || !c.horn) throw new Error('이 부품에는 혼이 없습니다')
+  const spec = normalizeSections(fn(c.horn.spec))
+  return updateConnector(scene, id, { horn: { spec, protrusion: Math.min(c.horn.protrusion, spec.length) } })
+}
+
+/** 드라이버 혼 값 편집 (히스토리 1건 = apply 1번) */
+export function updateDriverHorn(scene: SpeakerScene, id: string, p: HornPatch): SpeakerScene {
+  const c = findConnector(scene, id)
+  if (c.kind !== 'driver' || !c.horn) throw new Error('이 드라이버에는 혼이 없습니다')
+  const spec = patchHornSpec(c.horn.spec, p)
+  const want = p.protrusion ?? c.horn.protrusion
+  const protrusion = p.protrusion === undefined && want > spec.length ? spec.length : want
+  return updateConnector(scene, id, { horn: { spec, protrusion } })
+}
+
+/** 혼 통로 값 편집 */
+export function updateHornPassage(scene: SpeakerScene, id: string, p: HornPatch): SpeakerScene {
+  const c = findConnector(scene, id)
+  if (c.kind !== 'horn') throw new Error('혼 통로가 아닙니다')
+  return updateConnector(scene, id, { spec: patchHornSpec(c.spec, p) })
 }
 
 const positive = (x: number | undefined, what: string) => {
@@ -922,7 +1047,21 @@ export function updateConnector(scene: SpeakerScene, id: string, patch: Connecto
       // 동축 ↔ 일반: HF 단자를 만들거나 뺀다 (새 HF 는 앰프 병렬 / 빈 채널)
       nc = withHfTerminals(next, { ...nc, modelId: patch.modelId }, defaultDriveNodes(next, 1)[0])
     }
-    if (patch.reversed !== undefined && patch.reversed !== nc.reversed) nc = { ...nc, reversed: patch.reversed }
+    if (patch.reversed !== undefined && patch.reversed !== nc.reversed) {
+      if (nc.horn && patch.horn !== null) throw new Error('혼을 단 드라이버는 뒤집을 수 없습니다. 혼을 먼저 떼세요')
+      nc = { ...nc, reversed: patch.reversed }
+    }
+    if (patch.horn === null) {
+      if (nc.horn) nc = withoutHorn(nc)
+    } else if (patch.horn !== undefined) {
+      const why = hornBlockReason(next, nc)
+      if (why) throw new Error(why)
+      const horn = { spec: normalizeSections(patch.horn.spec), protrusion: patch.horn.protrusion }
+      checkDriverHorn(horn)
+      nc = { ...nc, horn }
+    } else if (patch.modelId !== undefined && nc.horn && next.driverModels.find((m) => m.id === patch.modelId)?.coaxial)
+      // 모델을 동축으로 바꿈 → 계약상 혼을 못 단다
+      throw new Error('동축 유닛에는 혼을 달 수 없습니다. 혼을 먼저 떼세요')
   } else if (nc.kind === 'port') {
     if (patch.crossSection) {
       const x = patch.crossSection
@@ -936,7 +1075,11 @@ export function updateConnector(scene: SpeakerScene, id: string, patch: Connecto
     positive(patch.length, '포트 길이')
     if (patch.length !== undefined && patch.length !== nc.length) nc = { ...nc, length: patch.length }
   } else if (nc.kind === 'horn') {
-    // TODO(혼 에디터 작업): 혼 통로 편집 op (형상·목·입·길이·접음)
+    if (patch.spec) {
+      const spec = normalizeSections(patch.spec)
+      checkHornSpec(spec)
+      nc = { ...nc, spec }
+    }
   } else {
     const keys = ['Sd', 'Mmd', 'Cms', 'Qms', 'Xmax', 'frameDiameter'] as const
     for (const k of keys) {
