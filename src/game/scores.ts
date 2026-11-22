@@ -1,7 +1,28 @@
 /**
  * 점수 (0–100, 높을수록 좋음). 모든 식은 끝에서 [0, 100] 로 자르고, NaN 이 들어오면 중립값 50 으로 본다.
  *
- * spec (물리 성능) = 0.35·평탄 + 0.20·저음 + 0.20·최대 음압 + 0.15·왜곡 + 0.10·감도
+ * spec (물리 성능) = 약점 문 ( 윗부분 펴기 ( M ) ),  M = 0.35·평탄 + 0.20·저음 + 0.20·최대 음압 + 0.15·왜곡 + 0.10·감도
+ *   윗부분 펴기 (stretchTop): M ≤ 55 그대로, 55 < M 에서 M + 22·s(u), u = clamp((M − 55)/22), s = 3u² − 2u³ (smoothstep —
+ *     55 와 77 에서 기울기 1 로 이어지고 가운데 66 에서 최대 2.5). 왜: 항목마다 끝점을 "모음 상위 10 % ≈ 90" 으로 맞췄지만
+ *     다섯 항목의 가중 평균은 서로 상쇄돼 가운데로 몰린다 — 모음의 M 은 중간값 54 · 상위 10 % ≈ 72 · 최고 77 이었다
+ *     (어느 설계도 모든 항목에서 상위권이 아니다). 평균의 위쪽 퍼짐을 항목 눈금 (상위 ≈ 90) 으로 되돌리되, 중간값과 그 아래
+ *     (엉망은 이미 항목 0 점으로 충분히 퍼져 있다) 는 건드리지 않는다. 결과 M 57 → 57.5 · 63 → 69.6 · 70 → 86.7 · 72 → 91.1 · 77 → 99.
+ *     lift·top 은 "상위권 다섯 (M 69.6–77) 이 85 이상, 중간 무리 (M ≤ 65) 는 75 아래" 가 되는 가장 작은 값.
+ *   약점 문 (WEAK_GATE): 펴진 값이 90 을 넘으면 넘은 몫 × clamp((가장 약한 항목 − 50)/30) 만 인정 (가중치 0 인 항목 빼고).
+ *     가장 약한 항목이 50 이하면 90 이 끝, 80 이상이면 그대로 — "모든 항목이 좋아야 90 위" (예: 웨이브가이드 M 77 → 펴기 99
+ *     이지만 저음 44 라 90, 혼 M 72 → 91 이지만 저음 31 이라 90, SIGMA 2세대 사용자 값은 최대 음압 49 라 90).
+ *   코일 사망 상한 (아래) 은 펴기 전 M 에 건다.
+ *   서브우퍼 (measure.ts 판별, m.sub) 는 서브 기준 — 풀레인지 기준 (청취창 300 Hz–10 kHz σ, 100 Hz–10 kHz 대역 최대 음압·THD)
+ *     은 서브가 맡지 않는 대역이라 뺀다 (예전엔 사용자 다운파이어링 서브가 300 Hz–1 kHz 청취창 σ 로 85점 — 전체 최고였다):
+ *     M = 0.20·통과대역 평탄 + 0.30·저음 끝 + 0.25·저역 최대 음압 + 0.15·저역 왜곡 + 0.10·감도 (액티브는 감도 빼고 다시 합 1)
+ *     통과대역 평탄 = 통과대역 σ 0.3 dB → 100, 2.0 dB → 0 (좁은 1–2 옥타브라 풀레인지보다 빡빡하게. 모음 0.37 · 0.71 · 0.92 ·
+ *       0.96 · 4.47 dB → 96 · 76 · 64 · 61 · 0)
+ *     저음 끝 = ½·절대 + ½·상자 대비 (상자 대비는 풀레인지와 같은 철의 법칙 식), 절대 = log(80/f6)/log(80/20) — 서브는 20 Hz → 100,
+ *       80 Hz (서브 크로스오버 자리) → 0. 모음 f6 24 · 27 · 34 · 35 · 56 Hz → 87 · 78 · 62 · 60 · 26
+ *     저역 최대 음압 = ½·절대 + ½·상자 대비: 절대 = 95 dB → 0, 115 dB → 100, 상자 대비 = 60 + 6·(L − L_서브기대),
+ *       L_서브기대 = 106 + 8·log₁₀(V_b / 30 L) (풀레인지 회귀선과 같은 기울기, 30 L 의 106 dB = 모음 서브 5개를 30 L 로 옮긴 중간값)
+ *     저역 왜곡 = 풀레인지와 같은 log 눈금 (0.1 % → 100, 10 % → 0) 을 저역 THD 에. 감도는 같은 식 (서브는 기준 대역이 저음).
+ *     펴기·약점 문도 같다.
  *   끝점은 설계 모음 (예제·템플릿 11 + 사용자 작품 20, 사본 빼고 26 + 사용자 SIGMA 2세대 값) 을 재서 정했다:
  *   각 항목에서 모음의 중간값 ≈ 55–65, 상위 10 % ≈ 90 이 되게 (아래 분포 → 끝점).
  *   평탄 = 청취창 σ 0.7 dB → 100, 2.4 dB → 0 (선형). σ 분포 p10 0.81 · p50 1.31 · p90 3.05 dB → 94 · 64 · 0
@@ -40,37 +61,44 @@
  *   (두 배 60, 네 배 20).
  * overall (별점·평판) = 0.30·spec + 0.15·ironLaw + 0.10·realism + 0.25·honesty + 0.20·price, 별점 = overall/20 을 0.5 단위 반올림.
  *
- * 보정 표 (성능 spec, 보정 전 → 후 · 등급은 SPEC_GRADE 67/45. 사용자 작품은 저장소 밖 개인 파일 — 표에만 적는다):
- *   설계                          부피 L  정렬     σ dB  f6 Hz  최대 dB  THD %  감도 dB   spec 전 → 후
- *   [예제] 웨이브가이드 2웨이       15.5  밀폐     0.70   100   104.8   0.22   87.5     70 → 77 좋음
- *   [예제] 다운파이어링 서브        31.8  밀폐     1.02    34   106.8   0.25   88.6     73 → 78 좋음
- *   [예제] 터널형 아이소배릭 서브   36.8  밀폐     1.12    35   107.9   0.34   88.4     71 → 75 좋음
- *   [예제] 15" 혼 모니터 (액티브)  138.5  벤트     1.26    67   121.4   0.08   96.0     76 → 72 좋음
- *   [예제] 베릴륨 3웨이 = NS-1000M  59.8  밀폐     0.82    47   106.4   0.28   72.6     65 → 71 좋음
- *   [예제] PR 2웨이 = A6B           17.2  PR       0.75    45   102.2   0.47   78.1     65 → 70 좋음
- *   [예제] 가성비 5인치 PR           6.7  PR       1.18    71   101.6   0.34   84.3     65 → 64 보통
- *   [예제] 2웨이 밀폐형              9.5  밀폐     1.21   126   103.1   0.59   88.2     62 → 63 보통
- *   [예제] 알루미늄 뒤 포트 = 엘락  24.5  벤트     1.00    27    96.7   0.65   74.1     58 → 60 보통
- *   [예제] 숨은 우퍼 동축 (액티브)  16.8  벤트     1.14   112    97.3   0.79   86.8     57 → 57 보통
- *   [예제] 4차 밴드패스 서브        54.3  벤트     3.05    24   104.1   1.72   88.7     47 → 42 낮음
- *   [사용자] 다운파이어링 서브      37.4  벤트     0.81    27   108.3   0.27   89.2     79 → 85 좋음
- *   [사용자] ULTRA SIGMA 2세대      17.8  밀폐     0.75    40    99.9   ≈1.0   79.2     66 → 74 좋음 (화면 값으로 계산)
- *   [사용자] 다중 챔버 서브        138.7  밀폐     1.31    56   113.8   0.14   95.0     73 → 71 좋음
- *   [사용자] 포트 동물원 톨보이     65.2  벤트     1.00    50   106.5   0.75   87.0     63 → 64 보통
- *   [사용자] L100                   81.3  벤트     1.70    32   104.3   0.17   86.9     65 → 60 보통 (σ 가 중간값보다 나쁨)
- *   [사용자] A7X                    11.0  벤트     2.02    63   107.1   0.08   86.5     67 → 58 보통
- *   [사용자] LS50 오마주            10.2  벤트     1.47    56   101.3   0.49   83.7     61 → 57 보통
- *   [사용자] ATC SCM300            303.1  벤트     1.56    60   112.3   0.69   83.0     56 → 51 보통
- *   [사용자] MTM 3웨이              57.9  벤트     2.00    84   105.8   0.72   92.9     58 → 49 보통
- *   [사용자] 4웨이 괴물 톨보이     114.6  밀폐     2.96    34   109.0   0.14   80.3     48 → 42 낮음
- *   [사용자] 보스 MusicMonitor       0.7  벤트     1.78   212    91.6   0.51   85.1     49 → 41 낮음
- *   [사용자] NS-10M                  9.4  밀폐     3.01   119   103.1   1.38   87.8     42 → 37 낮음
- *   [사용자] 동축 3웨이 (옆집게인)  21.9  벤트     2.17    71    97.2   0.80   85.4     45 → 33 낮음
- *   [사용자] 흑화 아방가르드       352.0  밀폐     3.22   266   108.5   0.55  105.3     37 → 31 낮음
- *   [사용자] 드비알레 짭 (액티브)   42.8  밀폐     5.57    21    97.8   1.62†  83.5     20 → 20 낮음 († 90 dB 코일 사망 → 상한 20)
- *   [사용자] 8330A 클론 (액티브)     4.8  벤트     3.89    94    93.8  41.6†   88.2     17 → 18 낮음
- *   사용자 작품 20개 중간값 58 → 54 (보통), 상위권 (A6B·NS-1000M·SIGMA 2세대) 65–66 "보통" → 70–74 "좋음", 엉망 ≤ 42 "낮음".
- *   예전 등급 (좋음 80) 으로는 31개 중 "좋음" 이 하나도 없었다 (최고 79).
+ * 보정 표 (성능 spec. "M" = 가중 평균 = 지난 보정의 spec, "→" = 펴기·약점 문·서브 기준 뒤. 등급은 SPEC_GRADE 80/45.
+ *   ★ = 정직 자동 스펙표·적정가일 때 별 (예제는 release.test 실측, 사용자 작품은 현실성 100 가정의 어림 ≈).
+ *   사용자 작품은 저장소 밖 개인 파일 — 표에만 적는다):
+ *   설계                          부피 L  정렬     σ dB  f6 Hz  최대 dB  THD %  감도 dB  철법칙   M → spec       ★
+ *   [예제] 웨이브가이드 2웨이       15.5  밀폐     0.70   100   104.8   0.22   87.5     56   77 → 90 좋음   4.5 (저음 44 가 문, 막은 건 효율)
+ *   [예제] 15" 혼 모니터 (액티브)  138.5  벤트     1.26    67   121.4   0.08   96.0     73   72 → 90 좋음   4.5 (저음 31 이 문)
+ *   [예제] 베릴륨 3웨이 = NS-1000M  59.8  밀폐     0.82    47   106.4   0.28   72.6      0   71 → 89 좋음   4   (효율 한계의 1/16)
+ *   [예제] PR 2웨이 = A6B           17.2  PR       0.75    45   102.2   0.47   78.1     11   70 → 86 좋음   4
+ *   [예제] 가성비 5인치 PR           6.7  PR       1.18    71   101.6   0.34   84.3     49   64 → 73 보통   4
+ *   [예제] 2웨이 밀폐형              9.5  밀폐     1.21   126   103.1   0.59   88.2     71   63 → 70 보통   4.5
+ *   [예제] 알루미늄 뒤 포트 = 엘락  24.5  벤트     1.00    27    96.7   0.65   74.1     50   60 → 63 보통   4
+ *   [예제] 숨은 우퍼 동축 (액티브)  16.8  벤트     1.14   112    97.3   0.79   86.8     92   57 → 58 보통   4.5
+ *   [시험] SIGMA 2세대 근사 (액티브) 18.6  밀폐     —      42     —       —      —      100   65 → 75 보통
+ *   [사용자] ULTRA SIGMA 2세대      17.8  밀폐     0.75    40    99.9   0.8    79.2    100   77 → 90 좋음   5   (화면 값으로 계산 —
+ *                                    평탄 97 · 저음 87 · 최대 음압 49 · 왜곡 55, 펴기 99 → 약점 문 90, 종합 97 — release.test)
+ *   [사용자] 포트 동물원 톨보이     65.2  벤트     1.00    50   106.5   0.75   87.0     10   64 → 72 보통   ≈4
+ *   [사용자] L100                   81.3  벤트     1.70    32   104.3   0.17   86.9     80   60 → 62 보통   ≈4.5
+ *   [사용자] A7X                    11.0  벤트     2.02    63   107.1   0.08   86.5     75   58 → 60 보통   ≈4
+ *   [사용자] LS50 오마주            10.2  벤트     1.47    56   101.3   0.49   83.7     56   57 → 58 보통   ≈4
+ *   [사용자] ATC SCM300            303.1  벤트     1.56    60   112.3   0.69   83.0      0   51 → 51 보통
+ *   [사용자] MTM 3웨이              57.9  벤트     2.00    84   105.8   0.72   92.9    100   49 → 49 보통
+ *   [사용자] 4웨이 괴물 톨보이     114.6  밀폐     2.96    34   109.0   0.14   80.3      0   42 → 42 낮음
+ *   [사용자] 보스 MusicMonitor       0.7  벤트     1.78   212    91.6   0.51   85.1      6   41 → 41 낮음
+ *   [사용자] NS-10M                  9.4  밀폐     3.01   119   103.1   1.38   87.8     84   37 → 37 낮음
+ *   [사용자] 동축 3웨이 (옆집게인)  21.9  벤트     2.17    71    97.2   0.80   85.4      9   33 → 33 낮음
+ *   [사용자] 흑화 아방가르드       352.0  밀폐     3.22   266   108.5   0.55  105.3      0   31 → 31 낮음
+ *   [사용자] 드비알레 짭 (액티브)   42.8  밀폐     5.57    21    97.8   1.62†  83.5     29   31 → 20 낮음 († 90 dB 코일 사망 → 상한 20)
+ *   [사용자] 8330A 클론 (액티브)     4.8  벤트     3.89    94    93.8  41.6†   88.2     50   18 → 18 낮음
+ *   서브 (서브 기준 — σ 는 통과대역, 최대는 20–63 Hz Pa 평균, THD 는 저역):
+ *   설계                          부피 L  정렬  통과대역 σ  f6 Hz  저역 최대  저역 THD  감도  철법칙   예전 → spec
+ *   [예제] 터널형 아이소배릭 서브   36.8  밀폐   50–120 0.71   35    104.6     0.41    88.4    53     75 → 72 보통 ★4
+ *   [예제] 다운파이어링 서브        31.8  밀폐   45–120 0.96   34    104.9     0.26    88.6    79     78 → 72 보통 ★4.5
+ *   [예제] 4차 밴드패스 서브        54.3  벤트   24–120 4.47   24    105.3     1.40    88.7   100     42 → 51 보통 ★4.5 (평탄 0 — 깊지만 원노트)
+ *   [사용자] 다운파이어링 서브      37.4  벤트   30–120 0.37   27    108.4     0.64    89.2   100     85 → 93 좋음 ★≈5 (왜곡 60 이 문)
+ *   [사용자] 다중 챔버 서브        138.7  밀폐   75–150 0.92   56    109.8     0.14    95.0     0     71 → 57 보통 ★≈3.5 (139 L 에 f6 56 Hz)
+ *   사용자 작품 20개 중간값 54 → 54 (그대로), 풀레인지 상위권 70–77 → 86–90 "좋음", 중간 무리 57–64 → 58–73 "보통".
+ *   별: 5개 = 종합 95 = (정직·가격·현실성 만점일 때) 0.30·spec + 0.15·철법칙 ≥ 40 — 효율까지 좋아야 한다. 저장소 풀레인지 예제는
+ *   철의 법칙 0–73 이라 최고 4.5 (리뷰가 무엇이 별 하나를 막았는지 숫자로 말한다 — review.ts fifthStar).
  */
 import { GRADE_RANK, sceneRealism } from '../editor/realism'
 import { STANDARD_AIR } from '../sim/air'
@@ -85,7 +113,8 @@ export const kEtaOf = (m: Pick<Measurement, 'scene'>): number => (m.scene.connec
 
 /**
  * 점수 등급 (화면 막대·리뷰 글이 같이 쓴다). 화면에 보이는 정수 (반올림) 로 매긴다 — "70점 보통" 같은 모순 방지.
- * 성능은 머리 주석 표의 분포에 맞춘 따로 경계: 좋음 67 = 상위권 무리 (70↑) 와 중간 무리 (64↓) 사이 빈틈,
+ * 성능은 머리 주석 표의 분포에 맞춘 따로 경계: 좋음 80 (다른 점수와 같은 값) = 상위권 무리 (86↑) 와 중간 무리 (75↓ — SIGMA
+ *   시험 근사 75) 사이 빈틈,
  *   보통 45 = 중간 무리 (49↑) 와 아래 무리 (42↓) 사이 빈틈. 나머지 점수 (정직·가격·평판…) 는 그대로 80·50.
  */
 export interface GradeCut {
@@ -93,7 +122,7 @@ export interface GradeCut {
   readonly fair: number
 }
 export const SCORE_GRADE: GradeCut = { good: 80, fair: 50 }
-export const SPEC_GRADE: GradeCut = { good: 67, fair: 45 }
+export const SPEC_GRADE: GradeCut = { good: 80, fair: 45 }
 export type Grade = 'good' | 'fair' | 'low'
 export const gradeOf = (v: number, cut: GradeCut = SCORE_GRADE): Grade => {
   const r = Math.round(v)
@@ -102,6 +131,12 @@ export const gradeOf = (v: number, cut: GradeCut = SCORE_GRADE): Grade => {
 export const GRADE_TEXT: Readonly<Record<Grade, string>> = { good: '좋음', fair: '보통', low: '낮음' }
 export const RETAIL_MULTIPLE = 4
 export const SPEC_WEIGHTS = { flatness: 0.35, bass: 0.2, maxSpl: 0.2, thd: 0.15, sensitivity: 0.1 } as const
+/** 서브우퍼 가중치 (머리 주석) — 서브의 일은 깊고 크게 */
+export const SUB_SPEC_WEIGHTS = { flatness: 0.2, bass: 0.3, maxSpl: 0.25, thd: 0.15, sensitivity: 0.1 } as const
+/** 윗부분 펴기: 가중 평균 knee 아래는 그대로, knee–top 에서 lift 만큼 S 자로 올림 (머리 주석) */
+export const TOP_STRETCH = { knee: 55, top: 77, lift: 22 } as const
+/** 약점 문: 펴진 점수가 cap 을 넘으면 넘은 몫 × clamp((가장 약한 항목 − floor) / span) 만 인정 */
+export const WEAK_GATE = { cap: 90, floor: 50, span: 30 } as const
 export const OVERALL_WEIGHTS = { spec: 0.3, ironLaw: 0.15, realism: 0.1, honesty: 0.25, price: 0.2 } as const
 
 const clamp = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(100, x)) : 50)
@@ -135,38 +170,87 @@ export function maxSplParts(m: Measurement): { abs: number; rel: number | null }
   return { abs, rel }
 }
 
+/** 서브 저역 최대 음압 기대값 [dB] (머리 주석 — 30 L 에서 106 dB, 풀레인지 회귀선과 같은 +8 dB/10배) */
+export const expectedSubLfSpl = (Vb: number): number => 106 + 8 * Math.log10(Math.max(Vb, 1e-6) / 0.03)
+
+/** THD [%] → 점수 (0.1 % → 100, 10 % → 0, log) */
+const thdPart = (v: number) => (Number.isFinite(v) && v > 0 ? clamp(100 * (1 - (Math.log10(v) + 1) / 2)) : 50)
+
+/** 저음 상자 대비 점수 */
+const bassRel = (m: Measurement) => {
+  const oct = bassRelOctaves(m)
+  return Number.isFinite(oct) ? clamp(85 + 60 * oct) : 50
+}
+
 export function specParts(m: Measurement): SpecParts {
   const s = m.sheet
+  if (m.sub) {
+    const u = m.sub
+    const lf = u.lfMaxSpl
+    return {
+      flatness: lin(u.sd, 2.0, 0.3),
+      bass: (clamp((100 * Math.log(80 / s.f6)) / Math.log(80 / 20)) + bassRel(m)) / 2,
+      maxSpl: m.volume > 0 && Number.isFinite(lf) ? (lin(lf, 95, 115) + clamp(60 + 6 * (lf - expectedSubLfSpl(m.volume)))) / 2 : lin(lf, 95, 115),
+      thd: thdPart(u.lfThd),
+      sensitivity: lin(s.sensitivity2V83, 75, 95),
+    }
+  }
   const abs = clamp((100 * Math.log(300 / s.f6)) / Math.log(300 / 20))
-  const oct = bassRelOctaves(m)
-  const rel = Number.isFinite(oct) ? clamp(85 + 60 * oct) : 50
   const ms = maxSplParts(m)
   return {
     flatness: lin(s.listeningWindowSd, 2.4, 0.7),
-    bass: (abs + rel) / 2,
+    bass: (abs + bassRel(m)) / 2,
     maxSpl: ms.rel === null ? ms.abs : (ms.abs + ms.rel) / 2,
-    thd: Number.isFinite(s.thdAt90) && s.thdAt90 > 0 ? clamp(100 * (1 - (Math.log10(s.thdAt90) + 1) / 2)) : 50,
+    thd: thdPart(s.thdAt90),
     sensitivity: lin(s.sensitivity2V83, 75, 95),
   }
 }
 
-/** 이 제품에 쓰는 spec 가중치 (액티브는 감도 0, 나머지 다시 합 1) */
-export function specWeights(active: boolean): Readonly<Record<keyof SpecParts, number>> {
-  if (!active) return SPEC_WEIGHTS
-  const rest = 1 - SPEC_WEIGHTS.sensitivity
+/** 이 제품에 쓰는 spec 가중치 (서브는 서브 가중치, 액티브는 감도 0 · 나머지 다시 합 1) */
+export function specWeights(active: boolean, sub = false): Readonly<Record<keyof SpecParts, number>> {
+  const base = sub ? SUB_SPEC_WEIGHTS : SPEC_WEIGHTS
+  if (!active) return base
+  const rest = 1 - base.sensitivity
   return {
-    flatness: SPEC_WEIGHTS.flatness / rest,
-    bass: SPEC_WEIGHTS.bass / rest,
-    maxSpl: SPEC_WEIGHTS.maxSpl / rest,
-    thd: SPEC_WEIGHTS.thd / rest,
+    flatness: base.flatness / rest,
+    bass: base.bass / rest,
+    maxSpl: base.maxSpl / rest,
+    thd: base.thd / rest,
     sensitivity: 0,
   }
 }
 
+const weightsOf = (m: Pick<Measurement, 'active' | 'sub'>) => specWeights(m.active, m.sub !== null)
+
+/** 항목 가중 평균 (펴기 전) */
+export function specMean(m: Measurement, p: SpecParts = specParts(m)): number {
+  const w = weightsOf(m)
+  return w.flatness * p.flatness + w.bass * p.bass + w.maxSpl * p.maxSpl + w.thd * p.thd + w.sensitivity * p.sensitivity
+}
+
+/** 윗부분 펴기 (머리 주석): M ≤ knee 그대로, knee–top 에서 lift·smoothstep 만큼 올림, top 위는 +lift */
+export function stretchTop(M: number): number {
+  const { knee, top, lift } = TOP_STRETCH
+  if (!Number.isFinite(M)) return M
+  const u = Math.max(0, Math.min(1, (M - knee) / (top - knee)))
+  return M + lift * u * u * (3 - 2 * u)
+}
+
+/** 점수에 들어가는 항목 중 가장 약한 것 (가중치 0 인 항목은 뺀다) */
+export function weakestPart(m: Pick<Measurement, 'active' | 'sub'>, p: SpecParts): keyof SpecParts {
+  const w = weightsOf(m)
+  const keys = (Object.keys(w) as (keyof SpecParts)[]).filter((k) => w[k] > 0)
+  return keys.reduce((a, b) => (p[b] < p[a] ? b : a))
+}
+
 export function specScore(m: Measurement, p: SpecParts = specParts(m)): number {
-  const w = specWeights(m.active)
-  const s = w.flatness * p.flatness + w.bass * p.bass + w.maxSpl * p.maxSpl + w.thd * p.thd + w.sensitivity * p.sensitivity
-  return clamp(m.dist.deathAt90 ? Math.min(20, s) : s)
+  const M = specMean(m, p)
+  if (m.dist.deathAt90) return clamp(Math.min(20, M))
+  const t = stretchTop(M)
+  const { cap, floor, span } = WEAK_GATE
+  if (!(t > cap)) return clamp(t)
+  const g = Math.max(0, Math.min(1, (p[weakestPart(m, p)] - floor) / span))
+  return clamp(cap + (t - cap) * g)
 }
 
 /** 측정 η₀ (점수 머리 주석) */

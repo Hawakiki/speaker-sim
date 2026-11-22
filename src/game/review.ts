@@ -11,14 +11,17 @@
  * 정직한 스펙표는 고정 문장 대신 실제로 맞춰 본 주장 2–3개를 숫자로 (honestSheetText).
  * 성능이 "좋음" (scores.ts SPEC_GRADE) 아래면 어느 항목이 끌어내렸는지 숫자로 말하고, 한 줄 평은 성능 등급과 모순되지 않게
  *   무엇이 별을 받쳤는지 / 깎았는지 먼저 말한다 (verdictWhy). 지난 제품 비교는 reviewCompare.ts.
+ * 별 4.5 에서 멈추면 별 다섯 개 (종합 95) 까지 모자란 점수와 가장 크게 막은 점수 (종합에서 잃은 몫 최대) 를 숫자로 (fifthStar).
+ *   액티브가 내장 앰프로 철의 법칙 한계를 넘었으면 "앰프 힘으로 산 저음" 이라고 말한다 (글감 뼈대에 철의 법칙이 없을 때도).
+ * 서브우퍼 (m.sub) 는 항목 이름·값을 서브 기준 (통과대역 평탄·저음 끝·20–63 Hz 최대 음압·저역 왜곡) 으로 말하고, 청취창은 뺀다.
  * 반복 줄이기: 고정 문장은 변형을 두고, 인사·가격 문장에는 제품 숫자 (부피·무게·적정가 대비) 를 넣는다
  *   (release.test 가 예제 전부를 정직 출시해 같은 문장이 3개 제품 이상에서 나오지 않는지 본다).
  */
 import { adText } from './ads'
 import type { Measurement } from './measure'
 import { compareLine, type PastRelease } from './reviewCompare'
-import { collectFacts, hasHorn, josa, matName, pickSkeleton, won, type Fact } from './reviewFacts'
-import { GRADE_TEXT, gradeOf, SPEC_GRADE, starsOf, type SpecParts } from './scores'
+import { collectFacts, hasHorn, ironLostVertex, josa, matName, pickSkeleton, won, type Fact } from './reviewFacts'
+import { GRADE_TEXT, gradeOf, OVERALL_WEIGHTS, SPEC_GRADE, starsOf, weakestPart, type SpecParts } from './scores'
 import { hz, num } from './verdicts'
 import type {
   AdClaim,
@@ -102,8 +105,10 @@ function measuredLine(m: Measurement, k: SpecClaimKind | 'maxSpl' | 'thd'): stri
     case 'power':
       return s.powerRms > 0 ? `연속 정격 ${num(s.powerRms)} W` : null
     case 'maxSpl':
+      if (m.sub && Number.isFinite(m.sub.lfMaxSpl)) return `1 m 연속 최대 20–63 Hz 평균 ${num(m.sub.lfMaxSpl)} dB`
       return Number.isFinite(s.maxSpl) ? `1 m 연속 최대 ${num(s.maxSpl)} dB` : null
     case 'thd':
+      if (m.sub && Number.isFinite(m.sub.lfThd)) return `90 dB 에서 저역 THD 최대 ${num(m.sub.lfThd, 2)} % (${hz(m.dist.tones[m.sub.lfThdTone])})`
       return Number.isFinite(s.thdAt90) ? `90 dB 에서 THD 최대 ${num(s.thdAt90, 2)} %` : null
     case 'weight':
       return `무게 한 짝 ${num(s.weightKg)} kg`
@@ -226,7 +231,7 @@ function typeLine(m: Measurement): string {
   const horn = hasHorn(m)
   const coax = m.drivers.some((d) => d.model.coaxial)
   const ways = m.sheet.crossoverHz.length + 1
-  const sub = m.drivers.length > 0 && m.drivers.every((d) => d.model.role === 'subwoofer')
+  const sub = m.sub !== null
   const V = m.volume * 1000
   const box = horn ? '혼' : prs ? '패시브 라디에이터형' : ports ? '포트형' : '밀폐형'
   const kind = sub ? '서브우퍼' : V >= 40 ? '대형 스피커' : V >= 20 ? '중형 스피커' : '북쉘프'
@@ -235,8 +240,31 @@ function typeLine(m: Measurement): string {
 }
 
 const PART_LABEL: Readonly<Record<keyof SpecParts, string>> = { flatness: '평탄', bass: '저음', maxSpl: '최대 음압', thd: '왜곡', sensitivity: '감도' }
+const SUB_PART_LABEL: Readonly<Record<keyof SpecParts, string>> = {
+  flatness: '통과대역 평탄',
+  bass: '저음 끝',
+  maxSpl: '저역 최대 음압',
+  thd: '저역 왜곡',
+  sensitivity: '감도',
+}
+const partLabel = (m: Measurement, k: keyof SpecParts) => (m.sub ? SUB_PART_LABEL : PART_LABEL)[k]
+const bandText = (b: readonly [number, number]) => `${hz(b[0])}–${hz(b[1])}`
 function partValue(m: Measurement, k: keyof SpecParts): string {
   const s = m.sheet
+  const u = m.sub
+  if (u)
+    switch (k) {
+      case 'flatness':
+        return `${bandText(u.band)} σ ${num(u.sd, 2)} dB`
+      case 'bass':
+        return `f6 ${hz(s.f6)}`
+      case 'maxSpl':
+        return `20–63 Hz ${num(u.lfMaxSpl)} dB`
+      case 'thd':
+        return `저역 THD ${num(u.lfThd, 2)} %`
+      case 'sensitivity':
+        return `${num(s.sensitivity2V83)} dB`
+    }
   switch (k) {
     case 'flatness':
       return `청취창 σ ${num(s.listeningWindowSd, 2)} dB`
@@ -258,10 +286,80 @@ function specWhy(x: ReviewInput): string | null {
   if (g === 'good') return null
   const grade = GRADE_TEXT[g]
   const keys = (Object.keys(x.parts) as (keyof SpecParts)[]).filter((k) => !(k === 'sensitivity' && x.m.active))
-  const list = keys.map((k) => `${PART_LABEL[k]} ${num(x.parts[k], 0)}`).join(' · ')
-  const weak = keys.reduce((a, b) => (x.parts[b] < x.parts[a] ? b : a))
+  const list = keys.map((k) => `${partLabel(x.m, k)} ${num(x.parts[k], 0)}`).join(' · ')
+  const weak = weakestPart(x.m, x.parts)
   const death = x.m.dist.deathAt90 ? ' 90 dB 에서 코일이 죽어 성능은 20점이 상한입니다.' : ''
-  return `성능 ${num(s, 0)}점은 "${grade}" 입니다 (${list}). 끌어내린 건 ${PART_LABEL[weak]} ${num(x.parts[weak], 0)}점 (${partValue(x.m, weak)}) 입니다.${death}${x.m.active ? ' 앰프 내장이라 감도는 셈에서 뺐습니다.' : ''}`
+  return `성능 ${num(s, 0)}점은 "${grade}" 입니다 (${list}). 끌어내린 건 ${partLabel(x.m, weak)} ${num(x.parts[weak], 0)}점 (${partValue(x.m, weak)}) 입니다.${death}${x.m.active ? ' 앰프 내장이라 감도는 셈에서 뺐습니다.' : ''}`
+}
+
+/** 서브우퍼: 서브 기준으로 쟀다는 한 마디 (숫자 포함 — 제품마다 다름) */
+function subNote(m: Measurement, seed: number): string | null {
+  const u = m.sub
+  if (!u) return null
+  const nums = `통과대역 ${bandText(u.band)} σ ${num(u.sd, 2)} dB, 20–63 Hz 연속 최대 ${num(u.lfMaxSpl)} dB, 저역 THD ${num(u.lfThd, 2)} %`
+  return pick(
+    [
+      `서브우퍼라 서브 기준으로 채점했습니다 (${nums}) — 청취창·중고역 왜곡은 서브가 맡는 대역이 아니라 셈에서 뺐습니다.`,
+      `서브우퍼는 서브의 숫자로 봅니다 (${nums}) — 300 Hz 위 평탄도는 이 제품의 일이 아닙니다.`,
+    ],
+    seed,
+    41,
+  )
+}
+
+/** 1/n 꼴 (한계 비) */
+const fraction = (r: number) => (r >= 0.5 ? `${num(r * 100, 0)} %` : `1/${num(1 / r, 0)} (${num(r * 100, r < 0.1 ? 1 : 0)} %)`)
+
+/**
+ * 별 4.5 에서 멈춘 제품: 별 다섯 개 (종합 95) 까지 몇 점 모자라고, 무엇이 가장 크게 막았는지 숫자로.
+ * 막은 것 = 종합에서 잃은 몫 w·(100 − 점수) 가 가장 큰 점수 (scores.ts OVERALL_WEIGHTS).
+ */
+function fifthStar(x: ReviewInput, stars: number): string | null {
+  if (stars !== 4.5) return null
+  const s = x.scores
+  const w = OVERALL_WEIGHTS
+  const lost = (Object.keys(w) as (keyof Scores)[]).map((k) => ({ k, v: w[k] * (100 - s[k]) })).sort((a, b) => b.v - a.v)
+  const top = lost[0]
+  const need = 95 - x.overall
+  if (!top || !(top.v > 0) || !(need > 0)) return null
+  const { m } = x
+  let what: string
+  switch (top.k) {
+    case 'spec': {
+      const weak = weakestPart(m, x.parts)
+      what = `성능 ${num(s.spec, 0)}점 (가장 약한 항목: ${partLabel(m, weak)} ${num(x.parts[weak], 0)}점, ${partValue(m, weak)})`
+      break
+    }
+    case 'ironLaw': {
+      const r = x.ironRatio
+      const eta = x.ironEta0
+      if (!Number.isFinite(r) || eta === undefined) {
+        what = `철의 법칙 ${num(s.ironLaw, 0)}점`
+        break
+      }
+      const lostV = ironLostVertex(m, eta)
+      const pads = m.active ? 0 : m.scene.network.parts.filter((p) => p.kind === 'R').length
+      const cause = lostV === '효율' && pads ? `, 크로스오버 저항 ${pads}개도 앰프 전력 일부를 열로 바꿉니다` : ''
+      what = `철의 법칙 (크기·저음·효율) 한계의 ${fraction(r)} — 상자 ${num(m.volume * 1000, 1)} L · f3 ${hz(m.f3Half)} · η₀ ${num(eta * 100, 2)} %, 가장 크게 내준 꼭짓점은 ${lostV}${cause}`
+      break
+    }
+    case 'honesty':
+      what = `정직도 ${num(s.honesty, 0)}점 (스펙표 감점 ${num(100 - s.honesty, 0)})`
+      break
+    case 'price':
+      what = `가격 (적정가 ${won(x.fair)} 의 ${num(x.draft.price / Math.max(x.fair, 1), 2)}배)`
+      break
+    case 'realism':
+      what = `현실성 ${num(s.realism, 0)}점`
+      break
+  }
+  return `별 다섯 개 (종합 95) 까지 ${num(need, 1)}점이 모자랍니다 — 별 하나를 막은 건 ${what} 입니다 (종합에서 ${num(top.v, 1)}점 손해).`
+}
+
+/** 액티브가 DSP·앰프로 철의 법칙 한계를 넘었으면 그 값이 어디서 왔는지 (글감 뼈대에 철의 법칙이 없을 때) */
+function amplifiedBass(x: ReviewInput, skelTopics: ReadonlySet<string>): string | null {
+  if (!x.m.active || !(x.ironRatio >= 1) || skelTopics.has('iron')) return null
+  return `철의 법칙 ${num(x.scores.ironLaw, 0)}점 (한계의 ${num(x.ironRatio * 100, 0)} %) 은 앰프 힘으로 산 저음입니다 — 내장 앰프가 f3 ${hz(x.m.f3Half)} 를 만들었습니다.`
 }
 
 /**
@@ -413,7 +511,7 @@ export function writeReview(x: ReviewInput): Review {
     3,
   )
   const keys = (Object.keys(x.parts) as (keyof SpecParts)[]).filter((k) => !(k === 'sensitivity' && m.active))
-  const weakest = keys.reduce((a, b) => (x.parts[b] < x.parts[a] ? b : a))
+  const weakest = weakestPart(m, x.parts)
   const cons = uniq(
     [
       empty ? '스펙표가 비어 있음' : missing.length ? `기본 항목 안 적음 (${missing.map((k) => CLAIM_LABEL[k]).join(', ')})` : undefined,
@@ -423,10 +521,10 @@ export function writeReview(x: ReviewInput): Review {
     ],
     3,
   )
-  if (cons.length === 0) cons.push(`가장 약한 항목: ${PART_LABEL[weakest]} (${partValue(m, weakest)})`)
+  if (cons.length === 0) cons.push(`가장 약한 항목: ${partLabel(m, weakest)} (${partValue(m, weakest)})`)
   if (pros.length === 0) {
     const best = keys.reduce((a, b) => (x.parts[b] > x.parts[a] ? b : a))
-    pros.push(`그나마 나은 항목: ${PART_LABEL[best]} (${partValue(m, best)})`)
+    pros.push(`그나마 나은 항목: ${partLabel(m, best)} (${partValue(m, best)})`)
   }
   const summary = `${typeLine(m)}. 강점: ${pros[0]}. 약점: ${cons[0]}.`
 
@@ -444,7 +542,10 @@ export function writeReview(x: ReviewInput): Review {
     { name, price: draft.price, units: draft.units, sheet: m.sheet, overall, scene: x.scene ?? m.scene, costTotal: cost.total },
     seed,
   )
-  const p2 = [...skel.slice(2).map((f, i) => line(f, 20 + i)), specWhy(x), cmp].filter((s): s is string => !!s)
+  const skelTopics = new Set(skel.map((f) => f.topic))
+  const p2 = [...skel.slice(2).map((f, i) => line(f, 20 + i)), subNote(m, seed), specWhy(x), amplifiedBass(x, skelTopics), fifthStar(x, stars), cmp].filter(
+    (s): s is string => !!s,
+  )
   if (p2.length) paragraphs.push(p2.join(' '))
 
   // 정직
@@ -512,8 +613,12 @@ export function writeReview(x: ReviewInput): Review {
       seed,
       6,
     )
-    if (x.hidden.includes('distortion')) qh += ` 왜곡 그래프 자리에: 1 m 연속 최대 ${num(m.sheet.maxSpl)} dB, 90 dB 에서 THD ${num(m.sheet.thdAt90, 2)} %.`
-    if (x.hidden.includes('response')) qh += ` 응답 그래프 대신: ±3 dB ${hz(m.sheet.range3dB[0])}–${hz(m.sheet.range3dB[1])}, 청취창 σ ${num(m.sheet.listeningWindowSd, 2)} dB.`
+    if (x.hidden.includes('distortion'))
+      qh += m.sub
+        ? ` 왜곡 그래프 자리에: 20–63 Hz 연속 최대 ${num(m.sub.lfMaxSpl)} dB, 90 dB 에서 저역 THD ${num(m.sub.lfThd, 2)} %.`
+        : ` 왜곡 그래프 자리에: 1 m 연속 최대 ${num(m.sheet.maxSpl)} dB, 90 dB 에서 THD ${num(m.sheet.thdAt90, 2)} %.`
+    if (x.hidden.includes('response'))
+      qh += ` 응답 그래프 대신: ±3 dB ${hz(m.sheet.range3dB[0])}–${hz(m.sheet.range3dB[1])}, ${m.sub ? `통과대역 ${bandText(m.sub.band)} σ ${num(m.sub.sd, 2)} dB` : `청취창 σ ${num(m.sheet.listeningWindowSd, 2)} dB`}.`
     paragraphs.push(qh)
   }
 
