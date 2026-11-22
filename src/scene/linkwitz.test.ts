@@ -78,8 +78,9 @@ describe('링크위츠 변환', () => {
 
   it('"지금 상자 값" 이 장면 응답과 맞음: 공진에서 상대 레벨 ≈ 20·log(Qtc), 목표로 옮기면 목표에서 ≈ −3 dB', () => {
     const s = sealed()
-    const box = sealedBoxResonance(s, s.network.channels![0])!
-    expect(box).not.toBeNull()
+    const box = sealedBoxResonance(s, s.network.channels![0])
+    if (!box.ok) throw new Error(box.reason)
+    expect(box.basis).toBe('box')
     const ref = (x: SpeakerScene) => spl(x, [6 * box.f])[0]
     // 변환 전: 공진에서 2차 하이패스의 Q 만큼
     const before = spl(s, [box.f])[0] - ref(s)
@@ -95,7 +96,19 @@ describe('링크위츠 변환', () => {
     expect(Math.abs(after + 3.01)).toBeLessThan(1)
   })
 
-  it('지금 상자 값은 밀폐형 유닛 하나가 채널에 바로 물렸을 때만', () => {
+  it('뒤가 자체 밀폐인 유닛은 유닛 값 그대로 (fc = Fs, Q = Qts), 드라이버 없는 채널은 이유', () => {
+    const s = sealed()
+    const own: SpeakerScene = { ...s, driverModels: s.driverModels.map((m) => ({ ...m, sealedRear: true })) }
+    const r = sealedBoxResonance(own, own.network.channels![0])
+    const ts = s.driverModels[0].ts
+    expect(r).toMatchObject({ ok: true, basis: 'sealedRear', f: ts.Fs })
+    if (r.ok) expect(r.q).toBeCloseTo((ts.Qms * ts.Qes) / (ts.Qms + ts.Qes), 12)
+    const empty = sealedBoxResonance(s, { ...s.network.channels![0], node: 'nowhere' })
+    expect(empty).toMatchObject({ ok: false })
+    if (!empty.ok) expect(empty.reason).toMatch(/바로 물린 드라이버가 없습니다/)
+  })
+
+  it('지금 상자 값은 밀폐형 유닛 하나가 채널에 바로 물렸을 때만 (포트가 있으면 이유)', () => {
     const s = sealed()
     const vented: SpeakerScene = {
       ...s,
@@ -114,6 +127,8 @@ describe('링크위츠 변환', () => {
         } as SpeakerScene['connectors'][number],
       ],
     }
-    expect(sealedBoxResonance(vented, vented.network.channels![0])).toBeNull()
+    const r = sealedBoxResonance(vented, vented.network.channels![0])
+    expect(r).toMatchObject({ ok: false })
+    if (!r.ok) expect(r.reason).toMatch(/포트/)
   })
 })

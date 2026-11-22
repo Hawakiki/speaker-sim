@@ -800,6 +800,12 @@
   border-top: 1px solid var(--border);
 }
 
+/* 링크위츠 변환 "지금 상자 값 넣기" 를 못 쓸 때 이유는 버튼 아래 한 줄 */
+.ed-lt-box > .ed-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* 액티브 설계 뒤 "예전 패시브 소자 지울까요?" */
 .ed-orphan-ask {
   margin-top: 8px;
