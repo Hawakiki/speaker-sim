@@ -266,6 +266,12 @@ export type CoilWireId = 'copper' | 'ccaw' | 'aluminum'
 export type CoilFormerId = 'paper' | 'kapton' | 'glassFiber' | 'aluminum'
 /** 서라운드 (진동판 바깥 테두리). integral = 돔과 한 몸 (실크 돔 등) */
 export type SurroundMaterialId = 'rubber' | 'foam' | 'cloth' | 'integral'
+/**
+ * 서라운드 단면 모양: halfRoll = 앞으로 볼록한 반원 (가장 흔함), invertedRoll = 안으로 들어간 반원,
+ * multiRoll = 주름 여러 개 (프로용 천 엣지), flat = 납작한 띠 (돔 테두리·작은 유닛).
+ * 모양·폭·두께가 서라운드 자체 공진 (응답 딥·왜곡 봉우리) 과 Kms(x) 비대칭을 정한다.
+ */
+export type SurroundProfileId = 'halfRoll' | 'invertedRoll' | 'multiRoll' | 'flat'
 
 /**
  * 유닛 물리 설계 (입력). 여기서 Sd·Mms·Cms·Bl·Re·Le → T/S, Xmax, 비선형 곡선, 열 회로, 형상이 계산된다.
@@ -285,6 +291,11 @@ export interface DriverDesign {
   }
   readonly suspension: {
     readonly surround: SurroundMaterialId
+    readonly surroundProfile: SurroundProfileId
+    /** 서라운드 폭 (반지름 방향, 진동판 끝 → 프레임) [m] */
+    readonly surroundWidth: number
+    /** 서라운드 재료 두께 [m] */
+    readonly surroundThickness: number
     /** 서라운드 + 스파이더 합친 스프링 강성 Kms [N/m] (작은 신호) */
     readonly stiffness: number
     /** 서스펜션이 버티는 한쪽 최대 변위 Xmech [m] (넘으면 단단한 멈춤) */

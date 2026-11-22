@@ -9,6 +9,8 @@ import type { DriverDesign, DriverModel } from '../scene/types'
 export type DesignField =
   | 'diaphragm.effectiveDiameter'
   | 'diaphragm.thickness'
+  | 'suspension.surroundWidth'
+  | 'suspension.surroundThickness'
   | 'suspension.stiffness'
   | 'suspension.travel'
   | 'coil.diameter'
@@ -62,6 +64,8 @@ export interface DesignDrawing {
   readonly poleRadius: number
   /** 장착면에서 모터 뒤끝까지 */
   readonly totalDepth: number
+  /** 서라운드 단면 (모양은 design.suspension.surroundProfile, 두께는 surroundThickness) — 굴림 높이 (앞 + / 뒤 −) */
+  readonly surroundRollHeight: number
 }
 
 /** 설계에서 계산된 값 (SI). 창의 결과 표·그림이 쓴다 */
@@ -104,6 +108,8 @@ export interface DesignDerived {
   readonly powerRating: number
   /** 유닛 전체 무게 추정 [kg] (모터 + 프레임 + 진동계) */
   readonly totalMass: number
+  /** 서라운드 자체 공진 (서라운드가 콘과 반대로 움직이는 주파수, 응답 딥) [Hz]. 없으면 (모델 밖·대역 밖) NaN */
+  readonly surroundResonance: number
   readonly drawing: DesignDrawing
 }
 

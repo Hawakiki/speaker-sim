@@ -19,6 +19,8 @@ describe('유닛 설계 계약', () => {
       const values: Record<string, number | undefined> = {
         'diaphragm.effectiveDiameter': d.diaphragm.effectiveDiameter,
         'diaphragm.thickness': d.diaphragm.thickness,
+        'suspension.surroundWidth': d.suspension.surroundWidth,
+        'suspension.surroundThickness': d.suspension.surroundThickness,
         'suspension.stiffness': d.suspension.stiffness,
         'suspension.travel': d.suspension.travel,
         'coil.diameter': d.coil.diameter,
