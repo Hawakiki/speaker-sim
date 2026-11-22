@@ -36,7 +36,7 @@ import { thieleSmall, type Driver } from '../sim/driver'
 import { DIAPHRAGM_MATERIALS, diaphragmMass } from '../sim/materials'
 import { estimatePowerRating, KLIPPEL_BL_AT_XMAX, KLIPPEL_CMS_AT_XMAX, POLY_ARG_LIMIT } from '../sim/nonlinear/curves'
 import { pistonAirMassMechanical, pistonR1X1 } from '../sim/radiation'
-import { DIAPHRAGM_THICKNESS } from '../realism/rules'
+import { thicknessRange } from '../realism/rules'
 import type { DriverDesign, DriverModel, DriverRole, SurroundSim } from '../scene/types'
 import {
   coilBuild,
@@ -346,9 +346,12 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
   // --- 모터 형상·질량 ----------------------------------------------------------
   const motorRadius = mc.outerRadius
   const motorBackZ = topPlateZ + hg + mc.magnetHeight + mc.backPlate
+  // 돔 앞판: 작은 돔 (트위터) 은 테두리 지름의 2.2 배쯤 되는 넓은 앞판, 큰 돔 (3" 미드·돔 우퍼) 은 여유가 크기에
+  // 비례하지 않고 몇 cm 로 머문다 → 테두리 바깥 여유 = 1.2·테두리 반지름을 6–30 mm 로 자름 (1" 트위터는 예전과 같음)
+  const rim = a + w / 2
   const frameRadius = isCone
-    ? Math.max(a + w / 2 + 2e-3 + 0.06 * a, motorRadius + 3e-3)
-    : Math.max(2.2 * (a + w / 2), motorRadius + 5e-3)
+    ? Math.max(rim + 2e-3 + 0.06 * a, motorRadius + 3e-3)
+    : Math.max(rim + Math.min(30e-3, Math.max(6e-3, 1.2 * rim)), motorRadius + 5e-3)
   // 뒤 공기 방: 모터 뒤 원통 (지름 = 모터와 프레임 절반 중 큰 것 — 트위터 뒤 캔)
   const chamber = d.rearChamber
     ? (() => {
@@ -434,7 +437,7 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
   const [fsLo, fsHi] = ROLE_FS[d.role]
   if (Fs < fsLo || Fs > fsHi)
     issue('minor', `공진 주파수 ${Fs.toFixed(0)} Hz 는 ${ROLE_LABEL[d.role]} 로는 흔치 않습니다 (흔히 ${fsLo}–${fsHi} Hz). 서스펜션 강성이나 진동판 무게를 바꿔 보세요.`, 'suspension.stiffness')
-  const th = DIAPHRAGM_THICKNESS[d.diaphragm.material][shape]
+  const th = thicknessRange(d.diaphragm.material, shape, Sd)
   const t = d.diaphragm.thickness
   if (t < th.plausible[0] || t > th.plausible[1])
     issue('major', `이 재질의 ${isCone ? '콘' : '돔'} 두께로는 아주 드문 값입니다 (만들 수 있는 범위 ${mm(th.plausible[0])}–${mm(th.plausible[1])} mm).`, 'diaphragm.thickness')

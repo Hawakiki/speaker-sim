@@ -6,7 +6,7 @@ import { breakupGain, breakupPeak, DIAPHRAGM_MATERIALS, diaphragmMass, twoMassFo
 import { pistonAirMassMechanical } from '../sim/radiation'
 import { portArea, portEndCorrection, portEquivalentRadius } from '../sim/systems/vented'
 import {
-  DIAPHRAGM_THICKNESS,
+  thicknessRange,
   GRADE_LIMITS,
   PENALTY,
   RIBBON_THICKNESS,
@@ -923,7 +923,7 @@ export function diaphragmFindings(input: RealismInputWithDiaphragm, air: Air = S
     )
   }
   if (dg.shape !== 'ribbon') {
-    const r = DIAPHRAGM_THICKNESS[dg.material][dg.shape]
+    const r = thicknessRange(dg.material, dg.shape, d.Sd)
     const shapeName = dg.shape === 'cone' ? '콘' : '돔'
     const f = rangeFinding<DiaphragmRuleKind, DiaphragmTarget>(
       dg.thickness,
