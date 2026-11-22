@@ -6,6 +6,8 @@ import { designHighPass, designLowPass, lPad, zobel } from '../sim/crossover'
 import { portLengthForTuning } from '../sim/systems/vented'
 import { chamberVolume } from './geometry'
 import { DRIVER_HORN_PRESETS } from './hornPresets'
+import berylliumThreeWayJson from './templates/beryllium-three-way.json'
+import prTwoWayJson from './templates/pr-two-way.json'
 import type { DriverHorn, DriverModel, SpeakerScene } from './types'
 
 const MDF = 0.018
@@ -939,6 +941,18 @@ export const WAVEGUIDE_TWO_WAY: SpeakerScene = {
 /** 혼 예제 (EXAMPLE_SCENES 끝에도 들어간다 — 에디터 예제 목록에서 바로 불러 볼 수 있게) */
 export const HORN_EXAMPLE_SCENES: readonly SpeakerScene[] = [HORN_MONITOR, WAVEGUIDE_TWO_WAY]
 
+/**
+ * 직접 튜닝한 작품: 에디터 내보내기 JSON 을 그대로 둔 것 (이름만 오마주로).
+ * 가져오기 검증 (importSceneJson) 은 templates.test.ts 가 한다 — persist 가 editor/ops → examples 를
+ * 불러오므로 여기서 부르면 순환 참조가 된다.
+ *   PR_TWO_WAY: 6.5" + 1" 돔, 패시브 라디에이터 2개, 22 × 41 × 30 cm. 청취창 σ 0.76 dB
+ *   BERYLLIUM_THREE_WAY: 10" + 3" 베릴륨 돔 (60 µm) + 1" 베릴륨, 밀폐 60 L, 교차 500 Hz·6 kHz, 극성 + − +
+ */
+export const PR_TWO_WAY = prTwoWayJson as unknown as SpeakerScene
+export const BERYLLIUM_THREE_WAY = berylliumThreeWayJson as unknown as SpeakerScene
+export const TEMPLATE_SCENES: readonly SpeakerScene[] = [PR_TWO_WAY, BERYLLIUM_THREE_WAY]
+
+/** 에디터 예제 목록 전체 (기본 예제 + 직접 튜닝한 작품) */
 export const EXAMPLE_SCENES: readonly SpeakerScene[] = [
   TWO_WAY_SEALED,
   ISOBARIC_TUNNEL_SUB,
@@ -946,4 +960,5 @@ export const EXAMPLE_SCENES: readonly SpeakerScene[] = [
   DOWNFIRING_SUB,
   HIDDEN_WOOFER_COAX,
   ...HORN_EXAMPLE_SCENES,
+  ...TEMPLATE_SCENES,
 ]

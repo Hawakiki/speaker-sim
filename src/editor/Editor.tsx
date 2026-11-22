@@ -3,7 +3,7 @@
  * 끌기·숫자 입력·키보드 모두 ops.ts 의 순수 연산을 거쳐 히스토리에 1건씩 기록한다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { EXAMPLE_SCENES, TWO_WAY_SEALED } from '../scene/examples'
+import { EXAMPLE_SCENES, TEMPLATE_SCENES, TWO_WAY_SEALED } from '../scene/examples'
 import { innerSize } from '../scene/geometry'
 import type { SpeakerScene, Vec3 } from '../scene/types'
 import './editor.css'
@@ -481,10 +481,19 @@ export default function Editor() {
                 }}
               >
                 <option value="">불러오기…</option>
-                {EXAMPLE_SCENES.map((s, i) => (
-                  <option key={s.name} value={i}>
-                    {s.name}
-                  </option>
+                {[
+                  { label: '기본 예제', template: false },
+                  { label: '직접 튜닝한 작품', template: true },
+                ].map((g) => (
+                  <optgroup key={g.label} label={g.label}>
+                    {EXAMPLE_SCENES.map((s, i) =>
+                      TEMPLATE_SCENES.includes(s) === g.template ? (
+                        <option key={s.name} value={i}>
+                          {s.name}
+                        </option>
+                      ) : null,
+                    )}
+                  </optgroup>
                 ))}
               </select>
               {h.button}

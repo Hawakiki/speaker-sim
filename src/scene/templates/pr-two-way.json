@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "name": "패시브 라디에이터 2웨이 북쉘프",
+  "enclosures": [
+    {
+      "id": "box",
+      "name": "본체",
+      "size": [
+        0.22,
+        0.405,
+        0.3
+      ],
+      "position": [
+        0,
+        0.2025,
+        0
+      ],
+      "yawDeg": 0,
+      "wall": 0.018,
+      "dividers": []
+    }
+  ],
+  "chambers": [
+    {
+      "id": "main",
+      "enclosureId": "box",
+      "cell": 0,
+      "fill": {
+        "material": "polyester",
+        "packingDensity": 10,
+        "fraction": 0.5
+      }
+    }
+  ],
+  "connectors": [
+    {
+      "id": "woofer",
+      "name": "우퍼",
+      "kind": "driver",
+      "modelId": "pb165",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          0,
+          -0.09
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "reversed": false,
+      "terminals": {
+        "plus": "woofer.3",
+        "minus": "gnd"
+      }
+    },
+    {
+      "id": "tweeter",
+      "name": "트위터",
+      "kind": "driver",
+      "modelId": "tw25",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          0,
+          0.085
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "reversed": false,
+      "terminals": {
+        "plus": "tweeter.2",
+        "minus": "gnd"
+      }
+    },
+    {
+      "id": "pr",
+      "name": "패시브 라디에이터",
+      "kind": "pr",
+      "Sd": 0.013,
+      "Mmd": 0.08,
+      "Cms": 0.0002,
+      "Qms": 20,
+      "addedMass": 0.06,
+      "Xmax": 0.015,
+      "frameDiameter": 0.1651,
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+x",
+        "uv": [
+          0,
+          -0.09
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      }
+    },
+    {
+      "id": "pr-2",
+      "name": "패시브 라디에이터 2",
+      "kind": "pr",
+      "Sd": 0.013,
+      "Mmd": 0.08,
+      "Cms": 0.0002,
+      "Qms": 20,
+      "addedMass": 0.06,
+      "Xmax": 0.015,
+      "frameDiameter": 0.1651,
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "-x",
+        "uv": [
+          0,
+          -0.09
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      }
+    }
+  ],
+  "network": {
+    "ampNode": "amp",
+    "parts": [
+      {
+        "id": "woofer-L1",
+        "kind": "L",
+        "a": "amp",
+        "b": "woofer.1",
+        "henries": 0.0017825353626292279,
+        "dcr": 0.7130141450516911
+      },
+      {
+        "id": "woofer-C2",
+        "kind": "C",
+        "a": "woofer.1",
+        "b": "gnd",
+        "farads": 0.000014210262776062086,
+        "esr": 0.02
+      },
+      {
+        "id": "woofer-Rs",
+        "kind": "R",
+        "a": "woofer.1",
+        "b": "woofer.3",
+        "ohms": 2.7933514916872753
+      },
+      {
+        "id": "woofer-Rp",
+        "kind": "R",
+        "a": "woofer.3",
+        "b": "gnd",
+        "ohms": 5.626657330208571
+      },
+      {
+        "id": "woofer-Rz",
+        "kind": "R",
+        "a": "woofer.3",
+        "b": "woofer.4",
+        "ohms": 5.6
+      },
+      {
+        "id": "woofer-Cz",
+        "kind": "C",
+        "a": "woofer.4",
+        "b": "gnd",
+        "farads": 0.000014349489795918368,
+        "esr": 0.02
+      },
+      {
+        "id": "tweeter-C1",
+        "kind": "C",
+        "a": "amp",
+        "b": "tweeter.1",
+        "farads": 0.00003315727981081153,
+        "esr": 0.02
+      },
+      {
+        "id": "tweeter-Rs",
+        "kind": "R",
+        "a": "tweeter.1",
+        "b": "tweeter.2",
+        "ohms": 4.121981978581078
+      },
+      {
+        "id": "tweeter-Rp",
+        "kind": "R",
+        "a": "tweeter.2",
+        "b": "gnd",
+        "ohms": 0.7895440881891307
+      }
+    ]
+  },
+  "drive": {
+    "voltage": 2.83,
+    "amplifier": {
+      "dampingFactor": 1000000
+    },
+    "cable": null
+  },
+  "listening": {
+    "position": [
+      0,
+      0.27,
+      1
+    ]
+  },
+  "driverModels": [
+    {
+      "id": "pb165",
+      "name": "PB-165 우퍼 6.5\"",
+      "role": "woofer",
+      "ts": {
+        "Re": 5.6,
+        "Le": 0.00045,
+        "Fs": 38,
+        "Qms": 3.8,
+        "Qes": 0.42,
+        "Vas": 0.022,
+        "Sd": 0.0132,
+        "Xmax": 0.005
+      },
+      "geometry": {
+        "frameDiameter": 0.168,
+        "cutoutDiameter": 0.144,
+        "depth": 0.075,
+        "displacement": 0.0006,
+        "acousticCenterDepth": 0.025,
+        "diaphragm": "cone"
+      },
+      "material": {
+        "material": "paper",
+        "thickness": 0.00045
+      }
+    },
+    {
+      "id": "tw25",
+      "name": "TW-25 알루미늄 돔 트위터 1\"",
+      "role": "tweeter",
+      "ts": {
+        "Re": 4.8,
+        "Le": 0.00005,
+        "Fs": 650,
+        "Qms": 1.4,
+        "Qes": 0.9,
+        "Vas": 0.00003,
+        "Sd": 0.00085,
+        "Xmax": 0.0003
+      },
+      "geometry": {
+        "frameDiameter": 0.104,
+        "cutoutDiameter": 0.075,
+        "depth": 0.03,
+        "displacement": 0.00008,
+        "acousticCenterDepth": 0.002,
+        "diaphragm": "dome"
+      },
+      "sealedRear": true,
+      "material": {
+        "material": "aluminum",
+        "thickness": 0.00004
+      }
+    }
+  ]
+}
