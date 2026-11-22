@@ -240,6 +240,34 @@ export interface DriverModel {
    * (DriverConnector.horn 없이 쓰면 출구 구멍만 배플에 뚫린 셈). 압축비 = Sd / 출구 면적.
    */
   readonly compression?: CompressionSection
+  /** 큰 신호 (비선형·열) 파라미터. 없으면 Xmax·T/S 에서 표준 정의로 만든 기본값 (src/sim/nonlinear) */
+  readonly nonlinear?: NonlinearSpec
+}
+
+/**
+ * 큰 신호 파라미터 (클리펠식). 다항식 변수는 u = x / Xmax (x = 진동판 변위 [m], 앞 = +):
+ *   F(u) = c₀ + c₁u + c₂u² + … , c₀ = 1 (작은 신호 값으로 정규화). 짝수 차수 = 대칭, 홀수 차수 = 비대칭 (코일 어긋남 등).
+ * 비워 둔 항목은 기본 곡선: Bl(±Xmax) = 0.82·Bl₀, Cms(±Xmax) = 0.75·Cms₀ (Klippel 의 Xmax 정의 기준),
+ * Le(x) 는 코일이 자석 밖으로 나가는 쪽에서 줄어드는 비대칭 기본값 — 정의·출처는 src/sim/nonlinear 주석.
+ */
+export interface NonlinearSpec {
+  /** Bl(u)/Bl₀ 계수 [c₀, c₁, …] */
+  readonly bl?: readonly number[]
+  /** Kms(u)/Kms₀ 계수 (스프링 강성 = 1/Cms) */
+  readonly kms?: readonly number[]
+  /** Le(u)/Le₀ 계수 */
+  readonly le?: readonly number[]
+  /** 기계적 한계 편심 [m] (서스펜션이 끝까지 늘어나는 곳 — 넘으면 단단한 멈춤). 없으면 기본 배수 × Xmax */
+  readonly xmech?: number
+  /** 정격 연속 입력 [W] (열 기본값 추정·현실성) */
+  readonly powerRating?: number
+  /** 열 회로: 보이스 코일·자석의 열저항 [K/W]·열용량 [J/K]. 없으면 정격 입력에서 추정 */
+  readonly thermal?: {
+    readonly rthVc: number
+    readonly cthVc: number
+    readonly rthMag: number
+    readonly cthMag: number
+  }
 }
 
 /** 압축 드라이버의 앞부분 */
@@ -349,6 +377,8 @@ export interface CoaxialSection {
   readonly acousticCenterDepth: number
   /** HF 진동판 재질·두께 (없으면 강체 피스톤) */
   readonly material?: DiaphragmSpec
+  /** HF 큰 신호 파라미터 (없으면 기본값) */
+  readonly nonlinear?: NonlinearSpec
 }
 
 interface ConnectorBase {
