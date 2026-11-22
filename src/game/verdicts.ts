@@ -32,6 +32,10 @@
  *   무게: ±10 % (가볍게 적으면 참), 교차: 음향 교차와 1/6 옥타브 안 참, 설계 차단값과만 맞으면 오해, 개수가 모자라면 오해.
  * 그래프 미공개 ("정보 숨김"): 주파수 응답 8 · 왜곡 6 · 임피던스 3 (패시브만) · 지향성 3. 왜곡 그래프를 숨기고
  *   출력·최대 음압·THD 를 주장하면 의심 +2.
+ * 기본 항목 안 적음 ("숫자 숨김"): 기본 항목 = 주파수 범위 · 감도 · 임피던스 (패시브만) · 출력 (측정 연속 정격이 있을 때만) —
+ *   흔한 시판 스펙표의 맨 윗줄이자 앰프·방을 고르는 데 꼭 필요한 숫자. 빠진 항목마다 4, 스펙표가 아예 비면 +4.
+ *   근거: 숫자를 통째로 숨기면 조건만 생략 (3) 한 것보다 정보가 적지만, 틀린 숫자로 속이는 것 (오해 6 · 거짓 15+) 보다는 덜 나쁘다.
+ *   (패시브 빈 스펙표 + 그래프 전부 숨김 = 4·4 + 4 + 20 = 40 → 정직도 60)
  */
 import { measureTone } from '../scene/klippel'
 import type { SpeakerScene } from '../scene/types'
@@ -347,4 +351,25 @@ export function hiddenPenalty(m: Measurement, g: PublishedGraphs, claims: readon
   let p = hiddenGraphs(m, g).reduce((a, k) => a + HIDDEN_GRAPH_PENALTY[k], 0)
   if (!g.distortion && claims.some((c) => c.kind === 'power' || c.kind === 'maxSpl' || c.kind === 'thd')) p += 2
   return p
+}
+
+/** 기본 항목 하나 안 적음 / 스펙표 전체가 빔 (머리 주석) */
+export const MISSING_CLAIM_PENALTY = 4
+export const EMPTY_SHEET_PENALTY = 4
+
+/** 이 제품에서 기본 항목 (머리 주석) */
+export function coreClaimKinds(m: Measurement): SpecClaim['kind'][] {
+  const out: SpecClaim['kind'][] = ['frequencyRange', 'sensitivity']
+  if (!m.active) out.push('impedance')
+  if (m.sheet.powerRms > 0) out.push('power')
+  return out
+}
+
+/** 안 적은 기본 항목 */
+export function missingCoreClaims(m: Measurement, claims: readonly SpecClaim[]): SpecClaim['kind'][] {
+  return coreClaimKinds(m).filter((k) => !claims.some((c) => c.kind === k))
+}
+
+export function missingPenalty(m: Measurement, claims: readonly SpecClaim[]): number {
+  return MISSING_CLAIM_PENALTY * missingCoreClaims(m, claims).length + (claims.length === 0 ? EMPTY_SHEET_PENALTY : 0)
 }
