@@ -1086,6 +1086,20 @@ export const EDITOR_HELP = {
     effect: '놓으면 LF·HF 단자가 따로 생깁니다. 패시브는 앰프에 병렬, 액티브는 빈 채널에 잇습니다.',
     typical: '스튜디오 모니터와 차량용에 흔합니다.',
   },
+  libRibbon: {
+    term: '리본 트위터',
+    full: '얇은 금속 박 트위터 (Ribbon tweeter)',
+    plain: '자석 사이에 매단 아주 얇은 알루미늄 박이 직접 떨며 소리를 냅니다. 진동판이 아주 가볍습니다.',
+    effect: '박의 저항이 아주 작아 정합 트랜스(변압기)로 앰프에 맞춥니다. 세로로 긴 틈이라 옆으로 넓고 위아래로 좁게 퍼집니다.',
+    typical: '틈은 폭 1 cm, 높이 5~7 cm 가 흔합니다. 조금밖에 못 움직여서 2 kHz 위에서 씁니다.',
+  },
+  libAmt: {
+    term: 'AMT',
+    full: '주름 막 트위터, 에어 모션 트랜스포머 (Air Motion Transformer)',
+    plain: '아코디언처럼 접은 막이 주름을 오므렸다 폈다 하며 공기를 짜냅니다. 막 넓이가 창보다 몇 배 큽니다.',
+    effect: '공기가 막보다 몇 배 빨리 나와서 소리가 큽니다. 사각 창이라 좁은 쪽 방향으로 더 넓게 퍼집니다.',
+    typical: '창은 2.5 × 4 cm 쯤이 흔합니다. 1.5 kHz 위에서 많이 씁니다.',
+  },
   // ---- 청취 높이 자동 맞춤 ----
   listenAlignRef: {
     term: '기준 드라이버',
@@ -1121,6 +1135,20 @@ export const EDITOR_HELP = {
     plain: '드라이버를 지우면 그 드라이버에 소리를 보내던 코일·커패시터·저항이 남습니다. 함께 지울지 고릅니다.',
     effect: '다른 드라이버와 같이 쓰는 부품은 남깁니다. 되돌리기 한 번에 드라이버와 부품이 함께 돌아옵니다.',
     typical: '대부분 같이 지웁니다. 다른 드라이버를 그 자리에 다시 달 생각이면 남겨 둡니다.',
+  },
+  sceneNotes: {
+    term: '장면 정보',
+    full: '계산은 막지 않는 알림 (Scene notes)',
+    plain: '계산에는 넣지 않은 것을 알려 줍니다. 결과는 그대로 나옵니다.',
+    effect: '항목을 누르면 그 상자가 선택됩니다. 문제 목록과 달리 고치지 않아도 됩니다.',
+    typical: '방 없이 바닥 아래로 내려간 상자, 큰 상자 안의 울림을 알려 줍니다.',
+  },
+  internalStandingWave: {
+    term: '내부 정재파',
+    full: '상자 안 벽 사이의 공기 울림 (Internal standing wave)',
+    plain: '상자 안에서 마주 보는 두 벽 사이로 소리가 오가며 울립니다. 가장 긴 치수가 반파장이 되는 주파수가 첫 울림입니다.',
+    effect: '그 주파수에서 진동판 뒤 소리가 콘과 벽을 지나 새어 나와 응답에 혹과 골이 생깁니다. 이 시뮬은 계산하지 않습니다.',
+    typical: '안쪽 0.57 m 넘게 길면 첫 울림이 300 Hz 아래입니다. 얇은 흡음재로는 잘 안 줄어 두껍게 채웁니다.',
   },
   orphanParts: {
     term: '유령 가지',
@@ -1798,6 +1826,8 @@ export const ACTION_KEYS = [
   'splAnechoic',
   'realismSummary',
   'libCoax',
+  'libRibbon',
+  'libAmt',
   'circuitDiagram',
   'listenAlignTweeter',
   'listenAlignArray',

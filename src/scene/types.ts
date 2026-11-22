@@ -224,6 +224,11 @@ export interface DriverModel {
     readonly acousticCenterDepth: number
     /** 진동판 형태 — 지향성·회절 모델에서 사용 */
     readonly diaphragm: 'cone' | 'dome' | 'ribbon'
+    /**
+     * 리본·AMT (diaphragm = 'ribbon') 의 직사각형 방사 개구 [m]: width = 장착면 u (가로), height = v (세로).
+     * 있으면 지향성 개구가 원 대신 이 사각형 (Sd 는 T/S 값 — AMT 는 주름 진동판 면적이라 개구 면적보다 클 수 있음)
+     */
+    readonly ribbon?: { readonly width: number; readonly height: number }
   }
   /**
    * 뒤가 자체 밀폐 (돔 트위터·돔 미드, 밀폐 캔 미드 등). 뒤쪽 공기는 T/S 에 이미 포함되어 있고

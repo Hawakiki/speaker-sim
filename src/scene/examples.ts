@@ -290,6 +290,72 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     material: { material: 'titanium', thickness: 50e-6 },
     compression: { exitDiameter: 0.0254, chamberVolume: 0.6e-6, phasePlugLength: 0.025 },
   },
+  {
+    // 진짜 리본: 주름 잡은 알루미늄 박 10 µm, 개구 10 × 60 mm (세로로 긴 슬롯, 박 자체가 도체 = 코일 없음) → Sd 6.0 cm².
+    // 질량: 박 ρ·h·Sd = 2700 × 10 µm × 6 cm² = 16.2 mg × 주름 펼친 길이 1.3 = 21.1 mg + 가장자리 댐핑·접착 3 mg
+    //   → Mmd ≈ 0.024 g, Mms = Mmd + 공기 2·8ρa³/3 (a = √(Sd/π) = 13.8 mm, 0.017 g) = 0.041 g.
+    // 전기: 박 저항 ρ_e·L/(w·h) = 2.65e-8 × 78 mm/(10 mm × 10 µm) ≈ 0.021 Ω + 클램프·리드 + 트랜스 동손 (2차 환산)
+    //   = 2차 전체 R₂ ≈ 0.04 Ω. 네오디뮴 막대 간극 B ≈ 0.75 T × 박 길이 60 mm → Bl₂ = 0.045 T·m.
+    //   정합 트랜스 n = √(6/0.04) ≈ 12.2 : 1 로 1차에서 본 등가 Re = n²R₂ = 6 Ω, Bl = n·Bl₂ = 0.551 T·m
+    //   (Bl²/Re = Bl₂²/R₂ 는 트랜스로 바뀌지 않음 → Qes = ωs·Mms·Re/Bl² = 4.07: 전기 제동이 약한 게 리본의 특징).
+    // Fs 800 Hz (주름 강성 + 뒤 밀폐 공기, 대표값) → Cms = 1/(ωs²·Mms) = 0.965 mm/N, Vas = ρc²Sd²Cms = 0.049 L.
+    //   Qms 1.0 (뒤 댐핑 펠트가 공진을 누름 — 리본 데이터시트의 낮은 Qts 와 같은 자릿수).
+    //   η₀ ≈ 0.61 % → 2.83 V (6 Ω) 감도 ≈ 91 dB. Le 0.02 mH = 트랜스 누설 인덕턴스 (1차 환산) 대표값.
+    // Xmax ±0.15 mm: 박이 간극 안 균일 자기장을 벗어나지 않고 주름이 펴지지 않는 범위 (리본은 편심이 아주 작음).
+    // 한계: 트랜스 자화 인덕턴스 (1차 ≈ 3 mH) 는 T/S 로 나타낼 수 없는 병렬 소자라 넣지 않았다 — 전압 구동이면
+    //   음향 출력은 그대로이고 입력 임피던스만 Re/(2π·Lm) ≈ 300 Hz 아래에서 떨어진다 (크로스오버 2 kHz 대에선 무시).
+    //   코어 포화·트랜스 고역 손실, 박의 길이 방향 모드 (리본 공진) 도 없음. 브레이크업 = 강체 (materials: 리본 → 강체).
+    id: 'rb60',
+    name: 'RB-60 알루미늄 리본 트위터',
+    role: 'tweeter',
+    ts: { Re: 6, Le: 0.02e-3, Fs: 800, Qms: 1, Qes: 4.07, Vas: 0.0493e-3, Sd: 6e-4, Xmax: 0.15e-3 },
+    geometry: {
+      // 앞판 44 × 94 mm 가 이 원에 내접 (viewport/ribbonBody)
+      frameDiameter: 0.104,
+      // 사각 몸통 (32 × 82 mm) 이 지나는 구멍의 외접원 — 실제 구멍은 사각 (plates.ts)
+      cutoutDiameter: 0.088,
+      depth: 0.04,
+      displacement: 0.1e-3,
+      // 박은 앞판 슬롯 뒤 ≈ 3 mm
+      acousticCenterDepth: 0.003,
+      diaphragm: 'ribbon',
+      ribbon: { width: 0.01, height: 0.06 },
+    },
+    sealedRear: true,
+    material: { material: 'aluminum', thickness: 10e-6 },
+  },
+  {
+    // AMT (에어 모션 트랜스포머, Heil 방식): 폴리이미드 25 µm 막에 알루미늄 띠 (12 µm) 를 붙여 세로 주름 20 장으로 접음.
+    //   개구 25 × 40 mm (10 cm²), 주름 깊이 5 mm → 주름 벽 면적 20 × 5 mm × 40 mm = 40 cm².
+    //   이웃 벽이 서로 다가가며 틈의 공기를 짜내므로 체적속도 U = (주름 벽 면적)·v → 등가 Sd = 40 cm² (개구의 4 배 —
+    //   공기는 벽보다 4 배 빨리 나옴 = 속도 변환. 같은 v 에서 개구 크기 돔보다 체적속도가 커서 감도가 높다).
+    // 질량: 막 1420 × 25 µm × 40 cm² = 0.142 g + 알루미늄 띠 (벽의 72 % 덮음) 0.093 g + 접착·주름 속 공기 0.05 g
+    //   → Mmd ≈ 0.285 g, Mms = Mmd + 2·8ρa³/3 (a = √(Sd/π) = 35.7 mm, 0.292 g) = 0.577 g.
+    // 전기 (트랜스 없이 직접 구동): 띠 길이 20 벽 × 40 mm × 3 줄 = 2.4 m, 폭 1.2 mm → Re = 2.65e-8 × 2.4/(1.2 mm × 12 µm)
+    //   ≈ 4.4 Ω, 간극 B ≈ 0.55 T → Bl = 1.32 T·m → Qes = ωs·Mms·Re/Bl² = 11.9.
+    // Fs 1300 Hz (AMT 데이터시트 대표 1–2 kHz) → Cms = 0.026 mm/N, Vas = 0.059 L. Qms 1.2 (뒤 흡음재).
+    //   η₀ ≈ 1.06 % → 2.83 V (4.4 Ω) 감도 ≈ 95 dB (TW-25 ≈ 94 dB 보다 높음).
+    // Xmax ±0.1 mm: 벽 사이 틈 (≈ 1.25 mm) 에 비해 작게 — 틈이 닫히면 공기를 못 짜냄. Le 0.015 mH (지그재그 띠, 작음).
+    // 한계: 주름 틈 공기의 관 효과·고역 공진, 앞뒤 틈의 비대칭 부하, 막 변형 (주름 벽의 굽힘) 은 없다 — 강체 피스톤.
+    //   방사 임피던스는 Sd 원 (실제 공기가 나오는 개구는 10 cm² 로 더 작음 — 저역 방사 저항은 같고 공기 질량만 다름).
+    id: 'amt25',
+    name: 'AMT-25 에어 모션 트랜스포머',
+    role: 'tweeter',
+    ts: { Re: 4.4, Le: 0.015e-3, Fs: 1300, Qms: 1.2, Qes: 11.9, Vas: 0.0589e-3, Sd: 40e-4, Xmax: 0.1e-3 },
+    geometry: {
+      // 앞판 66 × 81 mm 가 이 원에 내접 (viewport/ribbonBody)
+      frameDiameter: 0.104,
+      // 사각 몸통 (54 × 69 mm) 의 외접원 — 실제 구멍은 사각 (plates.ts)
+      cutoutDiameter: 0.088,
+      depth: 0.045,
+      displacement: 0.15e-3,
+      // 주름 깊이 중간 + 앞 격자
+      acousticCenterDepth: 0.004,
+      diaphragm: 'ribbon',
+      ribbon: { width: 0.025, height: 0.04 },
+    },
+    sealedRear: true,
+  },
 ]
 
 function model(id: string): DriverModel {
@@ -671,26 +737,28 @@ function hornPreset(id: string): DriverHorn {
  * 구조: 바깥 0.5 × 0.8 × 0.45 m 벤트 (순부피 ≈ 138 L, 100 mm 포트, fb 35 Hz — portLengthForTuning),
  *   WF-380 15" 아래, CD-175 + 정지향성 혼 (cdHorn 프리셋: 입 320 × 180 mm, 90° × 50°, 매립) 위.
  * DSP (아날로그 원형, 1/12 oct 격자에서 100 Hz–15 kHz 폭 + RMS 를 패턴 탐색으로 줄인 뒤 반올림):
- *   우퍼: LR4 LP 1.25 kHz + 1.3 kHz +6.5 dB Q 0.72 (15" 의 교차 아래 처짐: Le·브레이크업·혼 축에서 21° 벗어남 보정),
+ *   우퍼: LR4 LP 1.25 kHz + 1.3 kHz +6.25 dB Q 0.72 (15" 의 교차 아래 처짐: Le·브레이크업·혼 축에서 21° 벗어남 보정),
  *     지연 0.34 ms (진동판 → 혼 목 → 입 경로 ≈ 0.2 m 만큼 HF 가 늦어 우퍼를 늦춤)
- *   HF: LR4 HP 1.25 kHz + 고역 셸프 7 kHz +8.5 dB (압축 드라이버 질량 롤오프 보정 — "CD 보정") + 2.3 kHz −2.5 dB Q 1.5, −14 dB
- *     (압축 드라이버 + 혼 감도 ≈ 112 dB 를 우퍼 ≈ 95 dB 에 맞춤)
- * 결과 (halfSpace, 혼 축 1 m, scene/horn.test 가 고정): 100 Hz–15 kHz 최대−최소 ≈ 1.5 dB.
+ *   HF: LR4 HP 1.25 kHz + 고역 셸프 7 kHz +10 dB (압축 드라이버 질량 롤오프 보정 — "CD 보정") + 2.2 kHz −2.75 dB Q 1.5
+ *     + 9.5 kHz −1 dB Q 2, −13.25 dB (압축 드라이버 + 혼 감도 ≈ 112 dB 를 우퍼 ≈ 95 dB 에 맞춤).
+ *     혼 빔을 평평한 꼭대기로 바꾼 뒤 (directivity.hornBeamShape, 혼 DI ≈ 1 dB ↓) 같은 탐색으로 다시 맞춘 값
+ * 결과 (halfSpace, 혼 축 1 m, scene/horn.test 가 고정): 100 Hz–15 kHz 최대−최소 ≈ 1.42 dB.
  */
 export const HORN_MONITOR_DESIGN = {
   portDiameter: 0.1,
   fb: 35,
   woofer: [
     { kind: 'lowpass', alignment: 'linkwitz-riley', order: 4, freq: 1250 },
-    { kind: 'peak', freq: 1300, gainDb: 6.5, q: 0.72 },
+    { kind: 'peak', freq: 1300, gainDb: 6.25, q: 0.72 },
   ],
   wooferDelay: 0.34e-3,
   hf: [
     { kind: 'highpass', alignment: 'linkwitz-riley', order: 4, freq: 1250 },
-    { kind: 'highshelf', freq: 7000, gainDb: 8.5, q: 0.7 },
-    { kind: 'peak', freq: 2300, gainDb: -2.5, q: 1.5 },
+    { kind: 'highshelf', freq: 7000, gainDb: 10, q: 0.7 },
+    { kind: 'peak', freq: 2200, gainDb: -2.75, q: 1.5 },
+    { kind: 'peak', freq: 9500, gainDb: -1, q: 2 },
   ],
-  hfGainDb: -14,
+  hfGainDb: -13.25,
 } as const
 
 const HM_BOX = { width: 0.5, height: 0.8, depth: 0.45 } as const

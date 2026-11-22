@@ -80,10 +80,47 @@ describe('기본 프리셋·예제 = 현실적', () => {
     expect(v.grade).toBe('현실적')
   })
 
+  // 진동판 형태는 모델이 아는 값 그대로 (리본·AMT 는 RULES.ribbon 범위), 재질이 있으면 재질 판정까지 합친 보고서
   it.each(DRIVER_LIBRARY.map((m) => [m.name, m] as const))('장면 드라이버 %s', (_n, m) => {
-    const r = evaluateRealism({ driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter } })
+    const driver = { ...m.ts, frameDiameter: m.geometry.frameDiameter, diaphragm: m.geometry.diaphragm }
+    const r = evaluateRealismWithDiaphragm({
+      driver,
+      ...(m.material ? { diaphragm: { ...m.material, shape: m.geometry.diaphragm } } : {}),
+    })
     expect(r.score, ids(r).join()).toBeGreaterThanOrEqual(85)
     expect(r.grade).toBe('현실적')
+  })
+
+  it('리본·AMT 를 형태 없이 (크기 등급으로) 보면 너무 가볍고 Qes 가 높다 → 리본 범위가 필요한 이유', () => {
+    for (const id of ['rb60', 'amt25']) {
+      const m = DRIVER_LIBRARY.find((x) => x.id === id)!
+      const plain = evaluateRealism({ driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter } })
+      expect(ids(plain), id).toContain('driver.mass.low')
+      expect(ids(plain), id).toContain('driver.qes.high')
+      const rib = evaluateRealism({ driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter, diaphragm: 'ribbon' } })
+      expect(rib.score, ids(rib).join()).toBe(100)
+    }
+  })
+
+  it('리본 박 두께: 알루미늄 10 µm 흔함, 80 µm major, 리본에 안 쓰는 재질 minor, 진동판 몫 규칙은 리본에 안 씀', () => {
+    const m = DRIVER_LIBRARY.find((x) => x.id === 'rb60')!
+    // 두께 판정만 보려고 Fs 를 낮춰 Mmd 를 키운 리본 (Fs 300 Hz → Mms ≈ 0.29 g: 80 µm 박 0.13 g 도 질량 모순 아님)
+    const heavy = { ...m.ts, Fs: 300, diaphragm: 'ribbon' as const }
+    const run = (material: 'aluminum' | 'paper', thickness: number, driver = heavy) =>
+      evaluateRealismWithDiaphragm({ driver, diaphragm: { material, thickness, shape: 'ribbon' } })
+    expect(ids(run('aluminum', 10e-6)).some((x) => x.startsWith('driver.diaphragm.thickness'))).toBe(false)
+    expect(sev(run('aluminum', 30e-6), 'driver.diaphragm.thickness.high')).toBe('minor')
+    expect(sev(run('aluminum', 80e-6), 'driver.diaphragm.thickness.high')).toBe('major')
+    expect(sev(run('aluminum', 3e-6), 'driver.diaphragm.thickness.low')).toBe('minor')
+    expect(sev(run('paper', 10e-6), 'driver.diaphragm.ribbonMaterial')).toBe('minor')
+    // 진동판 몫 m_d/Mmd: RB-60 에 12.5 µm 박 = 2700 × 12.5 µm × 6 cm² = 20.3 mg ≈ Mmd 24.1 mg 의 0.84 배 (돔이면 minor)
+    //   — 리본은 박이 곧 도체라 판정 안 함
+    const shareRun = run('aluminum', 12.5e-6, { ...m.ts, diaphragm: 'ribbon' })
+    expect(ids(shareRun)).not.toContain('driver.diaphragm.share')
+    expect(ids(shareRun)).not.toContain('driver.diaphragm.mass')
+    expect(ids(evaluateRealismWithDiaphragm({ driver: m.ts, diaphragm: { material: 'aluminum', thickness: 12.5e-6, shape: 'dome' } }))).toContain(
+      'driver.diaphragm.share',
+    )
   })
 
   it('폼 드라이버 프리셋들', () => {

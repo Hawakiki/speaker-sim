@@ -9,6 +9,7 @@ import {
   DIAPHRAGM_THICKNESS,
   GRADE_LIMITS,
   PENALTY,
+  RIBBON_THICKNESS,
   RULES,
   SIZE_CLASS_LABEL,
   SIZE_CLASS_LIMITS,
@@ -307,7 +308,13 @@ function driverFindings(input: RealismInput, air: Air): Finding[] {
   const Cms = d.Vas / (air.rho * air.c * air.c * d.Sd * d.Sd)
   const Mms = 1 / (ws * ws * Cms)
   const airLoad = 2 * pistonAirMassMechanical(diam / 2, air)
-  const sizeNote = `${clsLabel} 크기 (유효 지름 ${fmt(diam * 100)} cm)`
+  const ribbon = d.diaphragm === 'ribbon'
+  const sizeNote = ribbon ? `리본·AMT 범위 (유효 지름 ${fmt(diam * 100)} cm)` : `${clsLabel} 크기 (유효 지름 ${fmt(diam * 100)} cm)`
+  // 리본·AMT: 크기 등급 대신 리본 범위 (rules.ts RULES.ribbon 근거)
+  const massRange = ribbon ? RULES.ribbon.mass : RULES.driverMass[cls]
+  const fsRange = ribbon ? RULES.ribbon.Fs : RULES.driverFs[cls]
+  const qmsRange = ribbon ? RULES.ribbon.Qms : RULES.driverQms[cls]
+  const qesRange = ribbon ? RULES.ribbon.Qes : RULES.driverQes
 
   // 진동계 질량: 공기 부하보다 가벼우면 진동판 자체 질량이 음수
   const massInputs: RealismTarget[] = ['driver.Vas', 'driver.Fs', 'driver.Sd']
@@ -331,7 +338,7 @@ function driverFindings(input: RealismInput, air: Air): Finding[] {
     out.push(
       rangeFinding(
         Mms / d.Sd,
-        RULES.driverMass[cls],
+        massRange,
         { id: 'driver.mass', rule: 'driverMass', target: 'driver.Vas', inputs: massInputs, unit: 'kg/m²', detail: `${massDetail}, 면밀도 Mms/Sd (${sizeNote})` },
         1,
         `이 크기 진동판치고 너무 가볍습니다 (Fs·Vas·Sd 로 계산). 이만큼 가벼우면 휘어서 피스톤처럼 못 움직입니다.`,
@@ -343,7 +350,7 @@ function driverFindings(input: RealismInput, air: Air): Finding[] {
   out.push(
     rangeFinding(
       d.Fs,
-      RULES.driverFs[cls],
+      fsRange,
       { id: 'driver.fs', rule: 'driverFs', target: 'driver.Fs', unit: 'Hz', detail: `Fs = ${fmt(d.Fs)} Hz, ${sizeNote}` },
       1,
       `이 크기 유닛치고 Fs 가 아주 낮습니다. 서스펜션이 아주 말랑하거나 진동판이 아주 무거워야 합니다.`,
@@ -353,7 +360,7 @@ function driverFindings(input: RealismInput, air: Air): Finding[] {
   out.push(
     rangeFinding(
       d.Qms,
-      RULES.driverQms[cls],
+      qmsRange,
       { id: 'driver.qms', rule: 'driverQms', target: 'driver.Qms', unit: '', detail: `Qms = ${fmt(d.Qms)}, ${sizeNote}` },
       1,
       `Qms 가 아주 낮습니다. 서스펜션이 떨림을 거의 다 열로 버립니다.`,
@@ -363,7 +370,7 @@ function driverFindings(input: RealismInput, air: Air): Finding[] {
   out.push(
     rangeFinding(
       d.Qes,
-      RULES.driverQes,
+      qesRange,
       { id: 'driver.qes', rule: 'driverQes', target: 'driver.Qes', unit: '', detail: `Qes = ωs·Mms·Re/Bl² = ${fmt(d.Qes)}` },
       1,
       `Qes 가 아주 낮습니다. 이만큼 붙잡으려면 자석이 비현실적으로 커야 합니다.`,
@@ -898,7 +905,8 @@ export function diaphragmFindings(input: RealismInputWithDiaphragm, air: Air = S
       }),
     ]
   }
-  if (share > RULES.diaphragmMass.minorShare) {
+  // 리본: 박이 곧 도체라 진동판 몫이 큰 게 정상 (rules.ts diaphragmMass 주석)
+  if (dg.shape !== 'ribbon' && share > RULES.diaphragmMass.minorShare) {
     out.push(
       finding<DiaphragmRuleKind, DiaphragmTarget>({
         id: 'driver.diaphragm.share',
@@ -933,9 +941,51 @@ export function diaphragmFindings(input: RealismInputWithDiaphragm, air: Air = S
       `${mat.name} ${shapeName}치고 아주 두껍습니다 (${thicknessText(dg.thickness)}). 무거워서 이렇게 쓰지 않습니다.`,
     )
     if (f) out.push(f)
+  } else {
+    out.push(...ribbonThicknessFindings(dg))
   }
   out.push(breakupFinding(dg, d.Sd, Mmd))
   return out
+}
+
+/** 리본 박 두께 (RIBBON_THICKNESS). 표에 없는 재질은 리본으로 쓰지 않는 재질 → minor */
+function ribbonThicknessFindings(dg: RealismDiaphragm): DiaphragmFinding[] {
+  const mat = DIAPHRAGM_MATERIALS[dg.material]
+  const r = RIBBON_THICKNESS[dg.material]
+  const base = {
+    id: 'driver.diaphragm.thickness',
+    rule: 'diaphragmThickness' as const,
+    target: 'driver.thickness' as const,
+    inputs: ['driver.material', 'driver.thickness'] as DiaphragmTarget[],
+  }
+  if (!r) {
+    return [
+      finding<DiaphragmRuleKind, DiaphragmTarget>({
+        ...base,
+        id: 'driver.diaphragm.ribbonMaterial',
+        target: 'driver.material',
+        severity: 'minor',
+        value: dg.thickness * 1e6,
+        unit: 'µm',
+        typicalRange: null,
+        message: `${mat.name}은(는) 리본 진동판으로 거의 쓰지 않는 재질입니다. 리본은 보통 얇은 알루미늄 박입니다.`,
+        detail: `리본 두께 표 (realism/rules.ts RIBBON_THICKNESS) 에 있는 재질: ${Object.keys(RIBBON_THICKNESS).join(', ')}`,
+      }),
+    ]
+  }
+  const f = rangeFinding<DiaphragmRuleKind, DiaphragmTarget>(
+    dg.thickness,
+    r,
+    {
+      ...base,
+      unit: 'µm',
+      detail: `${mat.name} 리본 흔한 두께 ${thicknessText(r.common[0])}~${thicknessText(r.common[1])}, 만들 수 있는 범위 ${thicknessText(r.plausible[0])}~${thicknessText(r.plausible[1])}`,
+    },
+    1e6,
+    `${mat.name} 리본치고 아주 얇습니다 (${thicknessText(dg.thickness)}). 이렇게 얇은 박은 다루기 어렵습니다.`,
+    `${mat.name} 리본치고 아주 두껍습니다 (${thicknessText(dg.thickness)}). 리본의 가벼움이 사라집니다.`,
+  )
+  return f ? [f] : []
 }
 
 /** 첫 브레이크업 위치 (info). 리본은 강체 */
@@ -1097,7 +1147,11 @@ export function hornFindings(input: RealismHornInput, air: Air = STANDARD_AIR): 
 
 /** 공통 평가 + 진동판 재질 판정을 합친 보고서 (에디터용). 점수·등급은 합친 발견으로 다시 계산 */
 export function evaluateRealismWithDiaphragm(input: RealismInputWithDiaphragm, air: Air = STANDARD_AIR): RealismReport<AnyFinding> {
-  const base = evaluateRealism(input, air)
+  // 진동판 형태를 드라이버 규칙에도 알림 (리본이면 RULES.ribbon 범위) — driver.diaphragm 이 따로 있으면 그쪽
+  const shape = input.diaphragm?.shape
+  const withShape =
+    input.driver && shape && input.driver.diaphragm === undefined ? { ...input, driver: { ...input.driver, diaphragm: shape } } : input
+  const base = evaluateRealism(withShape, air)
   const extra = diaphragmFindings(input, air)
   if (extra.length === 0) return base
   const findings: AnyFinding[] = [...base.findings, ...extra].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])

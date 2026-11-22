@@ -6,7 +6,7 @@ import type { SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { Selection } from '../model'
 import { issueTarget } from '../pick'
-import { networkWarnings, sceneProblems } from '../problems'
+import { networkWarnings, sceneNotes, sceneProblems } from '../problems'
 import { deleteParts } from '../orphanXover'
 import { volumeText } from './text'
 import { GRADE_STATUS, SEVERITY_LABEL, SEVERITY_STATUS } from '../../ui/realism'
@@ -26,6 +26,7 @@ export interface InfoBarProps {
 export function InfoBar(p: InfoBarProps) {
   const problems = useMemo(() => sceneProblems(p.scene), [p.scene])
   const warnings = useMemo(() => networkWarnings(p.scene), [p.scene])
+  const notes = useMemo(() => sceneNotes(p.scene), [p.scene])
   const apply = p.apply
   return (
     <section className="ed-panel ed-info" aria-labelledby="ed-info-title">
@@ -125,6 +126,38 @@ export function InfoBar(p: InfoBarProps) {
                     </div>
                   )}
                 </EditorHelpTip>
+              </div>
+            )}
+          </EditorHelpTip>
+        )}
+        {notes.length > 0 && (
+          <EditorHelpTip topic="sceneNotes">
+            {(h) => (
+              <div className="ed-notes" role="group" aria-labelledby="ed-note-title">
+                <h3 id="ed-note-title">
+                  정보 <span className="ed-badge">{notes.length}</span> {h.button}
+                </h3>
+                {h.panel}
+                <ul>
+                  {notes.map((n) => (
+                    <li key={n.id} className="ed-note">
+                      <button type="button" className="ed-issue" onClick={() => p.onSelect({ kind: 'enclosure', id: n.enclosureId })}>
+                        <span aria-hidden="true">ⓘ </span>
+                        {n.message}
+                      </button>
+                      {n.topic === 'internalStandingWave' && (
+                        <EditorHelpTip topic="internalStandingWave">
+                          {(r) => (
+                            <span className="ed-muted">
+                              정재파란? {r.button}
+                              {r.panel}
+                            </span>
+                          )}
+                        </EditorHelpTip>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </EditorHelpTip>

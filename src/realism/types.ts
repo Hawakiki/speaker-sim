@@ -39,6 +39,11 @@ export interface RealismDriver {
   readonly frameDiameter?: number
   /** 진동축 방향 (선택) */
   readonly axis?: MountAxis
+  /**
+   * 진동판 형태 (선택). 'ribbon' (리본·AMT) 이면 질량·Fs·Qms·Qes 를 크기 등급 대신 RULES.ribbon 범위로 본다
+   * (AMT 의 Sd 는 주름 면적이라 크기 등급이 맞지 않고, 리본은 진동판이 곧 도체라 아주 가볍고 전기 제동이 약함)
+   */
+  readonly diaphragm?: DiaphragmShape
 }
 
 /** 진동판 재질·두께 (driver 와 같이 줘야 함 — Sd·Mms 는 driver 의 T/S 에서) */

@@ -132,6 +132,23 @@ export const RULES = {
   frameFit: { major: 0.92, impossible: 1 },
 
   /**
+   * 리본·AMT (RealismDriver.diaphragm = 'ribbon') — 크기 등급 표 대신 이 범위 (Xmax·코일·효율·프레임은 공통 규칙).
+   *   mass Mms/Sd [kg/m²]: 리본 알루미늄 박 5~20 µm (ρh = 0.014~0.054) × 주름 1.2~1.5 + 공기 부하 (Sd 원, a 10~20 mm 에서
+   *     2·8ρa³/(3Sd) ≈ 0.02~0.04) → 0.04~0.12. AMT 는 막 + 띠 (≈ 0.06/Sd 주름 면적) + 큰 Sd 원의 공기 (≈ 0.07) → 0.1~0.2.
+   *     돔 트위터 하한 (0.08) 보다 가벼운 게 정상이라 따로 둔다.
+   *   Fs [Hz]: 주름 강성 + 뒤 밀폐 — 리본 300~1500, AMT 800~2500 (데이터시트 대표 자릿수).
+   *   Qms: 뒤 댐핑 펠트로 0.5~3 이 흔함.
+   *   Qes: 진동판 = 도체라 Bl²/Re 가 작다 (리본은 트랜스로 Re·Bl 을 함께 바꿔도 Bl²/Re 그대로) → 2~20 이 흔함.
+   *     전기 제동이 약해 공진은 Qms (기계 댐핑) 가 누른다.
+   */
+  ribbon: {
+    mass: { common: [0.03, 0.3], plausible: [0.012, 0.8] },
+    Fs: { common: [300, 2500], plausible: [100, 5000] },
+    Qms: { common: [0.4, 6], plausible: [0.2, 15] },
+    Qes: { common: [1, 30], plausible: [0.3, 100] },
+  } satisfies Record<string, Range>,
+
+  /**
    * 정적 처짐 x = m·g·Cms (세로축 장착). m 은 공기 제외 질량 (공기 부하는 무게가 아님).
    * 박스 안에서는 공기 강성 (정적 등온 P0·Sd²/Vb) 이 잠깐 중심을 잡아 주지만 박스는 천천히 새므로 (QL)
    * 장기 정지 위치는 서스펜션 + 중력이 정한다 → 서스펜션 기준 판정.
@@ -233,6 +250,8 @@ export const RULES = {
    * m_d/Mmd > 0.8 이면 코일·보빈·접착제가 20 % 미만 — 실제 돔 트위터는 진동판 ≈ 30~60 %, 콘 ≈ 15~40 % → minor.
    */
   diaphragmMass: { minorShare: 0.8 },
+  // 리본은 박이 곧 도체 (코일·보빈 없음) → 진동판 몫이 100 % 에 가까운 게 정상이라 minorShare 를 보지 않는다
+  //   (m_d ≥ Mmd 인 impossible 은 그대로).
 
   /**
    * 첫 브레이크업 판정 (info 만 — 감점 없음, 판단은 다른 레이어 몫).
@@ -273,7 +292,7 @@ export const RULES = {
  *   금속 돔 트위터 20~60 µm (베릴륨 ≈ 25 µm, 티타늄 ≈ 20~30 µm, 알루미늄 30~50 µm), 금속 콘 0.1~0.3 mm
  *   CVD 다이아몬드 돔 30~80 µm 막, 세라믹(알루미나) 돔 0.05~0.2 mm·콘 0.1~0.5 mm
  *   종이 콘 0.2~1 mm (큰 우퍼는 더 두꺼움), PP 콘 0.3~0.8 mm, 케블라·카본 직물 0.1~0.6 mm, 실크 돔 0.1~0.4 mm
- *   잘 안 쓰는 형태 (종이 돔, 금속 리본 등) 도 같은 표로 보되, 리본은 강체로 계산하므로 두께를 판정하지 않는다.
+ *   잘 안 쓰는 형태 (종이 돔 등) 도 같은 표로 본다. 리본 두께는 아래 RIBBON_THICKNESS.
  */
 export const DIAPHRAGM_THICKNESS: Readonly<Record<DiaphragmMaterialId, Readonly<Record<'cone' | 'dome', Range>>>> = {
   paper: { cone: { common: [0.2e-3, 1.2e-3], plausible: [0.08e-3, 3e-3] }, dome: { common: [0.1e-3, 0.5e-3], plausible: [0.05e-3, 1.5e-3] } },
@@ -290,6 +309,16 @@ export const DIAPHRAGM_THICKNESS: Readonly<Record<DiaphragmMaterialId, Readonly<
   ceramic: { cone: { common: [0.1e-3, 0.5e-3], plausible: [0.05e-3, 1.2e-3] }, dome: { common: [50e-6, 200e-6], plausible: [25e-6, 500e-6] } },
   diamond: { cone: { common: [0.05e-3, 0.15e-3], plausible: [0.02e-3, 0.4e-3] }, dome: { common: [25e-6, 80e-6], plausible: [10e-6, 200e-6] } },
   silk: { cone: { common: [0.2e-3, 0.6e-3], plausible: [0.08e-3, 1.5e-3] }, dome: { common: [0.1e-3, 0.4e-3], plausible: [0.04e-3, 1e-3] } },
+}
+
+/**
+ * 리본 진동판 두께 [m] (강체로 계산하지만 질량·제작 가능성은 본다). 표에 없는 재질은 리본으로 쓰지 않음 → minor.
+ *   알루미늄 박 리본: 수 µm ~ 20 µm 가 흔함 (얇을수록 가볍고 저항이 커짐). 2 µm 아래는 박을 다루기 어렵고,
+ *   50 µm 넘으면 리본의 가벼움이 사라짐 (돔 두께 자릿수).
+ *   AMT 의 폴리이미드 막은 재질표에 없어 material 없이 (강체) 둔다.
+ */
+export const RIBBON_THICKNESS: Readonly<Partial<Record<DiaphragmMaterialId, Range>>> = {
+  aluminum: { common: [4e-6, 20e-6], plausible: [2e-6, 50e-6] },
 }
 
 /** 재질을 처음 고를 때 쓰는 대표 두께 [m] = 흔한 범위의 기하 평균 */

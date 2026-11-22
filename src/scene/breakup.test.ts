@@ -51,7 +51,16 @@ function rigid(s: SpeakerScene): SpeakerScene {
 describe('라이브러리 진동판', () => {
   it('리본 외 모든 드라이버에 재질이 있고, 진동판 질량 < Mmd (T/S 와 모순 없음), 현실성 검사 통과', () => {
     for (const m of DRIVER_LIBRARY) {
-      const parts = [{ ts: m.ts, shape: m.geometry.diaphragm, spec: m.material }]
+      if (m.geometry.diaphragm === 'ribbon') {
+        // 리본·AMT: 박이 곧 도체라 진동판 몫이 20~65 % (코일·보빈 몫) 범위를 벗어나는 게 정상이고, AMT 의 폴리이미드 막은
+        // 재질표에 없어 재질 없이 (강체) 둔다 → 재질·몫 검사는 건너뛰고, 현실성은 리본 범위 (RULES.ribbon) 로 따로 확인
+        const r = evaluateRealism({ driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter, diaphragm: 'ribbon' } })
+        expect(r.grade, m.id).toBe('현실적')
+        continue
+      }
+      const parts: { ts: DriverModel['ts']; shape: DriverModel['geometry']['diaphragm']; spec: DriverModel['material'] }[] = [
+        { ts: m.ts, shape: m.geometry.diaphragm, spec: m.material },
+      ]
       if (m.coaxial) parts.push({ ts: m.coaxial.ts, shape: m.coaxial.diaphragm, spec: m.coaxial.material })
       for (const p of parts) {
         expect(p.spec, m.id).toBeDefined()
