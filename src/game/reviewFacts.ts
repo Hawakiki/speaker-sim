@@ -21,14 +21,19 @@
  *     중 가장 낮은 것을 "버린 꼭짓점" 으로 (모두 η₀ 의 log₂ 몫 — η₀ ∝ f3³·V 라 같은 단위).
  *   현실성 < 85 · 유령 가지 (editor/orphanXover) · DSP 몰빵 EQ (채널 한 곳 부스트 합 ≥ 10 dB, linkwitz = 40·log₁₀(f₀/f_p)) ·
  *   설계 창 유닛 · 특이 진동판 (베릴륨·다이아몬드·세라믹·마그네슘·티타늄) · 최저 임피던스 < 3.2 Ω.
+ * 서브우퍼 (m.sub, measure.ts 판별) 는 청취창·지향성 대신 서브 글감:
+ *   통과대역 σ ≤ 0.6 dB 좋음, ≥ 1.5 dB 나쁨 ("원노트 베이스" — 가장 큰 굴곡의 주파수·dB 를 함께).
+ *   저역 최대 음압 = 20–63 Hz 톤별 연속 최대 (몇 Hz 에서 몇 dB) 와 Pa 평균, 상자 대비 = 측정 − (106 + 8·log₁₀(V/30 L))
+ *     (scores.ts expectedSubLfSpl): 평균 ≥ 108 dB 또는 +4 dB 면 좋음 (이웃 민원 농담), ≤ 100 dB 또는 −5 dB 면 나쁨.
+ *   저역 THD (90 dB, f6–120 Hz 최대) ≤ 0.3 % 좋음, ≥ 2 % 나쁨. 포트 바람 소리는 같은 기준에 서브용 문장.
  */
 import { orphanGroups } from '../editor/orphanXover'
 import { sceneRealism } from '../editor/realism'
 import { HF_WAY_SUFFIX } from '../scene/physics'
 import type { DiaphragmMaterialId, SpeakerScene } from '../scene/types'
 import { DIAPHRAGM_MATERIALS } from '../sim/materials'
-import type { Measurement } from './measure'
-import { bassRelOctaves, etaFromSpl1W, expectedMaxSpl } from './scores'
+import type { Measurement, SubMeasure } from './measure'
+import { bassRelOctaves, etaFromSpl1W, expectedMaxSpl, expectedSubLfSpl } from './scores'
 import { hz, num } from './verdicts'
 import type { CostBreakdown, ProductDraft, Scores } from './types'
 
@@ -106,7 +111,8 @@ export const matName = (id: DiaphragmMaterialId): string => DIAPHRAGM_MATERIALS[
 /** 혼·웨이브가이드·압축 드라이버가 있음 */
 export const hasHorn = (m: Measurement): boolean =>
   m.drivers.some((d) => d.model.compression) || m.scene.connectors.some((c) => c.kind === 'horn' || (c.kind === 'driver' && c.horn !== undefined))
-const subOnly = (m: Measurement) => m.drivers.length > 0 && m.drivers.every((d) => d.model.role === 'subwoofer' && !d.model.coaxial)
+/** 서브우퍼 (measure.ts 판별) */
+const subOnly = (m: Measurement) => m.sub !== null
 
 // ---------------------------------------------------------------------------
 // 주제별
@@ -240,8 +246,71 @@ function sensFact(x: FactInput): Fact | null {
   return null
 }
 
+/** 서브: 통과대역 고르기 (청취창 σ 대신) */
+function subFlatFact(x: FactInput, u: SubMeasure): Fact {
+  const { m, q } = x
+  const ii = idx(m.freqs, u.band[0], u.band[1])
+  const mu = meanOf(m.lw, ii)
+  let wi = ii[0] ?? 0
+  for (const i of ii) if (Math.abs(m.lw[i] - mu) > Math.abs(m.lw[wi] - mu)) wi = i
+  const dev = m.lw[wi] - mu
+  const where = `${hz(m.freqs[wi])} 에 ${db(dev)}`
+  const band = `${hz(u.band[0])}–${hz(u.band[1])}`
+  const sd = u.sd
+  const highlight = `통과대역 (${band}) 표준편차 ${num(sd, 2)} dB (가장 큰 굴곡: ${where})`
+  if (sd <= 0.6)
+    return {
+      id: 'flat.subGood',
+      topic: 'flat',
+      salience: 0.45 + Math.min(0.3, (0.6 - sd) * 0.8),
+      tone: 'good',
+      highlight,
+      lines: [
+        `${band} 통과대역이 σ ${num(sd, 2)} dB 로 고릅니다 — 베이스 줄마다 크기가 같아 "한 음만 붕" 하는 일이 없습니다.`,
+        `저음이 음마다 고르게 나옵니다: ${band} 에서 σ ${num(sd, 2)} dB, 가장 큰 굴곡도 ${where} 뿐.`,
+      ],
+      headlines: [`${q} ${band} 를 자로 그었다 (σ ${num(sd, 2)} dB)`],
+      pro: `고른 통과대역 (${band} σ ${num(sd, 2)} dB)`,
+    }
+  if (sd >= 1.5) {
+    const f = hz(m.freqs[wi])
+    const bump = dev > 0
+    return {
+      id: 'flat.subBad',
+      topic: 'flat',
+      salience: 0.55 + Math.min(0.4, (sd - 1.5) / 4),
+      tone: 'bad',
+      highlight,
+      lines: bump
+        ? [
+            `통과대역 (${band}) 이 울퉁불퉁합니다: σ ${num(sd, 2)} dB, ${where}. 베이스 라인에서 그 음만 "붕" 튀어나옵니다.`,
+            `${f} 에서 ${db(dev)} — 원노트 베이스입니다 (통과대역 σ ${num(sd, 2)} dB).`,
+          ]
+        : [
+            `통과대역 (${band}) 이 고르지 않습니다: σ ${num(sd, 2)} dB, ${where}. 그 근처 베이스 음은 작게 묻힙니다.`,
+            `${f} 가 ${db(dev)} 빠집니다 (통과대역 σ ${num(sd, 2)} dB) — 서브 크로스오버를 그 아래로 내려야 이어집니다.`,
+          ],
+      headlines: bump
+        ? [`${q} ${f} 한 음만 붕붕 (σ ${num(sd, 2)} dB)`, `${q} 원노트 베이스, ${db(dev)}`]
+        : [`${q} ${f} 에서 저음이 ${db(dev)} 꺼진다`, `${q} 통과대역 σ ${num(sd, 2)} dB, 고르지 않은 쿵`],
+      con: `고르지 않은 통과대역 (σ ${num(sd, 2)} dB, ${where})`,
+      avoidIf: '베이스 라인을 음마다 또렷하게 듣고 싶은 분',
+    }
+  }
+  return {
+    id: 'flat.subMid',
+    topic: 'flat',
+    salience: 0.12,
+    tone: 'info',
+    highlight,
+    lines: [`통과대역 ${band} σ ${num(sd, 2)} dB, 가장 큰 굴곡은 ${where} 입니다.`],
+    headlines: [`${q} ${band}, σ ${num(sd, 2)} dB`],
+  }
+}
+
 function flatFact(x: FactInput): Fact {
   const { m, q } = x
+  if (m.sub) return subFlatFact(x, m.sub)
   const sd = m.sheet.listeningWindowSd
   const r = m.sheet.range3dB
   let ii = idx(m.freqs, Math.max(300, r[0]), Math.min(10000, r[1]))
@@ -439,11 +508,89 @@ function limitFacts(x: FactInput): Fact[] {
       con: `${hz(t[i])} 에서 ${m.active ? `${num(m.dist.envelope[i])} dB` : watts(m.dist.volts[i])} 넘으면 코일 사망`,
     })
   }
-  // 한계 종류 (저음·고음)
+  if (m.sub) out.push(subLimitFact(x, m.sub))
+  else limitKindFact(x, out)
+  // 포트 바람 소리
+  const portI = [...t.keys()].filter((i) => m.dist.limitKind[i] === 'port' && t[i] >= m.sheet.f6 / 1.5 && t[i] <= 200)
+  if (portI.length) {
+    const i = portI.reduce((a, b) => (m.dist.envelope[b] < m.dist.envelope[a] ? b : a))
+    const spl = m.dist.envelope[i]
+    out.push({
+      id: 'port.noise',
+      topic: 'port',
+      salience: 0.5 + (spl < 100 ? 0.35 : 0),
+      tone: 'bad',
+      highlight: `포트 바람 소리: ${hz(t[i])} 에서 ${num(spl)} dB${m.active ? '' : ` (${watts(m.dist.volts[i])})`} 부터 (${name(i)})`,
+      lines: m.sub
+        ? [
+            `${hz(t[i])} 를 ${num(spl)} dB 넘게 틀면 ${name(i)} 에서 바람이 붑니다 (공기 속도 17 m/s 넘음) — 이웃은 저음보다 "휘익" 을 먼저 듣습니다.`,
+            `${josa(name(i), '이', '가')} ${hz(t[i])} · ${num(spl)} dB 부터 휘파람을 붑니다. 영화 폭발 장면에 바람 효과음이 덤으로 붙습니다.`,
+          ]
+        : [
+            `${name(i)} 에서 바람이 붑니다: ${hz(t[i])} 를 ${num(spl)} dB 넘게 틀면 공기 속도가 17 m/s 를 넘어 "휘익" 소리가 납니다.`,
+            `${hz(t[i])} 에서 ${num(spl)} dB 부터 ${josa(name(i), '이', '가')} 휘파람을 붑니다. 포트를 넓히거나 하나 더 뚫을 자리입니다.`,
+          ],
+      headlines: [`${q} ${hz(t[i])} 에서 휘파람을 분다`, `${q} 포트에서 바람이 분다 (${num(spl, 0)} dB)`],
+      con: `포트 바람 소리 (${hz(t[i])}, ${num(spl)} dB 부터)`,
+    })
+  }
+  return out
+}
+
+/** 서브: 저역 최대 음압 (몇 Hz 에서 몇 dB) — 풀레인지의 100 Hz–10 kHz 대역 평균 대신 */
+function subLimitFact(x: FactInput, u: SubMeasure): Fact {
+  const { m, q } = x
+  const t = m.dist.tones
+  const env = m.dist.envelope
+  const lf = u.lfMaxSpl
+  const list = u.lfTones.map((i) => `${hz(t[i])} ${num(env[i], 0)} dB`).join(' · ')
+  const lowI = u.lfTones[0]
+  const loudI = u.lfTones.reduce((a, b) => (env[b] > env[a] ? b : a), u.lfTones[0])
+  const dv = m.volume > 0 ? lf - expectedSubLfSpl(m.volume) : 0
+  const tone: FactTone = lf >= 108 || dv >= 4 ? 'good' : lf <= 100 || dv <= -5 ? 'bad' : 'info'
+  const gate = lowI === undefined ? '' : ` ${hz(t[lowI])} 를 막는 건 ${partName(m.scene, m.dist.limitId[lowI])} ${LIMIT_TEXT[m.dist.limitKind[lowI] ?? 'thermal']} 입니다.`
+  const rel = m.volume > 0 ? ` 상자 ${L(m.volume)} 서브치고 ${dv >= 0 ? `${num(dv)} dB 큽니다` : `${num(-dv)} dB 작습니다`}.` : ''
+  const loud = loudI === undefined ? '' : `${hz(t[loudI])} 에서 ${num(env[loudI])} dB`
+  return {
+    id: 'limit.sub',
+    topic: 'limit',
+    salience: 0.45 + Math.min(0.4, Math.abs(dv) / 12) + (tone === 'good' ? 0.15 : 0),
+    tone,
+    highlight: `1 m 연속 최대 (저역): ${list} — 20–63 Hz 평균 ${num(lf)} dB`,
+    lines:
+      tone === 'good'
+        ? [
+            `${loud} — 관리사무소 안내 방송을 각오하십시오. 20–63 Hz 평균 ${num(lf)} dB (${list}).${rel}`,
+            `아랫집 천장 등이 흔들리는 숫자입니다: 20–63 Hz 평균 ${num(lf)} dB, 가장 큰 곳은 ${loud}.${gate}`,
+          ]
+        : tone === 'bad'
+          ? [
+              `20–63 Hz 평균 ${num(lf)} dB 로 서브치고 얌전합니다 (${list}) — 이웃과는 사이좋게 지내시겠습니다.${rel}`,
+              `볼륨을 끝까지 돌려도 저역 평균 ${num(lf)} dB.${gate} 층간 소음 민원은 걱정 없습니다.`,
+            ]
+          : [`저역 연속 최대는 ${list} — 20–63 Hz 평균 ${num(lf)} dB.${rel}${gate}`, `20–63 Hz 를 평균 ${num(lf)} dB 까지 밉니다 (가장 큰 곳 ${loud}).${gate}`],
+    headlines:
+      tone === 'good'
+        ? [`${q} ${loud}, 이웃이 먼저 항복한다`, `${q} 20–63 Hz 평균 ${num(lf, 0)} dB, 관리사무소가 연락했다`]
+        : tone === 'bad'
+          ? [`${q} 서브인데 ${num(lf, 0)} dB 에서 숨이 찬다`]
+          : [`${q} 저역 ${num(lf, 0)} dB 까지`],
+    pro: tone === 'good' ? `큰 저역 최대 음압 (20–63 Hz 평균 ${num(lf)} dB)` : undefined,
+    con: tone === 'bad' ? `작은 저역 최대 음압 (20–63 Hz 평균 ${num(lf)} dB)` : undefined,
+    forWhom: tone === 'good' ? '영화관 폭발음을 거실에서 재현하고 싶은 분' : undefined,
+    avoidIf: tone === 'good' ? '아파트 위아래층과 사이가 애매한 분' : tone === 'bad' ? '큰 방을 저음으로 채우고 싶은 분' : undefined,
+  }
+}
+
+/** 풀레인지: 1 m 연속 최대 음압과 먼저 걸리는 한계 종류 (저음·고음) */
+function limitKindFact(x: FactInput, out: Fact[]): void {
+  const { m, q } = x
+  const t = m.dist.tones
+  const name = (i: number) => partName(m.scene, m.dist.limitId[i])
   const band = m.dist.band
   const lowI = [...t.keys()].find((i) => t[i] >= m.sheet.f6) ?? band[0]
   const highI = band[band.length - 1]
-  if (lowI === undefined || highI === undefined) return out
+  if (lowI === undefined || highI === undefined) return
   const at = (i: number) =>
     `${hz(t[i])} 는 ${num(m.dist.envelope[i])} dB${m.active ? '' : ` (${watts(m.dist.volts[i])})`} 에서 ${name(i)} ${LIMIT_TEXT[m.dist.limitKind[i] ?? 'thermal']}`
   const limBare = lowI === highI ? at(lowI) : `${at(lowI)}, ${at(highI)}`
@@ -474,30 +621,43 @@ function limitFacts(x: FactInput): Fact[] {
     forWhom: tone === 'good' ? '파티·큰 방에서 크게 틀 분' : undefined,
     avoidIf: tone === 'bad' ? '큰 방에서 크게 들을 분' : undefined,
   })
-  // 포트 바람 소리
-  const portI = [...t.keys()].filter((i) => m.dist.limitKind[i] === 'port' && t[i] >= m.sheet.f6 / 1.5 && t[i] <= 200)
-  if (portI.length) {
-    const i = portI.reduce((a, b) => (m.dist.envelope[b] < m.dist.envelope[a] ? b : a))
-    const spl = m.dist.envelope[i]
-    out.push({
-      id: 'port.noise',
-      topic: 'port',
-      salience: 0.5 + (spl < 100 ? 0.35 : 0),
+}
+
+/** 서브: 저역 (f6–120 Hz) 90 dB 왜곡 */
+function subThdFact(x: FactInput, u: SubMeasure): Fact | null {
+  const { m, q } = x
+  const v = u.lfThd
+  if (!Number.isFinite(v)) return null
+  const f = hz(m.dist.tones[u.lfThdTone])
+  const highlight = `90 dB 에서 저역 THD 최대 ${num(v, 2)} % (${f})`
+  if (v <= 0.3)
+    return {
+      id: 'thd.subLow',
+      topic: 'thd',
+      salience: 0.45 + Math.min(0.3, (0.3 - v) * 1.5),
+      tone: 'good',
+      highlight,
+      lines: [`90 dB 에서 저역 왜곡이 가장 나쁜 ${f} 도 ${num(v, 2)} % — 서브에서 보기 드문 숫자입니다.`, `서브인데 고조파가 조용합니다: 저역 THD 최대 ${num(v, 2)} % (${f}, 90 dB).`],
+      headlines: [`${q} 저역 왜곡 ${num(v, 2)} %, 깨끗한 쿵`],
+      pro: `낮은 저역 왜곡 (90 dB 에서 ${num(v, 2)} %)`,
+    }
+  if (v >= 2)
+    return {
+      id: 'thd.subHigh',
+      topic: 'thd',
+      salience: 0.5 + Math.min(0.4, (v - 2) / 10),
       tone: 'bad',
-      highlight: `포트 바람 소리: ${hz(t[i])} 에서 ${num(spl)} dB${m.active ? '' : ` (${watts(m.dist.volts[i])})`} 부터 (${name(i)})`,
-      lines: [
-        `${name(i)} 에서 바람이 붑니다: ${hz(t[i])} 를 ${num(spl)} dB 넘게 틀면 공기 속도가 17 m/s 를 넘어 "휘익" 소리가 납니다.`,
-        `${hz(t[i])} 에서 ${num(spl)} dB 부터 ${josa(name(i), '이', '가')} 휘파람을 붑니다. 포트를 넓히거나 하나 더 뚫을 자리입니다.`,
-      ],
-      headlines: [`${q} ${hz(t[i])} 에서 휘파람을 분다`, `${q} 포트에서 바람이 분다 (${num(spl, 0)} dB)`],
-      con: `포트 바람 소리 (${hz(t[i])}, ${num(spl)} dB 부터)`,
-    })
-  }
-  return out
+      highlight,
+      lines: [`${f} 를 90 dB 로 틀면 THD ${num(v, 2)} % — 저음 대신 배음이 "부르르" 섞입니다.`, `저역 왜곡이 ${f} 에서 ${num(v, 2)} % 까지 오릅니다 (90 dB). 서브 몫의 대역이라 더 아픕니다.`],
+      headlines: [`${q} ${f} 에서 ${num(v, 1)} % 부르르`],
+      con: `저역 왜곡 ${num(v, 2)} % (90 dB, ${f})`,
+    }
+  return null
 }
 
 function thdFact(x: FactInput): Fact | null {
   const { m, q } = x
+  if (m.sub) return subThdFact(x, m.sub)
   const v = m.sheet.thdAt90
   if (!Number.isFinite(v)) return null
   const fin = m.dist.band.filter((i) => Number.isFinite(m.dist.thd90[i]))
@@ -678,6 +838,14 @@ function weightFact(x: FactInput): Fact | null {
   return null
 }
 
+const IRON_VERTICES = ['크기', '저음', '효율'] as const
+type IronVertex = (typeof IRON_VERTICES)[number]
+/** 철의 법칙 세 꼭짓점 중 가장 크게 내준 것 (머리 주석 — 모두 η₀ 의 log₂ 몫) */
+export function ironLostVertex(m: Measurement, eta0: number): IronVertex {
+  const v: Record<IronVertex, number> = { 크기: Math.log2(0.01 / m.volume), 저음: 3 * Math.log2(60 / m.f3Half), 효율: Math.log2(eta0 / ETA_86) }
+  return IRON_VERTICES.reduce<IronVertex>((a, b) => (v[b] < v[a] ? b : a), IRON_VERTICES[0])
+}
+
 function ironFact(x: FactInput): Fact | null {
   const { m, q, ironRatio, ironEta0 } = x
   if (!(m.volume > 0) || !Number.isFinite(ironRatio)) return null
@@ -694,11 +862,9 @@ function ironFact(x: FactInput): Fact | null {
       ],
       headlines: [`${q} 철의 법칙을 넘었다 (${num(ironRatio * 100, 0)} %)`, `${q} 물리 선생님이 다시 계산했다`],
     }
-  const v = { 크기: Math.log2(0.01 / m.volume), 저음: 3 * Math.log2(60 / f3), 효율: Math.log2(ironEta0 / ETA_86) }
-  const keys = Object.keys(v) as (keyof typeof v)[]
-  const lost = keys.reduce((a, b) => (v[b] < v[a] ? b : a))
-  const kept = keys.filter((k) => k !== lost)
-  const obj = (k: keyof typeof v) => josa(k, '을', '를')
+  const lost = ironLostVertex(m, ironEta0)
+  const kept = IRON_VERTICES.filter((k) => k !== lost)
+  const obj = (k: IronVertex) => josa(k, '을', '를')
   const keptText = `${josa(kept[0], '과', '와')} ${josa(kept[1], '을', '를')}`
   return {
     id: 'iron.trade',

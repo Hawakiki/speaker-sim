@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { ALUMINUM_REAR_PORT, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, HORN_MONITOR, TWO_WAY_SEALED } from '../scene/examples'
+import { ALUMINUM_REAR_PORT, DOWNFIRING_SUB, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, HORN_MONITOR, ISOBARIC_TUNNEL_SUB, TWO_WAY_SEALED } from '../scene/examples'
 import type { SpeakerScene } from '../scene/types'
 import {
   AD_CATALOG,
@@ -33,7 +33,26 @@ import {
   type SpecClaim,
   type SpecSheet,
 } from '.'
-import { bassRelOctaves, expectedMaxSpl, gradeOf, K_ETA_SEALED, priceScore, SPEC_GRADE, specParts, specScore } from './scores'
+import { isSubwoofer, SUB_MID_DEFICIT_DB } from './measure'
+import {
+  bassRelOctaves,
+  expectedMaxSpl,
+  gradeOf,
+  ironLawScore,
+  K_ETA_SEALED,
+  priceScore,
+  realismScore,
+  SPEC_GRADE,
+  specMean,
+  specParts,
+  specScore,
+  starsOf,
+  stretchTop,
+  SUB_SPEC_WEIGHTS,
+  TOP_STRETCH,
+  WEAK_GATE,
+  weakestPart,
+} from './scores'
 
 const draftOf = (sheet: SpecSheet, price = 600_000): ProductDraft => ({ name: '테스트 북쉘프', price, units: 2, sheet })
 /**
@@ -473,7 +492,7 @@ describe('점수·리뷰·진행률', () => {
     expect(specScore(ma, { ...pa, sensitivity: 0 })).toBeCloseTo(specScore(ma, { ...pa, sensitivity: 100 }), 9)
     const mp = measured(TWO_WAY_SEALED)
     const pp = specParts(mp)
-    expect(specScore(mp, { ...pp, sensitivity: 100 }) - specScore(mp, { ...pp, sensitivity: 0 })).toBeCloseTo(10, 6)
+    expect(specMean(mp, { ...pp, sensitivity: 100 }) - specMean(mp, { ...pp, sensitivity: 0 })).toBeCloseTo(10, 6)
     expect(expectedMaxSpl(0.01)).toBeCloseTo(100, 9)
     expect(expectedMaxSpl(0.1)).toBeCloseTo(108, 9)
     const abs = Math.max(0, Math.min(100, (100 * (mp.sheet.maxSpl - 85)) / 30))
@@ -489,25 +508,127 @@ describe('점수·리뷰·진행률', () => {
     const vented = { ...mp, scene: { ...mp.scene, connectors: [...mp.scene.connectors, { ...HIDDEN_WOOFER_COAX.connectors.find((c) => c.kind === 'port')! }] } }
     expect(bassRelOctaves(mp) - bassRelOctaves(vented)).toBeCloseTo(Math.log2((3.5e-6 / 1.36e-6) ** (1 / 3)), 6)
     // 화면 정수와 같은 등급 (반올림 뒤)
-    expect(gradeOf(66.5, SPEC_GRADE)).toBe('good')
-    expect(gradeOf(66.4, SPEC_GRADE)).toBe('fair')
+    expect(gradeOf(79.5, SPEC_GRADE)).toBe('good')
+    expect(gradeOf(79.4, SPEC_GRADE)).toBe('fair')
     expect(gradeOf(44.4, SPEC_GRADE)).toBe('low')
     expect(gradeOf(79.4)).toBe('fair')
     expect(gradeOf(79.6)).toBe('good')
   })
 
-  it('보정 고정: 상위권 (PR 2웨이 = A6B, 베릴륨 3웨이 = NS-1000M) "좋음", 중간 무리 "보통", 4차 밴드패스 "낮음"', () => {
-    // scores.ts 머리 주석 표 — 끝점을 바꾸면 이 시험과 표를 같이 고친다
-    const grade = (prefix: string) => {
-      const s = EXAMPLE_SCENES.find((x) => x.name.startsWith(prefix))
-      if (!s) throw new Error(prefix)
-      return gradeOf(specScore(measured(s)), SPEC_GRADE)
+  const example = (prefix: string) => {
+    const s = EXAMPLE_SCENES.find((x) => x.name.startsWith(prefix))
+    if (!s) throw new Error(prefix)
+    return s
+  }
+  const specOf = (prefix: string) => specScore(measured(example(prefix)))
+
+  it('보정 고정: 최상위 풀레인지 ≥ 85 "좋음", 중간 무리 "보통" (75 아래), 약점 있으면 90 이 끝', () => {
+    // scores.ts 머리 주석 표 — 펴기·약점 문·끝점을 바꾸면 이 시험과 표를 같이 고친다
+    for (const p of ['웨이브가이드 2웨이', '15" 혼', '베릴륨 3웨이', '패시브 라디에이터 2웨이']) {
+      expect(specOf(p), p).toBeGreaterThanOrEqual(85)
+      expect(gradeOf(specOf(p), SPEC_GRADE), p).toBe('good')
     }
-    expect(grade('패시브 라디에이터 2웨이')).toBe('good')
-    expect(grade('베릴륨 3웨이')).toBe('good')
-    expect(grade('2웨이 밀폐형')).toBe('fair')
-    expect(grade('숨은 우퍼 동축')).toBe('fair')
-    expect(grade('4차 밴드패스')).toBe('low')
+    for (const p of ['2웨이 밀폐형', '가성비 5인치', '깊은 저음 알루미늄', '숨은 우퍼 동축']) {
+      expect(specOf(p), p).toBeLessThan(75)
+      expect(gradeOf(specOf(p), SPEC_GRADE), p).toBe('fair')
+    }
+    // 웨이브가이드: 가중 평균 77 → 펴면 99 이지만 저음 44 (f6 100 Hz) 가 약점이라 90 에서 멈춤
+    const wg = measured(example('웨이브가이드 2웨이'))
+    const pw = specParts(wg)
+    expect(stretchTop(specMean(wg, pw))).toBeGreaterThan(95)
+    expect(pw[weakestPart(wg, pw)]).toBeLessThan(WEAK_GATE.floor)
+    expect(specScore(wg, pw)).toBeCloseTo(WEAK_GATE.cap, 6)
+    // 약점이 없으면 (모든 항목 ≥ 80) 90 위로 그대로, 가장 약한 항목 65 면 넘은 몫의 절반
+    expect(specScore(wg, { flatness: 85, bass: 80, maxSpl: 80, thd: 80, sensitivity: 80 })).toBe(100)
+    const half = { flatness: 95, bass: 65, maxSpl: 75, thd: 80, sensitivity: 70 }
+    const t = stretchTop(specMean(wg, half))
+    expect(specScore(wg, half)).toBeCloseTo(WEAK_GATE.cap + (t - WEAK_GATE.cap) * 0.5, 9)
+    // 중간값 아래는 그대로, 펴기는 단조
+    expect(stretchTop(50)).toBe(50)
+    expect(stretchTop(TOP_STRETCH.knee)).toBe(TOP_STRETCH.knee)
+    for (let M = 40; M < 100; M += 0.5) expect(stretchTop(M + 0.5)).toBeGreaterThan(stretchTop(M))
+  })
+
+  it('서브우퍼 판별: 서브 예제 셋은 서브, 풀레인지 예제는 아님, 중역을 못 내는 우퍼도 서브', () => {
+    for (const p of ['터널형 아이소배릭', '4차 밴드패스', '다운파이어링']) expect(measured(example(p)).sub, p).not.toBeNull()
+    for (const s of EXAMPLE_SCENES.filter((x) => !/서브/.test(x.name))) expect(measured(s).sub, s.name).toBeNull()
+    expect(measured(DOWNFIRING_SUB).sheet.subwoofer).toBe(true)
+    expect(measured(TWO_WAY_SEALED).sheet.subwoofer).toBeUndefined()
+    // 규칙 ②: 우퍼·트위터 역할이어도 청취창이 150 Hz 위로 24 dB/옥타브 떨어지면 (500 Hz–2 kHz 가 −30 dB 아래) 서브
+    const m = measured(TWO_WAY_SEALED)
+    const lowpassed = m.freqs.map((f) => 90 - (f > 150 ? 24 * Math.log2(f / 150) : 0))
+    expect(isSubwoofer(m.drivers, m.freqs, lowpassed)).toBe(true)
+    expect(isSubwoofer(m.drivers, m.freqs, m.lw)).toBe(false)
+    // 경계: 중역이 저음보다 문턱만큼 작으면 서브, 그보다 덜 작으면 아님
+    const step = (d: number) => m.freqs.map((f) => (f < 400 ? 90 : 90 - d))
+    expect(isSubwoofer(m.drivers, m.freqs, step(SUB_MID_DEFICIT_DB + 0.5))).toBe(true)
+    expect(isSubwoofer(m.drivers, m.freqs, step(SUB_MID_DEFICIT_DB - 0.5))).toBe(false)
+  })
+
+  it('서브우퍼는 서브 기준으로 채점 (통과대역·저음 끝·20–63 Hz 최대 음압·저역 왜곡), 청취창은 빼고', () => {
+    const m = measured(DOWNFIRING_SUB)
+    const u = m.sub!
+    expect(u.band[0]).toBeGreaterThanOrEqual(20)
+    expect(u.band[1]).toBeGreaterThanOrEqual(120)
+    expect(u.lfTones.map((i) => m.dist.tones[i])).toEqual([20, 31.5, 40, 50, 63])
+    const p = specParts(m)
+    expect(p.flatness).toBeCloseTo(Math.max(0, Math.min(100, (100 * (u.sd - 2)) / (0.3 - 2))), 9)
+    // 청취창 σ 를 바꿔도 서브 점수는 그대로
+    const lwChanged = { ...m, sheet: { ...m.sheet, listeningWindowSd: 5 } }
+    expect(specScore(lwChanged)).toBeCloseTo(specScore(m), 9)
+    // 가중치는 서브용
+    expect(specMean(m, p)).toBeCloseTo(
+      SUB_SPEC_WEIGHTS.flatness * p.flatness +
+        SUB_SPEC_WEIGHTS.bass * p.bass +
+        SUB_SPEC_WEIGHTS.maxSpl * p.maxSpl +
+        SUB_SPEC_WEIGHTS.thd * p.thd +
+        SUB_SPEC_WEIGHTS.sensitivity * p.sensitivity,
+      9,
+    )
+    // 서브 예제 셋 다 "보통" 무리 (4차 밴드패스는 깊지만 통과대역 σ 4.5 dB — 평탄 0)
+    for (const pre of ['터널형 아이소배릭', '4차 밴드패스', '다운파이어링']) expect(gradeOf(specOf(pre), SPEC_GRADE), pre).toBe('fair')
+    expect(specParts(measured(example('4차 밴드패스'))).flatness).toBe(0)
+    // 리뷰: 서브 기준 문장·저역 숫자, 청취창 없음
+    for (const s of [DOWNFIRING_SUB, ISOBARIC_TUNNEL_SUB, example('4차 밴드패스')]) {
+      const r = honestRelease(s)
+      const t = allText(r.review)
+      expect(t, s.name).not.toMatch(/청취창/)
+      expect(t, s.name).toMatch(/20–63 Hz[^.]*\d+(\.\d)? dB/)
+      expect(r.review.paragraphs.join(' '), s.name).toMatch(/서브(우퍼라 서브 기준으로 채점|우퍼는 서브의 숫자로)/)
+      expect(r.measured.passbandSd).toBeCloseTo(measured(s).sub!.sd, 9)
+    }
+  })
+
+  it('별 다섯 개: 효율까지 좋은 SIGMA 2세대 (사용자 값으로 덮은 측정) 는 5, 저장소 예제는 4.5 가 끝이고 막은 이유를 숫자로', () => {
+    // 사용자 ULTRA SIGMA 2세대 화면 값: 청취창 σ 0.75 dB · f6 40 Hz · 최대 음압 99.9 dB · 90 dB THD 0.8 % (액티브, 밀폐 17.8 L)
+    const base = measured(SIGMA_SEALED)
+    const user: Measurement = { ...base, sheet: { ...base.sheet, listeningWindowSd: 0.75, f6: 40, maxSpl: 99.9, thdAt90: 0.8 }, volume: 0.0178 }
+    const p = specParts(user)
+    const spec = specScore(user, p)
+    expect(spec).toBeGreaterThanOrEqual(89.5)
+    // 최대 음압 (≈ 49점) 이 약점이라 90 에서 멈춤 — 모든 항목이 좋아야 90 위
+    expect(weakestPart(user, p)).toBe('maxSpl')
+    expect(spec).toBeLessThanOrEqual(WEAK_GATE.cap + 1e-9)
+    const iron = ironLawScore(user).score
+    const scores = { spec, ironLaw: iron, realism: realismScore(user.scene), honesty: 100, price: 100 }
+    console.log(`[SIGMA 사용자 값] 성능 ${spec.toFixed(1)} (${Object.entries(p).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(' · ')}) 철법칙 ${iron.toFixed(0)} 현실성 ${scores.realism.toFixed(0)} → 종합 ${overallScore(scores).toFixed(1)} ★${starsOf(overallScore(scores))}`)
+    expect(starsOf(overallScore(scores))).toBe(5)
+    // 저장소 예제 (정직·적정가) 는 철의 법칙 0–73 이라 별 4.5 가 끝 — 4.5 면 무엇이 막았는지 숫자로
+    let fours = 0
+    for (const s of EXAMPLE_SCENES) {
+      const r = honestRelease(s)
+      expect(r.scores.price, s.name).toBe(100)
+      expect(r.review.stars, s.name).toBeLessThanOrEqual(4.5)
+      if (r.review.stars === 4.5) {
+        fours++
+        expect(r.review.paragraphs.join(' '), s.name).toMatch(/별 다섯 개 \(종합 95\) 까지 \d+(\.\d)?점이 모자랍니다 — 별 하나를 막은 건 [^.]*\d/)
+      } else expect(r.review.paragraphs.join(' '), s.name).not.toMatch(/별 다섯 개 \(종합 95\)/)
+    }
+    expect(fours).toBeGreaterThanOrEqual(2)
+    // 최상위 웨이브가이드: 철의 법칙 (한계의 몇 분의 1, 내준 꼭짓점) 이 막았다고 말함
+    const wg = honestRelease(example('웨이브가이드 2웨이'))
+    expect(wg.review.stars).toBe(4.5)
+    expect(wg.review.paragraphs.join(' ')).toMatch(/별 하나를 막은 건 철의 법칙 \(크기·저음·효율\) 한계의 1\/\d+ \(\d+ %\) — 상자 [\d.]+ L · f3 \d+ Hz · η₀ [\d.]+ %, 가장 크게 내준 꼭짓점은 (크기|저음|효율)/)
   })
 
   it('진행률 콜백: 0 → JUDGE_STEPS 까지 단계 이름과 함께', () => {

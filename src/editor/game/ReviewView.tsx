@@ -81,8 +81,18 @@ function compareRows(m: MeasuredSheet): readonly { readonly kind: SpecClaimKind 
     { kind: 'thd', label: '왜곡 (90 dB, 가장 나쁜 곳)', measured: `${Number(m.thdAt90.toFixed(2))} %` },
     { kind: 'weight', label: '무게 (한 짝)', measured: `${n1(m.weightKg)} kg` },
     { kind: 'crossover', label: '크로스오버', measured: m.crossoverHz.length ? m.crossoverHz.map(hzText).join(', ') : '없음' },
-    { kind: null, label: '청취창 고르기 (표준편차)', measured: `±${n1(m.listeningWindowSd)} dB` },
+    ...(m.subwoofer ? subRows(m) : [{ kind: null, label: '청취창 고르기 (표준편차)', measured: `±${n1(m.listeningWindowSd)} dB` }]),
   ]
+}
+
+/** 서브우퍼: 청취창 대신 서브 기준 값 (src/game/measure.ts 머리 주석) */
+function subRows(m: MeasuredSheet): { readonly kind: null; readonly label: string; readonly measured: string }[] {
+  const out: { readonly kind: null; readonly label: string; readonly measured: string }[] = []
+  if (m.passband && m.passbandSd !== undefined)
+    out.push({ kind: null, label: `통과대역 고르기 (${hzText(m.passband[0])} – ${hzText(m.passband[1])})`, measured: `±${n1(m.passbandSd)} dB` })
+  if (m.lfMaxSpl !== undefined) out.push({ kind: null, label: '저역 최대 음압 (20–63 Hz 평균)', measured: `${n1(m.lfMaxSpl)} dB` })
+  if (m.lfThdAt90 !== undefined) out.push({ kind: null, label: '저역 왜곡 (90 dB)', measured: `${Number(m.lfThdAt90.toFixed(2))} %` })
+  return out
 }
 
 const isSpec = (c: ProductRelease['report']['verdicts'][number]['claim']): c is SpecClaim => 'kind' in c

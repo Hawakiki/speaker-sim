@@ -22,6 +22,17 @@
  *     thdAt90 = 그 레벨 THD 의 대역 최대 (톤 ∈ [max(100 Hz, f3 하한), min(10 kHz, f3 상한)]),
  *     maxSpl = 연속 최대 음압 (편심·열·코일 사망·포트 소음 중 먼저 걸리는 한계) 의 같은 대역 평균 (dB 평균)
  *   무게: parts.ts weightLines, 교차: editor/response/crossoverView 의 음향 교차 (자유 공간 + 회절, 마이크 1 m)
+ *
+ * 서브우퍼 판별 (sub ≠ null — 점수·리뷰가 서브 기준으로 바꾼다, scores.ts 머리 주석):
+ *   ① 유닛이 전부 서브우퍼 역할 (동축 아님) — 크로스오버 없이 1 kHz 까지 내는 서브 (예제 다운파이어링 ±3 dB 45–335 Hz,
+ *      사용자 다운파이어링 30–1061 Hz) 도 서브로 본다. 또는
+ *   ② 중역을 못 냄: 청취창 500 Hz–2 kHz 평균 ≤ (20–300 Hz 안 가장 큰 2 옥타브 평균) − 12 dB. 웨이를 전부 200 Hz 아래로
+ *      저역 통과시킨 우퍼는 2 차 (−12 dB/옥타브) 라도 1 kHz 에서 −28 dB 라 걸린다. 설계 모음의 풀레인지는 −6.7 dB
+ *      (드비알레 짭) 까지, 진짜 서브는 −20 dB (다운파이어링 예제) · −40 dB (4차 밴드패스) 라 문턱 12 dB 는 빈틈 가운데.
+ *   서브는 기준 대역도 저음 2 옥타브 (referenceBand). 서브 전용 측정:
+ *     통과대역 = [max(20 Hz, ±3 dB 아래 끝), max(120 Hz, 2 × 아래 끝)] 의 청취창 σ (서브 크로스오버 80–120 Hz 까지가 서브 몫)
+ *     저역 최대 음압 = 20–63 Hz 톤 연속 최대 음압의 음압 (Pa) 평균 [dB] (CEA-2010 이 20–31.5·40–63 Hz 를 Pa 로 평균하는 꼴)
+ *     저역 왜곡 = 90 dB 레벨 THD 의 [max(20 Hz, f6), 120 Hz] 톤 최대
  */
 import { spinAxes } from '../editor/directivity/compute'
 import { crossoverView } from '../editor/response/crossoverView'
@@ -61,9 +72,26 @@ export const NOMINAL_STEPS = [2, 4, 6, 8, 16] as const
 /** IEC 60268-5: 정격 임피던스 위 최솟값은 정격의 80 % 이상 */
 export const IEC_MIN_RATIO = 0.8
 
+/** 서브우퍼 전용 측정 (머리 주석) */
+export interface SubMeasure {
+  /** 통과대역 [Hz] */
+  readonly band: readonly [number, number]
+  /** 통과대역 청취창 표준편차 [dB] */
+  readonly sd: number
+  /** 20–63 Hz 연속 최대 음압 Pa 평균 [dB, 1 m] */
+  readonly lfMaxSpl: number
+  /** 저역 최대 음압에 쓴 톤 색인 (dist.tones) */
+  readonly lfTones: readonly number[]
+  /** 저역 90 dB THD 최대 [%] (NaN = 못 잼) 와 그 톤 색인 */
+  readonly lfThd: number
+  readonly lfThdTone: number
+}
+
 /** 판정·점수·리뷰가 쓰는 측정 전체 (MeasuredSheet 는 이것의 요약) */
 export interface Measurement {
   readonly sheet: MeasuredSheet
+  /** 서브우퍼면 서브 전용 측정, 아니면 null */
+  readonly sub: SubMeasure | null
   /** 청취점을 마이크 (기준 1 m) 로 옮긴 장면 */
   readonly scene: SpeakerScene
   readonly active: boolean
@@ -147,22 +175,37 @@ export function curveAt(freqs: ArrayLike<number>, db: ArrayLike<number>, f: numb
   return db[i - 1] + t * (db[i] - db[i - 1])
 }
 
-/** 서브우퍼만 있는 장면 */
+/** 서브우퍼만 있는 장면 (유닛 역할) */
 const subOnly = (drivers: readonly DriverInfo[]) => drivers.length > 0 && drivers.every((d) => d.model.role === 'subwoofer' && !d.model.coaxial)
+
+/** 서브 판별 ② 문턱: 중역이 저음보다 이만큼 [dB] 이상 작으면 서브 */
+export const SUB_MID_DEFICIT_DB = 12
+
+/** 20–300 Hz 안 가장 큰 2 옥타브 창 평균 [dB] 과 그 창 */
+function loudestBassWindow(freqs: Float64Array, lw: Float64Array): { db: number; band: [number, number] } {
+  let band: [number, number] = [40, 160]
+  let best = -Infinity
+  for (let lo = 20; lo * 4 <= 300; lo *= 2 ** (1 / 6)) {
+    const m = mean(lw, idx(freqs, lo, lo * 4))
+    if (m > best) {
+      best = m
+      band = [lo, lo * 4]
+    }
+  }
+  return { db: best, band }
+}
+
+/** 서브우퍼인가 (머리 주석 ①·②) */
+export function isSubwoofer(drivers: readonly DriverInfo[], freqs: Float64Array, lw: Float64Array): boolean {
+  if (drivers.length === 0) return false
+  if (subOnly(drivers)) return true
+  const mid = mean(lw, idx(freqs, 500, 2000))
+  return Number.isFinite(mid) && mid <= loudestBassWindow(freqs, lw).db - SUB_MID_DEFICIT_DB
+}
 
 /** 기준 대역 */
 function referenceBand(freqs: Float64Array, lw: Float64Array, sub: boolean): [number, number] {
-  if (!sub) return [300, 3000]
-  let best: [number, number] = [40, 160]
-  let bestDb = -Infinity
-  for (let lo = 20; lo * 4 <= 300; lo *= 2 ** (1 / 6)) {
-    const m = mean(lw, idx(freqs, lo, lo * 4))
-    if (m > bestDb) {
-      bestDb = m
-      best = [lo, lo * 4]
-    }
-  }
-  return best
+  return sub ? loudestBassWindow(freqs, lw).band : [300, 3000]
 }
 
 /** −3 dB 범위 (기준 대역 끝에서 바깥으로) */
@@ -211,7 +254,8 @@ export function measureScene(scene0: SpeakerScene, options: MeasureOptions = {})
     lw = sp.listeningWindow
     directivity = { angles: MAP_ANGLES, horizontal: sp.horizontalMap, vertical: sp.verticalMap, spDi: sp.spDi }
   } else lw = simulateScene(scene, freqs, air, { space: 'freeSpace', diffraction: true }).splDb
-  const refBand = referenceBand(freqs, lw, subOnly(drivers))
+  const isSub = isSubwoofer(drivers, freqs, lw)
+  const refBand = referenceBand(freqs, lw, isSub)
   const refI = idx(freqs, refBand[0], refBand[1])
   const ref = mean(lw, refI)
   const range3dB = walkRange(freqs, lw, ref, refBand, 3)
@@ -289,6 +333,25 @@ export function measureScene(scene0: SpeakerScene, options: MeasureOptions = {})
   const deathAt90 = Array.from(lv.coilDeath).some((k) => k >= 0)
   const death90 = [...dm.tones.keys()].filter((i) => lv.coilDeath[i] >= 0).map((i) => ({ f: dm.tones[i], id: dm.drivers[lv.coilDeath[i]]?.id ?? '' }))
 
+  // --- 서브 전용 (머리 주석) ----------------------------------------------------
+  let sub: SubMeasure | null = null
+  if (isSub) {
+    const lo = Math.max(20, range3dB[0])
+    const band: [number, number] = [lo, Math.max(120, 2 * lo)]
+    const lfTones = tb(20, 63).filter((i) => Number.isFinite(dm.maxSpl.envelope[i]))
+    const pa = lfTones.reduce((a, i) => a + 10 ** (dm.maxSpl.envelope[i] / 20), 0) / Math.max(1, lfTones.length)
+    const thdT = tb(Math.max(20, f6), 120).filter((i) => Number.isFinite(lv.thd[i]))
+    const lfThdTone = thdT.length ? thdT.reduce((a, i) => (lv.thd[i] > lv.thd[a] ? i : a)) : -1
+    sub = {
+      band,
+      sd: sd(lw, idx(freqs, band[0], band[1])),
+      lfMaxSpl: lfTones.length ? 20 * Math.log10(pa) : NaN,
+      lfTones,
+      lfThd: lfThdTone >= 0 ? 100 * lv.thd[lfThdTone] : NaN,
+      lfThdTone,
+    }
+  }
+
   // --- 무게·교차 ---------------------------------------------------------------
   step('무게·교차')
   const weight = weightLines(scene, drivers)
@@ -324,9 +387,13 @@ export function measureScene(scene0: SpeakerScene, options: MeasureOptions = {})
     sensitivityFree: sensFree,
     thdLevelWatts: w90,
     active,
+    ...(sub
+      ? { subwoofer: true, passband: sub.band, passbandSd: sub.sd, ...(Number.isFinite(sub.lfMaxSpl) ? { lfMaxSpl: sub.lfMaxSpl } : {}), ...(Number.isFinite(sub.lfThd) ? { lfThdAt90: sub.lfThd } : {}) }
+      : {}),
   }
   return {
     sheet,
+    sub,
     scene,
     active,
     mic,

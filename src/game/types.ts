@@ -154,6 +154,15 @@ export interface MeasuredSheet {
   readonly thdLevelWatts?: number
   /** 액티브 (앰프 내장) — 임피던스는 스피커 단자가 없어 의미 없음 */
   readonly active?: boolean
+  /** 서브우퍼로 판별 (measure.ts 머리 주석) — 아래 넷은 서브일 때만 */
+  readonly subwoofer?: boolean
+  /** 서브 통과대역 [Hz] 과 그 안 청취창 표준편차 [dB] */
+  readonly passband?: readonly [number, number]
+  readonly passbandSd?: number
+  /** 20–63 Hz 연속 최대 음압 (Pa 평균) [dB, 1 m] */
+  readonly lfMaxSpl?: number
+  /** 저역 (f6–120 Hz) 90 dB 최대 THD [%] */
+  readonly lfThdAt90?: number
 }
 
 /** 주장 판정: true 정직 · misleading 조건 생략/유리한 조건 (기술적으로 참) · false 틀린 숫자 · unverifiable 재지 못함 */
