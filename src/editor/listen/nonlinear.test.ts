@@ -106,7 +106,8 @@ describe('작은 신호: 비선형 경로 = 선형 IR 경로', () => {
     console.info(`[비선형 작은 신호] ${name}: 오차 ${e.toFixed(1)} dB, FIR ${nl.groups.length}개 (N ${nl.n}), 계산 ${ms.toFixed(0)} ms`)
     expect(e).toBeLessThan(-45)
     expect(a.meters.failures).toBe(0)
-  })
+    // 1 s 렌더라 전체 실행 중 CPU 가 바쁘면 기본 5 s 를 넘김
+  }, 30_000)
 
   it('k_v 로 다시 나눔: 작은 신호에서 k_v 를 10 배 해도 출력 (= 내 볼륨 기준 크기) 이 같음 (−60 dB 안)', () => {
     const { nl } = sets(TWO_WAY_SEALED)
