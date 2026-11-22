@@ -22,7 +22,8 @@ export interface AudioHolder {
   readonly subscribe: (l: () => void) => () => void
 }
 
-export function createAudioHolder(workletUrl: string | null): AudioHolder {
+/** workletUrl: 계기·움직임 워크릿, nonlinearUrl: 비선형 엔진 워크릿 */
+export function createAudioHolder(workletUrl: string | null, nonlinearUrl: string | null = null): AudioHolder {
   let state: AudioState = { audio: null, error: null }
   const listeners = new Set<() => void>()
   let closeTimer = 0
@@ -30,7 +31,7 @@ export function createAudioHolder(workletUrl: string | null): AudioHolder {
     if (state.audio || state.error) return
     try {
       const ctx = new AudioContext({ latencyHint: 'playback' })
-      const graph = new ListenGraph(ctx, workletUrl)
+      const graph = new ListenGraph(ctx, workletUrl, nonlinearUrl)
       graph.output.connect(ctx.destination)
       const player = new ListenPlayer(ctx, graph.input)
       state = { audio: { ctx, graph, player }, error: null }
