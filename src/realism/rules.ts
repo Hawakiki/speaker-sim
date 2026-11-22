@@ -311,6 +311,22 @@ export const DIAPHRAGM_THICKNESS: Readonly<Record<DiaphragmMaterialId, Readonly<
   silk: { cone: { common: [0.2e-3, 0.6e-3], plausible: [0.08e-3, 1.5e-3] }, dome: { common: [0.1e-3, 0.4e-3], plausible: [0.04e-3, 1e-3] } },
 }
 
+/** 돔 두께 표의 기준 유효 지름 [m] — 1" 트위터 돔 (Sd ≈ 8.5 cm², 서라운드 포함 유효 지름 ≈ 33 mm) */
+export const DOME_THICKNESS_REF_DIAMETER = 0.033
+
+/**
+ * 크기를 반영한 두께 범위. 돔 표는 1" 트위터 돔 기준이라, 더 큰 돔 (3" 미드 돔·돔 우퍼) 은 위쪽 끝만
+ * 지름 비례로 늘린다 — 큰 돔은 낮은 대역을 맡아 분할 진동을 대역 위로 밀려면 두꺼워야 한다 (굽힘 강성 ∝ h, 쓰는 대역 ∝ 1/a).
+ * 아래쪽 끝 (얇게 만들 수 있는 한계) 은 크기와 무관하게 그대로. 콘은 표가 이미 크기 범위를 덮어 그대로.
+ * @param Sd 유효 진동 면적 [m²] (없으면 표 그대로)
+ */
+export function thicknessRange(material: DiaphragmMaterialId, shape: 'cone' | 'dome', Sd?: number): Range {
+  const r = DIAPHRAGM_THICKNESS[material][shape]
+  if (shape === 'cone' || Sd === undefined || !(Sd > 0)) return r
+  const k = Math.max(1, (2 * Math.sqrt(Sd / Math.PI)) / DOME_THICKNESS_REF_DIAMETER)
+  return { common: [r.common[0], r.common[1] * k], plausible: [r.plausible[0], r.plausible[1] * k] }
+}
+
 /**
  * 리본 진동판 두께 [m] (강체로 계산하지만 질량·제작 가능성은 본다). 표에 없는 재질은 리본으로 쓰지 않음 → minor.
  *   알루미늄 박 리본: 수 µm ~ 20 µm 가 흔함 (얇을수록 가볍고 저항이 커짐). 2 µm 아래는 박을 다루기 어렵고,

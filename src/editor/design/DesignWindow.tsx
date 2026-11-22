@@ -16,7 +16,7 @@ import { MATERIAL_IDS } from '../diaphragm'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { CheckField, NumberField, SelectField, TextField } from '../panels/fields'
 import { RealismSection } from '../panels/realismView'
-import { formatNumber, GRAM, inchText, LITER, MICRON, MM, nominalInches, NONE, type Unit } from '../panels/units'
+import { domeBasisDiameter, formatNumber, GRAM, inchText, LITER, MICRON, MM, nominalInches, NONE, type Unit } from '../panels/units'
 import { driverRealismInput } from '../realism'
 import { EditorChart } from '../response/EditorChart'
 import { CrossSection } from './CrossSection'
@@ -321,9 +321,10 @@ function Inputs({
   frameDiameter: number
 }) {
   const note = (f: DesignField) => (byField.get(f)?.length ? <IssueNote list={byField.get(f)} /> : undefined)
-  // 시판 표기: 콘은 프레임 바깥 지름, 돔은 돔 (= 코일) 지름으로 부른다
+  // 시판 표기: 콘은 프레임 바깥 지름, 돔은 돔 몸통 지름 (트위터 돔은 ≈ 코일 지름) 으로 부른다
   const shape = d.diaphragm.shape
-  const nominal = nominalInches(shape, shape === 'cone' ? frameDiameter : d.coil.diameter)
+  const domeBasis = domeBasisDiameter(d.diaphragm.effectiveDiameter, d.suspension.surroundWidth, d.coil.diameter)
+  const nominal = nominalInches(shape, shape === 'cone' ? frameDiameter : domeBasis)
   const dia = (patch: Partial<DriverDesign['diaphragm']>) => upd((x) => ({ ...x, diaphragm: { ...x.diaphragm, ...patch } }))
   const sus = (patch: Partial<DriverDesign['suspension']>) => upd((x) => ({ ...x, suspension: { ...x.suspension, ...patch } }))
   const coil = (patch: Partial<DriverDesign['coil']>) => upd((x) => ({ ...x, coil: { ...x.coil, ...patch } }))
@@ -345,7 +346,7 @@ function Inputs({
           hint={`≈ ${inchText(d.diaphragm.effectiveDiameter)}`}
           note={
             <>
-              시판 표기 <strong>{nominal}″급</strong> ({shape === 'cone' ? `프레임 ⌀${Math.round(frameDiameter * 1000)} mm = ${inchText(frameDiameter, 1)}` : `돔·코일 ⌀${formatNumber(d.coil.diameter * 1000, 1)} mm`} 기준)
+              시판 표기 <strong>{nominal}″급</strong> ({shape === 'cone' ? `프레임 ⌀${Math.round(frameDiameter * 1000)} mm = ${inchText(frameDiameter, 1)}` : `돔 ⌀${formatNumber(domeBasis * 1000, 1)} mm = ${inchText(domeBasis)}`} 기준)
               {note('diaphragm.effectiveDiameter')}
             </>
           }

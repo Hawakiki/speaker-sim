@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEG, inchText, LITER, MM, nominalInches, parseUnitInput } from './units'
+import { DEG, domeBasisDiameter, inchText, LITER, MM, nominalInches, parseUnitInput } from './units'
 
 describe('인치 계산기', () => {
   it('mm 칸: 인치·cm·mm 뒤붙이를 mm 로', () => {
@@ -33,5 +33,10 @@ describe('인치 계산기', () => {
     expect(nominalInches('dome', 0.028)).toBe(1.1)
     expect(nominalInches('dome', 0.019)).toBe(0.75)
     expect(nominalInches('dome', 0.075)).toBe(3)
+    // 돔 우퍼: 유효 160 mm − 서라운드 12 mm = 몸통 148 mm (코일 50 mm 보다 큼) → 6.5″
+    expect(domeBasisDiameter(0.16, 0.012, 0.05)).toBeCloseTo(0.148, 12)
+    expect(nominalInches('dome', domeBasisDiameter(0.16, 0.012, 0.05))).toBe(6.5)
+    // 1" 트위터: 몸통 26.5 mm ≈ 코일 25.4 mm → 1″
+    expect(nominalInches('dome', domeBasisDiameter(0.03, 0.0035, 0.0254))).toBe(1)
   })
 })

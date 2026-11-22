@@ -73,15 +73,20 @@ export function inchText(m: number, digits = 2): string {
   return `${formatNumber(m / (INCH_MM / 1000), digits)}″`
 }
 
-/** 시판 크기 표기 (인치). 콘·우퍼는 프레임 바깥 지름, 돔은 돔 (= 코일) 지름으로 부른다 */
+/** 시판 크기 표기 (인치). 콘·우퍼는 프레임 바깥 지름, 돔은 돔 몸통 지름으로 부른다 (트위터·미드 돔은 ≈ 코일 지름) */
 export const NOMINAL_INCHES: Readonly<Record<'cone' | 'dome', readonly number[]>> = {
   cone: [2, 2.5, 3, 3.5, 4, 5, 5.25, 6.5, 8, 10, 12, 15, 18, 21],
-  dome: [0.75, 1, 1.1, 1.5, 2, 3],
+  dome: [0.75, 1, 1.1, 1.5, 2, 3, 4, 5, 6.5, 8],
+}
+
+/** 돔 표기 기준 지름 [m]: 돔 몸통 (유효 지름 − 서라운드 폭) 과 코일 지름 중 큰 것 */
+export function domeBasisDiameter(effectiveDiameter: number, surroundWidth: number, coilDiameter: number): number {
+  return Math.max(coilDiameter, effectiveDiameter - surroundWidth)
 }
 
 /**
- * 시판 표기 등급: 기준 지름 (콘 = 프레임, 돔 = 돔·코일) 을 인치로 바꿔 로그 거리가 가장 가까운 표기.
- * 예: 프레임 160 mm 콘 → 6.5, 코일 25.4 mm 돔 → 1.
+ * 시판 표기 등급: 기준 지름 (콘 = 프레임, 돔 = domeBasisDiameter) 을 인치로 바꿔 로그 거리가 가장 가까운 표기.
+ * 예: 프레임 160 mm 콘 → 6.5, 코일 25.4 mm 돔 → 1, 몸통 148 mm 돔 우퍼 → 6.5.
  */
 export function nominalInches(shape: 'cone' | 'dome', basisDiameter: number): number {
   const inch = basisDiameter / (INCH_MM / 1000)
