@@ -52,6 +52,11 @@ export interface EngineDriver {
   readonly Kms: number
   readonly Le: number
   readonly nl: DriverNonlinearity
+  /**
+   * 묶은 같은 드라이버 수 N (기본 1): 회로 값은 N 개 나란히 한 "큰" 드라이버 (Re/N, Le/N, Kms·N), 곡선·열 회로는
+   * 한 개 값 → 코일 하나의 열 입력 = i²·(Re + ΔRe)/N (i = 묶음 전체 전류), 변위·온도는 한 개 값
+   */
+  readonly count?: number
 }
 
 export interface EnginePort {
@@ -111,6 +116,11 @@ export interface EngineOptions {
   readonly blockBudget?: number
   /** 예산을 넘긴 뒤 샘플당 뉴턴 최대 횟수 (기본 3) */
   readonly degradedIterations?: number
+  /**
+   * 빠른 뉴턴 (기본 true): 지난 두 샘플로 외삽한 초기값 + 지난 LU 를 다시 쓰는 코드 반복 (수축이 나쁘면 새 야코비안).
+   * 수렴 판정은 같다 (보정이 성분 크기의 1e-10 아래). false = 예전 방식 (매 반복 새 야코비안, 지난 q 에서 시작) — 비교용.
+   */
+  readonly fastNewton?: boolean
 }
 
 /** process 결과 버퍼 (길이 ≥ 블록) */
@@ -145,6 +155,14 @@ export interface Spectrum {
 
 /** 뉴턴 상대 허용오차 */
 const NEWTON_TOL = 1e-10
+/** 코드 반복 최대 횟수 · 수축 한계 (넘으면 새 야코비안) */
+const CHORD_MAX = 4
+const CHORD_THETA = 0.5
+/** 첫 걸음 지름길: 오차 배율 η₀ 하한 · θ 를 다시 재는 간격 [샘플] */
+const CHORD_ETA_MIN = 1e-3
+const CHORD_VERIFY = 16
+/** 지난 샘플 수축이 이보다 크면 이번 샘플 첫 걸음에 야코비안을 새로 (코드 걸음 수 ↔ 분해 비용) */
+const CHORD_REFRESH = 0.05
 
 export class NonlinearEngine {
   readonly fs: number
@@ -152,8 +170,8 @@ export class NonlinearEngine {
   readonly spec: EngineSpec
   /** 도플러 기본 지연 [샘플] (모든 출력 공통, 정지 상태 지연) */
   readonly latency: number
-  /** 누적 통계: 처리한 샘플, 뉴턴 반복 합, 수렴 실패 샘플, 블록 예산을 넘겨 반복을 줄인 샘플 */
-  readonly stats = { samples: 0, iterations: 0, failures: 0, degraded: 0 }
+  /** 누적 통계: 처리한 샘플, 뉴턴 반복 (잔차 계산) 합, 수렴 실패 샘플, 블록 예산을 넘겨 반복을 줄인 샘플, 야코비안 분해 수 */
+  readonly stats = { samples: 0, iterations: 0, failures: 0, degraded: 0, jacobians: 0 }
 
   private readonly opts: EngineOptions
   private readonly thermalOn: boolean
@@ -174,8 +192,15 @@ export class NonlinearEngine {
   /** 잔차 항 크기 (수렴 판정의 반올림 기준 — 서로 상쇄하는 큰 항이 있으면 상대 오차가 그만큼 커짐) */
   private readonly termScale: Float64Array
   private readonly normWeight: Float64Array
-  private readonly Jold: Float64Array
-  private readonly Jwork: Float64Array
+  /** 마지막으로 분해한 야코비안의 LU (부분 피벗) — 단순 보정·코드 반복이 다시 씀 */
+  private readonly lu: Float64Array
+  private readonly piv: Int32Array
+  private luValid = false
+  /** 빠른 뉴턴: 지난 두 샘플의 q (외삽), 받아들인 샘플 수 (리셋 뒤) */
+  private readonly fast: boolean
+  private readonly q1: Float64Array
+  private readonly q2: Float64Array
+  private history = 0
   private readonly dqBar: Float64Array
   private lambda = 1
   private normDq = 0
@@ -230,8 +255,11 @@ export class NonlinearEngine {
     this.qScale = new Float64Array(nq).fill(1e-9)
     this.termScale = new Float64Array(nq)
     this.normWeight = new Float64Array(nq)
-    this.Jold = new Float64Array(nq * nq)
-    this.Jwork = new Float64Array(nq * nq)
+    this.lu = new Float64Array(nq * nq)
+    this.piv = new Int32Array(nq)
+    this.fast = opts.fastNewton ?? true
+    this.q1 = new Float64Array(nq)
+    this.q2 = new Float64Array(nq)
     this.dqBar = new Float64Array(nq)
     for (const d of spec.drivers) {
       ctrl.add(d.pI).add(d.pU).add(d.pX)
@@ -285,6 +313,10 @@ export class NonlinearEngine {
   resetSignal(): void {
     this.h.fill(0)
     this.q.fill(0)
+    this.q1.fill(0)
+    this.q2.fill(0)
+    this.history = 0
+    this.luValid = false
     this.psiPrev.fill(0)
     for (const c of this.chains) c.reset()
     for (const b of this.delayBuf) b.fill(0)
@@ -448,7 +480,7 @@ export class NonlinearEngine {
           this.psiPrev[d] = dr.Le * (dr.nl.le.v - 1) * i
         } else if (dr.Le > 0) this.psiPrev[d] = dr.Le * (dr.nl.le.rest - 1) * i
         if (this.thermalOn) {
-          const P = i * i * (dr.Re + this.dRe[d])
+          const P = (i * i * (dr.Re + this.dRe[d])) / (dr.count ?? 1)
           const st = this.thermalSteps[d]
           const tv = this.tVc[d]
           const tm = this.tMag[d]
@@ -477,10 +509,10 @@ export class NonlinearEngine {
   }
 
   /**
-   * 잔차 r = q − f(y) 와 야코비안 J = I − (∂f/∂y)·Pq 를 채운다. 반환: 척도 잔차 제곱합.
+   * 잔차 r = q − f(y) 와 (jac 이면) 야코비안 J = I − (∂f/∂y)·Pq 를 채운다.
    * y 의 제어 프로브는 y₀ + Pq·q 로 다시 계산한다.
    */
-  private residual(T: number): void {
+  private residual(T: number, jac = true): void {
     const { nq, Pq } = this.sys
     const { q, y0, y, ctrl, r, J } = this
     for (let c = 0; c < ctrl.length; c++) {
@@ -490,8 +522,10 @@ export class NonlinearEngine {
       for (let k = 0; k < nq; k++) s += Pq[oq + k] * q[k]
       y[p] = s
     }
-    J.fill(0)
-    for (let k = 0; k < nq; k++) J[k * nq + k] = 1
+    if (jac) {
+      J.fill(0)
+      for (let k = 0; k < nq; k++) J[k * nq + k] = 1
+    }
     const sub = this.subJ
     const drivers = this.spec.drivers
     for (let d = 0; d < drivers.length; d++) {
@@ -534,6 +568,7 @@ export class NonlinearEngine {
       // 항 크기 (반올림 기준): ψ/T 와 ψ₋₁/T 는 크고 서로 거의 상쇄된다
       this.termScale[dr.qe] = Math.abs(dRe * i) + Math.abs(Bl0 * (b - 1) * v) + (Math.abs(psi) + Math.abs(this.psiPrev[d])) / T
       this.termScale[dr.qm] = Math.abs(Bl0 * (b - 1) * i) + Math.abs(dr.Kms * (k - 1) * x) + Math.abs(w[0]) + Math.abs(0.5 * i * i * Le0 * l1)
+      if (!jac) continue
       sub(dr.qe, dr.pI, dRe + (Le0 * (l - 1)) / T)
       sub(dr.qe, dr.pU, Bl0 * (b - 1))
       sub(dr.qe, dr.pX, Bl0 * b1 * v + (Le0 * l1 * i) / T)
@@ -546,7 +581,7 @@ export class NonlinearEngine {
       const U = y[p.pU]
       r[p.q] = q[p.q] - p.coefficient * Math.abs(U) * U
       this.termScale[p.q] = p.coefficient * U * U
-      sub(p.q, p.pU, 2 * p.coefficient * Math.abs(U))
+      if (jac) sub(p.q, p.pU, 2 * p.coefficient * Math.abs(U))
     }
     const springs = this.spec.springs
     for (let si = 0; si < springs.length; si++) {
@@ -562,7 +597,7 @@ export class NonlinearEngine {
       }
       r[s.q] = q[s.q] - (s.k0 * (s.kms.v - 1) * x + w[0]) / s.area
       this.termScale[s.q] = (Math.abs(s.k0 * (s.kms.v - 1) * x) + Math.abs(w[0])) / s.area
-      sub(s.q, s.pX, (s.k0 * (s.kms.v - 1 + (s.kms.d1 / X) * x) + w[1]) / s.area)
+      if (jac) sub(s.q, s.pX, (s.k0 * (s.kms.v - 1 + (s.kms.d1 / X) * x) + w[1]) / s.area)
     }
   }
 
@@ -583,16 +618,20 @@ export class NonlinearEngine {
     return s
   }
 
-  /** 지금 r·J 로 새 뉴턴 걸음: Jold ← J, Δq = −J⁻¹r, 기준점 qPrev ← q, q += Δq. 반환: 이미 수렴 (Δq 가 허용오차 안) */
+  /** 지금 r·J 로 새 뉴턴 걸음: J 를 LU 로 분해해 두고 (lu), Δq = −J⁻¹r, 기준점 qPrev ← q, q += Δq. 반환: 이미 수렴 */
   private newtonStep(): boolean {
     const { nq } = this.sys
-    const { q, qPrev, dq, r, J } = this
-    this.Jold.set(J)
-    for (let k = 0; k < nq; k++) dq[k] = -r[k]
-    if (!solveSmall(nq, J, dq)) {
+    const { q, qPrev, dq, r, lu, piv } = this
+    lu.set(this.J)
+    this.stats.jacobians++
+    if (!luFactor(nq, lu, piv)) {
+      this.luValid = false
       dq.fill(0)
       return false
     }
+    this.luValid = true
+    for (let k = 0; k < nq; k++) dq[k] = -r[k]
+    luSolve(nq, lu, piv, dq)
     let conv = true
     for (let k = 0; k < nq; k++) {
       const s = Math.abs(q[k]) + this.qScale[k] + this.termScale[k]
@@ -607,6 +646,63 @@ export class NonlinearEngine {
   }
 
   /**
+   * 코드 (chord) 반복: 지난 LU 그대로 Δq = −J₀⁻¹·r(q), q += Δq (선형 수렴, 수축 θ = ‖Δq_m‖/‖Δq_{m−1}‖).
+   * 수렴 판정 (허용오차는 뉴턴과 같은 1e-10·크기_k): 고친 점의 남은 오차 추정 η·|Δq_k| ≤ 1e-10·크기_k,
+   *   η = θ/(1 − θ) (수축 사상의 오차 한계 — Hairer·Wanner 의 간이 뉴턴 판정). 뉴턴 판정 |Δq| ≤ 허용오차 는
+   *   "고치기 전 점" 의 오차라 한 걸음 더 쓴다 — 여기선 고친 점의 오차로 같은 허용오차를 지킨다.
+   * 첫 걸음 (θ 를 아직 못 잼) 은 지난 측정 θ 로 η₀ = max(2θ, CHORD_ETA_MIN): 거의 선형인 구간 (θ ≈ 0) 이면
+   *   한 걸음 = 선형 한 단계로 끝난다. 이 지름길은 CHORD_VERIFY 샘플마다 한 번 막아 θ 를 다시 잰다.
+   * θ 가 CHORD_THETA 를 넘거나 CHORD_MAX 번 안에 못 끝나면 false (→ 새 야코비안 뉴턴).
+   */
+  private chord(T: number, prevNorm = 0): boolean {
+    const { nq } = this.sys
+    const { q, dq, r, lu, piv } = this
+    // prevNorm > 0: 이번 샘플에서 방금 새 야코비안 뉴턴 걸음을 했다 (그 걸음 크기로 첫 θ 를 잰다)
+    let prev = prevNorm
+    this.chordIt = 0
+    const cap = Math.min(CHORD_MAX, this.itCap)
+    const shortcut = this.sinceVerify < CHORD_VERIFY
+    for (let m = prevNorm > 0 ? 1 : 0; m < cap; m++) {
+      this.residual(T, false)
+      this.chordIt++
+      for (let k = 0; k < nq; k++) dq[k] = -r[k]
+      luSolve(nq, lu, piv, dq)
+      let nrm = 0
+      for (let k = 0; k < nq; k++) {
+        const a = dq[k] / (Math.abs(q[k]) + this.qScale[k] + this.termScale[k])
+        nrm += a * a
+      }
+      if (!Number.isFinite(nrm)) return false
+      let eta: number
+      if (m > 0) {
+        const th = prev > 0 ? Math.sqrt(nrm / prev) : 0
+        this.theta = th
+        this.sinceVerify = 0
+        if (th > CHORD_THETA) return false
+        eta = th / (1 - th)
+      } else eta = shortcut ? Math.max(2 * this.theta, CHORD_ETA_MIN) : Infinity
+      let conv = true
+      for (let k = 0; k < nq; k++) {
+        q[k] += dq[k]
+        if (!(eta * Math.abs(dq[k]) <= NEWTON_TOL * (Math.abs(q[k]) + this.qScale[k] + this.termScale[k]))) conv = false
+      }
+      if (conv) {
+        if (m === 0) this.sinceVerify++
+        return true
+      }
+      prev = nrm
+    }
+    return false
+  }
+
+  /** 코드 반복의 최근 수축 θ · 이번 샘플 코드 잔차 계산 수 · θ 를 잰 뒤 지름길로 끝낸 샘플 수 */
+  private theta = 1
+  private chordIt = 0
+  private sinceVerify = 0
+
+  /**
+   * 한 샘플의 비선형 풀이. 빠른 뉴턴이면 초기값 = 지난 두 샘플 q 의 선형 외삽, 먼저 지난 LU 로 코드 반복,
+   * 안 되면 아래 감쇠 뉴턴 (그 결과 LU 를 다음 샘플이 다시 씀).
    * 감쇠 뉴턴, 아핀 불변 단조성 시험 (Deuflhard): 시도점 q + λ·Δq 에서 같은 (옛) 야코비안으로 푼 단순 보정 Δq̄ 가
    * ‖Δq̄‖ ≤ (1 − λ/4)·‖Δq‖ 면 받아들이고, 아니면 λ 를 반으로. 노름은 q 공간 (성분마다 자기 크기로 나눔) 이라
    * 잔차의 단위 (V·N·Pa) 와 큰 항이 섞여도 잣대가 흔들리지 않는다. 수렴: 뉴턴 보정이 성분 크기의 1e-10 아래.
@@ -617,28 +713,60 @@ export class NonlinearEngine {
     const bar = this.dqBar
     let it = 0
     let ok = false
-    this.residual(T)
-    if (this.newtonStep()) ok = true
-    for (it = 1; !ok && it < this.itCap; it++) {
-      this.residual(T)
-      // 옛 야코비안으로 단순 보정
-      this.Jwork.set(this.Jold)
-      for (let k = 0; k < nq; k++) bar[k] = -r[k]
-      const nb = solveSmall(nq, this.Jwork, bar) ? this.wnorm(bar) : NaN
-      if (Number.isFinite(nb) && (nb <= (1 - this.lambda / 4) ** 2 * this.normDq || this.lambda < 1 / 64)) {
-        if (this.newtonStep()) {
-          ok = true
-          it++
-        }
-      } else {
-        this.lambda *= 0.5
-        for (let k = 0; k < nq; k++) q[k] = qPrev[k] + this.lambda * dq[k]
+    let used = 0
+    if (this.fast) {
+      const { q1, q2 } = this
+      if (this.history >= 2) for (let k = 0; k < nq; k++) q[k] = 2 * q1[k] - q2[k]
+      let prevNorm = 0
+      if (this.luValid && this.theta > CHORD_REFRESH) {
+        // 지난 샘플에서 수축이 나빴다 → 이번 샘플 첫 걸음은 새 야코비안 (LU 를 새로 해 두고 나머지는 코드)
+        this.residual(T)
+        used = 1
+        if (this.newtonStep()) ok = true
+        else prevNorm = this.normDq
+      }
+      if (!ok && this.luValid) {
+        ok = this.chord(T, prevNorm)
+        used += this.chordIt
+        // 코드가 벌어졌으면 지난 해에서 다시 (발산한 점에서 뉴턴을 시작하지 않게)
+        if (!ok && !(this.theta <= 1)) q.set(q1)
       }
     }
-    this.stats.iterations += it
+    if (!ok) {
+      this.residual(T)
+      if (this.newtonStep()) ok = true
+      for (it = 1; !ok && it < this.itCap; it++) {
+        this.residual(T)
+        // 옛 야코비안 (분해해 둔 LU) 으로 단순 보정
+        for (let k = 0; k < nq; k++) bar[k] = -r[k]
+        let nb = NaN
+        if (this.luValid) {
+          luSolve(nq, this.lu, this.piv, bar)
+          nb = this.wnorm(bar)
+        }
+        if (Number.isFinite(nb) && (nb <= (1 - this.lambda / 4) ** 2 * this.normDq || this.lambda < 1 / 64)) {
+          if (this.newtonStep()) {
+            ok = true
+            it++
+          }
+        } else {
+          this.lambda *= 0.5
+          for (let k = 0; k < nq; k++) q[k] = qPrev[k] + this.lambda * dq[k]
+        }
+      }
+      // 새 야코비안으로 풀었으면 다음 샘플의 첫 코드 걸음은 수축을 다시 잰 뒤에만 받아들인다
+      this.theta = 1
+    }
+    this.stats.iterations += it + used
     if (!ok) {
       this.stats.failures++
       for (let k = 0; k < nq; k++) if (!Number.isFinite(q[k])) q[k] = 0
+      this.luValid = false
+    }
+    if (this.fast) {
+      this.q2.set(this.q1)
+      this.q1.set(q)
+      this.history++
     }
   }
 
@@ -756,41 +884,52 @@ function restValue(c: Curve): number {
   return c.v
 }
 
-/** 작은 밀집 J·x = b (부분 피벗, J·b 덮어씀). 특이면 false */
-function solveSmall(n: number, J: Float64Array, b: Float64Array): boolean {
+/** 작은 밀집 LU 분해 (부분 피벗, A 를 L·U 로 덮어씀 — L 은 단위 하삼각, piv[col] = 바꾼 행). 특이면 false */
+function luFactor(n: number, A: Float64Array, piv: Int32Array): boolean {
   for (let col = 0; col < n; col++) {
     let p = col
-    let best = Math.abs(J[col * n + col])
+    let best = Math.abs(A[col * n + col])
     for (let i = col + 1; i < n; i++) {
-      const v = Math.abs(J[i * n + col])
+      const v = Math.abs(A[i * n + col])
       if (v > best) {
         best = v
         p = i
       }
     }
     if (!(best > 1e-300)) return false
-    if (p !== col) {
+    piv[col] = p
+    if (p !== col)
       for (let k = 0; k < n; k++) {
-        const t = J[p * n + k]
-        J[p * n + k] = J[col * n + k]
-        J[col * n + k] = t
+        const t = A[p * n + k]
+        A[p * n + k] = A[col * n + k]
+        A[col * n + k] = t
       }
+    const inv = 1 / A[col * n + col]
+    for (let i = col + 1; i < n; i++) {
+      const f = A[i * n + col] * inv
+      A[i * n + col] = f
+      if (f === 0) continue
+      for (let k = col + 1; k < n; k++) A[i * n + k] -= f * A[col * n + k]
+    }
+  }
+  return true
+}
+
+/** luFactor 결과로 A·x = b (b 덮어씀) */
+function luSolve(n: number, LU: Float64Array, piv: Int32Array, b: Float64Array): void {
+  for (let col = 0; col < n; col++) {
+    const p = piv[col]
+    if (p !== col) {
       const t = b[p]
       b[p] = b[col]
       b[col] = t
     }
-    const piv = J[col * n + col]
-    for (let i = col + 1; i < n; i++) {
-      const f = J[i * n + col] / piv
-      if (f === 0) continue
-      for (let k = col; k < n; k++) J[i * n + k] -= f * J[col * n + k]
-      b[i] -= f * b[col]
-    }
+    const v = b[col]
+    if (v !== 0) for (let i = col + 1; i < n; i++) b[i] -= LU[i * n + col] * v
   }
   for (let col = n - 1; col >= 0; col--) {
     let v = b[col]
-    for (let k = col + 1; k < n; k++) v -= J[col * n + k] * b[k]
-    b[col] = v / J[col * n + col]
+    for (let k = col + 1; k < n; k++) v -= LU[col * n + k] * b[k]
+    b[col] = v / LU[col * n + col]
   }
-  return true
 }
