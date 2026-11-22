@@ -1668,18 +1668,6 @@
 }
 
 /* ---- 혼 ---- */
-/* 3D 라벨: 어떤 배경 위에서도 읽히게 어두운 바탕 + 밝은 글자 (대비 15:1) — 테마와 상관없이 같은 색 */
-.ed-horn-label {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: rgba(20, 20, 19, 0.88);
-  color: #f2f0ea;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .ed-horn-note {
   margin: 4px 0;
   color: var(--ed-text-muted);

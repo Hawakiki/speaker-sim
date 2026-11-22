@@ -1697,7 +1697,7 @@ export const EDITOR_HELP = {
     full: '진동판 넓이 ÷ 출구 넓이 (Compression ratio)',
     plain: '진동판이 출구보다 몇 배 넓은지입니다. 공기를 얼마나 눌러 보내는지 알려 줍니다.',
     effect: '클수록 감도가 오르지만, 큰 소리에서 공기가 일그러지기 쉽습니다.',
-    typical: '보통 5~15 배입니다. 압축비 = Sd ÷ 출구 넓이 입니다.',
+    typical: '44 mm 진동판에 25 mm 출구면 약 3배입니다. 압축비 = Sd ÷ 출구 넓이 입니다.',
   },
   hornSections: {
     term: '구간 편집',

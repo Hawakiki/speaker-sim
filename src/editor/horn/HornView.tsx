@@ -3,9 +3,8 @@
  * 부품 로컬 축 (meshes.tsx): +z = A면 법선, 원점 = 장착 표면. throatZ = 목이 놓이는 z (입은 throatZ + length).
  * 기하는 spec 이 바뀔 때만 다시 만든다 (문자열 키) — 끌기 중 위치만 바뀌면 그대로.
  */
-import { Html } from '@react-three/drei'
 import { useEffect, useMemo } from 'react'
-import { BoxGeometry, DoubleSide } from 'three'
+import { BoxGeometry, CanvasTexture, DoubleSide, SRGBColorSpace } from 'three'
 import type { HornSpec } from '../../scene/types'
 import type { EditorColors } from '../viewport/colors'
 import { hornWallGeometry, mouthFlangeGeometry } from './hornGeometry'
@@ -97,9 +96,47 @@ export function FoldedHornBody(p: { spec: HornSpec; maxDepth: number; colors: Ed
         <planeGeometry args={[s.mouthWidth, s.mouthHeight]} />
         <meshBasicMaterial color={c.hole} />
       </mesh>
-      <Html position={[0, s.mouthHeight / 2 + t, -depth / 2]} center pointerEvents="none" zIndexRange={[20, 0]}>
-        <span className="ed-horn-label">접힘 · 펼친 길이 {Math.round(s.length * 1000)} mm</span>
-      </Html>
+      <LabelSprite text={`접힘 · 펼친 길이 ${Math.round(s.length * 1000)} mm`} position={[0, s.mouthHeight / 2 + t + 0.03, -depth / 2]} />
     </group>
+  )
+}
+
+/** 글자 높이 [m] (화면 라벨) */
+const LABEL_HEIGHT = 0.03
+
+/**
+ * 3D 글자 라벨: 캔버스에 그린 글자를 스프라이트로 (항상 카메라를 봄, 다른 물체에 가리지 않음).
+ * 어두운 바탕 + 밝은 글자 (대비 15:1) — 테마와 상관없이 읽힌다. 같은 뜻은 객체 목록 글자 ("· 접힘") 로도 알린다.
+ */
+function LabelSprite(p: { text: string; position: readonly [number, number, number] }) {
+  const tex = useMemo(() => {
+    const px = 32
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    const font = `600 ${px}px system-ui, sans-serif`
+    ctx.font = font
+    const w = Math.ceil(ctx.measureText(p.text).width) + px
+    canvas.width = w
+    canvas.height = Math.round(px * 1.6)
+    ctx.font = font
+    ctx.fillStyle = 'rgba(20, 20, 19, 0.88)'
+    ctx.beginPath()
+    ctx.roundRect(0, 0, canvas.width, canvas.height, px * 0.25)
+    ctx.fill()
+    ctx.fillStyle = '#f2f0ea'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(p.text, px / 2, canvas.height / 2)
+    const t = new CanvasTexture(canvas)
+    t.colorSpace = SRGBColorSpace
+    return { t, aspect: canvas.width / canvas.height }
+  }, [p.text])
+  useEffect(() => () => tex?.t.dispose(), [tex])
+  if (!tex) return null
+  const h = LABEL_HEIGHT * 1.6
+  return (
+    <sprite position={p.position as [number, number, number]} scale={[h * tex.aspect, h, 1]} renderOrder={20} raycast={() => null}>
+      <spriteMaterial map={tex.t} depthTest={false} depthWrite={false} transparent toneMapped={false} />
+    </sprite>
   )
 }

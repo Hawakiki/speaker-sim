@@ -4,6 +4,7 @@ import { geometryIssues } from '../../scene/geometry'
 import { DRIVER_HORN_PRESETS, HORN_PASSAGE_PRESETS } from '../../scene/hornPresets'
 import type { DriverConnector, DriverModel, HornConnector, HornSpec, SpeakerScene } from '../../scene/types'
 import { validateSceneRefs } from '../../scene/validate'
+import { EDITOR_HELP } from '../help/editorHelpText'
 import { commit, createHistory, undo } from '../history'
 import { addFromLibrary, dropFromLibrary, LIBRARY } from '../library'
 import {
@@ -29,12 +30,12 @@ import { addSection, moveSection, normalizeSections, removeSection, toSections, 
 // 테스트 장면
 // ---------------------------------------------------------------------------
 
-/** 가상 압축 드라이버 (1" 출구, Sd 6.6 cm² → 압축비 ≈ 13) */
+/** 가상 압축 드라이버 (1" 출구, 44 mm 진동판 Sd 15.2 cm² → Sd ÷ 출구 넓이 ≈ 3.0) */
 const CD: DriverModel = {
   id: 'cd1',
   name: '가상 압축 드라이버 1"',
   role: 'tweeter',
-  ts: { Re: 6, Le: 0.05e-3, Fs: 700, Qms: 2, Qes: 1, Vas: 0.02e-3, Sd: 6.6e-4, Xmax: 0.0004 },
+  ts: { Re: 6, Le: 0.05e-3, Fs: 700, Qms: 2, Qes: 1, Vas: 0.02e-3, Sd: 15.2e-4, Xmax: 0.0004 },
   geometry: { frameDiameter: 0.1, cutoutDiameter: 0.03, depth: 0.06, displacement: 0.3e-3, acousticCenterDepth: 0.01, diaphragm: 'dome' },
   sealedRear: true,
   compression: { exitDiameter: 0.0254, chamberVolume: 1e-6, phasePlugLength: 0.01 },
@@ -391,6 +392,17 @@ describe('혼 문제 · 정보', () => {
     expect(sceneProblems(small)).toEqual(expect.arrayContaining(p))
   })
 
+  it('통째 돌출한 큰 혼은 입이 상자보다 커도 됨 (면에는 목만 지남), 매립이면 문제', () => {
+    const solo: SpeakerScene = { ...TWO_WAY_SEALED, connectors: TWO_WAY_SEALED.connectors.filter((c) => c.id === 'woofer') }
+    const out = attachDriverHorn(solo, 'woofer', preset('sphericalMid'))
+    expect(hornProblems(out)).toEqual([])
+    const flush: SpeakerScene = {
+      ...solo,
+      connectors: solo.connectors.map((c) => (c.kind === 'driver' ? { ...c, horn: { ...preset('sphericalMid'), protrusion: 0 } } : c)),
+    }
+    expect(hornProblems(flush)).toContain('woofer: 혼 입이 장착면 밖으로 나감')
+  })
+
   it('매립 혼 깊이가 안쪽 여유보다 길면 문제', () => {
     const s = bigTwoWay()
     const shallow = { ...s, enclosures: [{ ...s.enclosures[0], size: [0.4, 0.6, 0.2] as const }] }
@@ -407,6 +419,12 @@ describe('혼 문제 · 정보', () => {
     expect(clean(h)).toEqual([])
     const odd = updateDriverHorn(h, 'tweeter', { throatDiameter: 0.05 })
     expect(hornWarnings(odd)[0].message).toContain('출구 25 mm')
+  })
+
+  it('압축비 설명의 숫자: 44 mm 진동판 ÷ 25.4 mm 출구 넓이 = (44/25.4)² ≈ 3.0', () => {
+    expect((0.044 / 0.0254) ** 2).toBeCloseTo(3.0, 1)
+    expect(CD.ts.Sd / ((Math.PI * CD.compression!.exitDiameter ** 2) / 4)).toBeCloseTo(3.0, 1)
+    expect(EDITOR_HELP.compressionRatio.typical).toContain('약 3배')
   })
 })
 

@@ -157,7 +157,7 @@ export function HornPassageFields(p: { connector: HornConnector; apply: Apply })
         onEdit={(fn, label) => ap((s) => editHornSpec(s, c.id, fn), label)}
       />
       <CheckField
-        label="접음 (상자 안에 꺾어 넣음)"
+        label="접음"
         help="hornFolded"
         checked={c.spec.folded === true}
         onChange={(v) => ap((s) => updateHornPassage(s, c.id, { folded: v }), v ? '혼 통로를 접었습니다' : '혼 통로를 폈습니다')}

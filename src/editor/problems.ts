@@ -14,7 +14,7 @@ import {
 import { distanceToBoundary, grilleOpening, grilleOutline, pointInPolygon } from '../scene/grille'
 import type { Connector, DriverConnector, SpeakerScene } from '../scene/types'
 import { grilleIssues } from './grille/ops'
-import { hornSpecIssues } from './horn/section'
+import { hornSection, hornSpecIssues } from './horn/section'
 import { validateSceneRefs } from '../scene/validate'
 import { insideRoom } from '../room/geometry'
 import { footprintOf, hornBlockReason, mouthFootprint, ROOM_SIZE_RANGE } from './ops'
@@ -82,7 +82,8 @@ const mm = (x: number) => (x * 1000).toFixed(0)
 /**
  * 혼 문제 (계산을 막는다):
  *   - 혼 값 범위 (가져온 파일), 동축·뒤집은 드라이버에 단 혼 (계약 위반)
- *   - 드라이버 혼 입이 장착면 밖으로 나감, 다른 부품과 겹침 (geometryIssues 는 드라이버 프레임만 본다)
+ *   - 드라이버 혼이 장착면 밖으로 나감 (매립 = 입, 돌출 = 면을 지나는 단면), 입이 다른 부품과 겹침
+ *     (geometryIssues 는 드라이버 프레임만 본다)
  *   - 매립 혼 몸통 + 드라이버, 접지 않은 혼 통로가 반대쪽 벽·칸막이에 닿음 (바깥면 배치만)
  * 혼 통로의 입 겹침·면 밖은 geometry.footprint 가 이미 입 크기로 검사한다.
  */
@@ -107,9 +108,12 @@ export function hornProblems(scene: SpeakerScene): string[] {
       } catch {
         continue
       }
-      const [su, sv] = footprintHalfSpan(mouthFootprint(spec))
+      // 면을 지나는 단면 (매립 혼 = 입). 돌출한 혼의 입은 면 앞에 떠 있어 상자보다 커도 된다 (겹침은 아래에서 입으로)
+      const atPanel = spec.length - h.protrusion
+      const [pw, ph] = atPanel > 1e-9 ? hornSection(spec, atPanel) : [spec.throatDiameter, spec.throatDiameter]
+      const [su, sv] = h.protrusion === 0 ? footprintHalfSpan(mouthFootprint(spec)) : [pw / 2, ph / 2]
       if (Math.abs(c.mount.uv[0]) + su > f.halfExtents[0] + 1e-9 || Math.abs(c.mount.uv[1]) + sv > f.halfExtents[1] + 1e-9)
-        out.push(`${c.id}: 혼 입이 장착면 밖으로 나감`)
+        out.push(`${c.id}: 혼 ${h.protrusion === 0 ? '입' : '몸통'}이 장착면 밖으로 나감`)
       const room = innerRoom(scene, c)
       const model = scene.driverModels.find((m) => m.id === c.modelId)
       const e = scene.enclosures.find((x) => x.id === c.mount.enclosureId)
