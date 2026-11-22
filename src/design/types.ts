@@ -52,6 +52,7 @@ export interface DesignDrawing {
   readonly surroundWidth: number
   /** 콘 깊이 (테두리 → 코일 목) 또는 돔 높이 (앞으로 볼록) */
   readonly diaphragmDepth: number
+  /** 코일 감은 두께 중심 반지름 (보빈 바깥 = coilRadius − windingBuild/2 = 입력 coil.diameter/2) */
   readonly coilRadius: number
   readonly coilHeight: number
   /** 자기 틈 너비 (극 ↔ 윗판) */
@@ -77,9 +78,9 @@ export interface DesignDrawing {
   readonly topPlateZ?: number
   /** 코일 앞 끝 z (정지 위치, 코일 중심 = 틈 중심) */
   readonly coilZ?: number
-  /** 코일 감은 두께 (반지름 방향, coilRadius 부터 바깥으로) */
+  /** 코일 감은 두께 (반지름 방향). 코일은 coilRadius ± windingBuild/2 (coilRadius = 감은 두께 중심) */
   readonly windingBuild?: number
-  /** 보빈 두께 (coilRadius 부터 안쪽으로) */
+  /** 보빈 두께: 보빈은 coilRadius − windingBuild/2 에서 안쪽으로 */
   readonly formerThickness?: number
   /** 보빈 길이 (neckZ 부터 뒤로) */
   readonly formerLength?: number

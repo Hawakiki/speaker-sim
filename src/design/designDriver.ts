@@ -356,7 +356,9 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
         return { radius, depth: d.rearChamber / (Math.PI * radius * radius) }
       })()
     : undefined
-  const totalDepth = motorBackZ + (chamber ? chamber.depth + 1e-3 : 0)
+  // 그림 totalDepth = 모터 뒤끝 (계약), 장착 깊이 geometry.depth 는 뒤 공기 방까지
+  const totalDepth = motorBackZ
+  const mountDepth = motorBackZ + (chamber ? chamber.depth + 1e-3 : 0)
   const frameMass = isCone
     ? FRAME.cone.rho * (0.8e-3 + 0.008 * frameRadius) * FRAME.cone.coverage * Math.PI * frameRadius * frameRadius
     : FRAME.dome.rho * FRAME.dome.thickness * Math.PI * frameRadius * frameRadius
@@ -451,7 +453,7 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
     diaphragmRadius: rD,
     surroundWidth: w,
     diaphragmDepth: coneDepth,
-    coilRadius: rIn,
+    coilRadius: coil.rMean,
     coilHeight: hw,
     gapWidth: gap.width,
     gapHeight: hg,
@@ -526,7 +528,7 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
     geometry: {
       frameDiameter: 2 * frameRadius,
       cutoutDiameter: isCone ? 2 * Math.max(a + w / 2 + 1e-3, motorRadius + 1e-3) : 2 * (motorRadius + 1.5e-3),
-      depth: totalDepth,
+      depth: mountDepth,
       displacement,
       acousticCenterDepth: isCone ? 0.6 * coneDepth : 0,
       diaphragm: shape,

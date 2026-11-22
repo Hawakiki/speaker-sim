@@ -306,8 +306,10 @@ describe('형상 (DesignDrawing 실척이 서로 맞음)', () => {
     const r = run(id in CAL ? CAL[id as keyof typeof CAL] : DESIGN_PRESETS[id as DesignPresetId])
     const g = r.derived.drawing
     // 코일이 틈 안: 극 < 보빈 < 코일 < 윗판
-    expect(g.poleRadius).toBeLessThan(g.coilRadius - g.formerThickness!)
-    expect(g.coilRadius + g.windingBuild!).toBeLessThan(g.poleRadius + g.gapWidth)
+    const inner = g.coilRadius - g.windingBuild! / 2
+    expect(inner).toBeCloseTo(r.model.design!.coil.diameter / 2, 12)
+    expect(g.poleRadius).toBeLessThan(inner - g.formerThickness!)
+    expect(g.coilRadius + g.windingBuild! / 2).toBeLessThan(g.poleRadius + g.gapWidth)
     // 코일 중심 = 틈 중심, 목이 코일보다 앞, 윗판과 목 사이 행정 여유
     expect(g.coilZ! + g.coilHeight / 2).toBeCloseTo(g.topPlateZ! + g.gapHeight / 2, 12)
     expect(g.neckZ!).toBeLessThanOrEqual(g.coilZ!)
@@ -317,10 +319,11 @@ describe('형상 (DesignDrawing 실척이 서로 맞음)', () => {
     expect(g.motorRadius!).toBeLessThan(g.frameRadius)
     if (g.magnet.inside) expect(g.magnet.outerRadius).toBeLessThanOrEqual(g.poleRadius + 1e-12)
     else expect(g.magnet.innerRadius).toBeGreaterThan(g.poleRadius + g.gapWidth)
+    // 모터 뒤끝 = 윗판 + 자석 + 뒤판 (= totalDepth, D2 단면도가 이 식으로 윗판 자리를 잡음)
     const back = g.topPlateZ! + g.topPlateThickness + g.magnet.height + g.backPlateThickness
-    expect(g.totalDepth).toBeGreaterThanOrEqual(back - 1e-12)
+    expect(g.totalDepth).toBeCloseTo(back, 12)
     const geo = r.model.geometry
-    expect(geo.depth).toBe(g.totalDepth)
+    expect(geo.depth).toBeCloseTo(g.totalDepth + (g.rearChamber ? g.rearChamber.depth + 1e-3 : 0), 12)
     expect(geo.cutoutDiameter).toBeLessThan(geo.frameDiameter)
     expect(geo.displacement).toBeGreaterThan(0)
     expect(r.derived.totalMass).toBeGreaterThan(r.derived.Mmd)

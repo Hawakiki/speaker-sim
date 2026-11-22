@@ -49,15 +49,24 @@ import { presetRect, type Rect } from './panels/windowRect'
 import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
 import { RoomDetail } from './room/RoomDetail'
 import { RoomPanel } from './room/RoomPanel'
+import { DESIGN_PRESETS, type DesignPresetId } from '../design'
+import type { DriverModel } from '../scene/types'
+import { addDesignedDriver, freshModelId, replaceDriverModel } from './design/designOps'
+import { DesignWindow, type DesignWindowInit } from './design/DesignWindow'
+import { ROLE_LABEL } from './design/options'
+import { deleteUserUnit, loadUserUnits, renameUserUnit, saveUserUnits, upsertUserUnit, userUnitModel, type UserUnit } from './design/userUnits'
+import { USER_UNIT_DRAG_PREFIX } from './panels/LibraryPanel'
 
 type Status = { readonly text: string; readonly error: boolean } | null
 
 interface DetailWindow {
   readonly id: number
-  readonly kind: 'response' | 'crossover' | 'directivity' | 'room' | 'listen' | 'distortion'
+  readonly kind: 'response' | 'crossover' | 'directivity' | 'room' | 'listen' | 'distortion' | 'design'
   readonly opener: HTMLElement | null
   readonly z: number
   readonly rect: Rect
+  /** 유닛 설계 창의 처음 값 */
+  readonly design?: DesignWindowInit
 }
 
 const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
@@ -67,6 +76,15 @@ const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
   room: '방 자세히',
   listen: '듣기',
   distortion: '왜곡 (큰 신호)',
+  design: '유닛 설계',
+}
+
+function initialUnits(): { units: readonly UserUnit[]; warnings: readonly string[] } {
+  try {
+    return loadUserUnits(window.localStorage)
+  } catch {
+    return { units: [], warnings: [] }
+  }
 }
 
 /** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
@@ -125,7 +143,9 @@ export default function Editor() {
   const selection = validSelection(scene, rawSel)
   const [section, setSection] = useState(false)
   const [mode, setMode] = useState<'translate' | 'rotate'>('translate')
-  const [status, setStatus] = useState<Status>(null)
+  // 내 유닛 (브라우저 저장소). 건너뛴 항목이 있으면 처음 상태 줄에 알림
+  const [unitsLoad] = useState(initialUnits)
+  const [status, setStatus] = useState<Status>(() => (unitsLoad.warnings.length > 0 ? { text: unitsLoad.warnings.join(' '), error: true } : null))
   const [fitToken, setFitToken] = useState(0)
   const [fitAllToken, setFitAllToken] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -134,15 +154,15 @@ export default function Editor() {
   // 떠 있는 '자세히' 창들 (연 버튼으로 포커스 복귀)
   const [windows, setWindows] = useState<readonly DetailWindow[]>([])
   const winSeq = useRef(0)
-  const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement) => {
+  const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement, design?: DesignWindowInit) => {
     // 듣기 창은 하나만 (오디오 문맥·재생 상태가 창에 있음) → 이미 있으면 앞으로
     const open = kind === 'listen' ? windows.find((w) => w.kind === 'listen') : undefined
     if (open) return raiseWindow(open.id)
     const id = ++winSeq.current
     const { vw, vh } = { vw: window.innerWidth, vh: window.innerHeight }
-    const base = presetRect(kind === 'response' || kind === 'room' || kind === 'listen' ? 'right' : 'center', vw, vh)
+    const base = presetRect(kind === 'design' ? 'max' : kind === 'response' || kind === 'room' || kind === 'listen' ? 'right' : 'center', vw, vh)
     const off = (windows.length % 4) * 28
-    const next: DetailWindow = { id, kind, opener, z: id, rect: { ...base, x: base.x - off, y: base.y + off } }
+    const next: DetailWindow = { id, kind, opener, z: id, rect: kind === 'design' ? { x: base.x + off, y: base.y + off, w: base.w - off, h: base.h - off } : { ...base, x: base.x - off, y: base.y + off }, design }
     // 창은 최대 4개: 오래된 것부터 닫되 듣기 창은 남긴다 (재생이 끊기지 않게)
     setWindows((ws) => {
       const all = [...ws, next]
@@ -265,9 +285,61 @@ export default function Editor() {
   }
   const onAdd = (item: LibraryItem) => runAdd(() => addFromLibrary(scene, item, selection))
   const onDropItem = (itemId: string, hit: PickHit | null, floor: Vec3 | null) => {
+    if (itemId.startsWith(USER_UNIT_DRAG_PREFIX)) {
+      const u = userUnits.find((x) => x.id === itemId.slice(USER_UNIT_DRAG_PREFIX.length))
+      if (u)
+        runAdd(() => {
+          if (!hit) throw new Error('상자 면 위에 놓아 주세요')
+          return addDesignedDriver(scene, userUnitModel(u), hit.target, hit.uv)
+        })
+      return
+    }
     const item = LIBRARY.find((i) => i.id === itemId)
     if (item) runAdd(() => dropFromLibrary(scene, item, hit, floor))
   }
+
+  // ---- 유닛 설계 · 내 유닛 ----
+  const [userUnits, setUserUnitsState] = useState<readonly UserUnit[]>(unitsLoad.units)
+  const setUserUnits = (next: readonly UserUnit[]) => {
+    setUserUnitsState(next)
+    let ok = false
+    try {
+      ok = saveUserUnits(window.localStorage, next)
+    } catch {
+      ok = false
+    }
+    if (!ok) setStatus({ text: '브라우저 저장소에 내 유닛을 저장하지 못했습니다', error: true })
+  }
+  const openDesign = (init: DesignWindowInit, opener: HTMLElement) => openWindow('design', opener, init)
+  const newDesign = (preset: DesignPresetId, opener: HTMLElement) => {
+    const taken = [...userUnits.map((u) => u.id), ...windows.flatMap((w) => (w.design ? [w.design.modelId] : []))]
+    const modelId = freshModelId(scene, `my-${preset}`, taken)
+    const n = /-(\d+)$/.exec(modelId)?.[1]
+    openDesign({ design: DESIGN_PRESETS[preset], name: `내 ${ROLE_LABEL[preset]}${n ? ` ${n}` : ''}`, modelId }, opener)
+  }
+  const openModelDesign = (modelId: string, opener: HTMLElement) => {
+    const m = scene.driverModels.find((x) => x.id === modelId)
+    if (m?.design) openDesign({ design: m.design, name: m.name, modelId }, opener)
+  }
+  /** 설계 창 → 장면에 추가 (실패하면 Error 를 창이 보여 줌). 실제로 쓴 모델 id 를 돌려줌 */
+  const addDesigned = (model: DriverModel): string => {
+    const target = addTargetFor(scene, selection)
+    if (!target) throw new Error('부품을 붙일 상자가 없습니다. 먼저 상자를 추가하세요')
+    const r = addDesignedDriver(scene, model, target)
+    setHist((h) => commit(h, r.scene))
+    setSelection(r.selection)
+    setStatus({ text: r.message, error: false })
+    return r.modelId
+  }
+  const replaceDesigned = (model: DriverModel) => apply((s) => replaceDriverModel(s, model), `${model.name}: 장면의 같은 유닛을 모두 바꿨습니다`)
+  const saveUnit = (u: { readonly id: string; readonly name: string; readonly design: UserUnit['design'] }) =>
+    setUserUnits(upsertUserUnit(userUnits, { ...u, savedAt: Date.now() }))
+  const addUnit = (u: UserUnit) =>
+    runAdd(() => {
+      const target = addTargetFor(scene, selection)
+      if (!target) throw new Error('부품을 붙일 상자가 없습니다. 먼저 상자를 추가하세요')
+      return addDesignedDriver(scene, userUnitModel(u), target)
+    })
 
   const safely = (f: () => void) => {
     try {
@@ -451,7 +523,7 @@ export default function Editor() {
       return
     }
     setImportErrors(null)
-    loadScene(r.scene, `"${r.scene.name}" 을(를) 가져왔습니다`)
+    loadScene(r.scene, `"${r.scene.name}" 을(를) 가져왔습니다${r.warnings?.length ? ` (경고 ${r.warnings.length}건: ${r.warnings[0]})` : ''}`)
   }
 
   const target = addTargetFor(scene, selection)
@@ -573,6 +645,17 @@ export default function Editor() {
             </span>
           )}
         </EditorHelpTip>
+        <EditorHelpTip topic="designOpen">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={(e) => newDesign('woofer', e.currentTarget)}>
+                유닛 설계
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
         <EditorHelpTip topic="cameraView">
           {(h) => (
             <span className="ed-tool" role="group" aria-label="카메라">
@@ -596,7 +679,22 @@ export default function Editor() {
       </header>
 
       <aside className="ed-left">
-        <LibraryPanel targetText={targetText} onAdd={onAdd} />
+        <LibraryPanel
+          targetText={targetText}
+          onAdd={onAdd}
+          userUnits={userUnits}
+          onNewDesign={newDesign}
+          onOpenUnit={(u, el) => openDesign({ design: u.design, name: u.name, modelId: u.id }, el)}
+          onAddUnit={addUnit}
+          onRenameUnit={(id, name) => {
+            setUserUnits(renameUserUnit(userUnits, id, name))
+            setStatus({ text: '내 유닛 이름을 바꿨습니다', error: false })
+          }}
+          onDeleteUnit={(id) => {
+            setUserUnits(deleteUserUnit(userUnits, id))
+            setStatus({ text: '내 유닛에서 지웠습니다. 장면에 넣은 드라이버는 그대로입니다', error: false })
+          }}
+        />
         <ObjectList scene={scene} selection={selection} onSelect={select} />
       </aside>
 
@@ -648,7 +746,16 @@ export default function Editor() {
           ))}
         </div>
         <div id="ed-tabpanel" role="tabpanel" aria-labelledby={`ed-tab-${tab}`}>
-          {tab === 'selection' && <Inspector scene={scene} selection={selection} apply={apply} onSelect={select} onDeleteConnector={requestDeleteConnector} />}
+          {tab === 'selection' && (
+            <Inspector
+              scene={scene}
+              selection={selection}
+              apply={apply}
+              onSelect={select}
+              onDeleteConnector={requestDeleteConnector}
+              onOpenDesign={openModelDesign}
+            />
+          )}
           {tab === 'listening' && (
             <section className="ed-panel">
               <h2>청취 · 공간</h2>
@@ -737,13 +844,22 @@ export default function Editor() {
       {windows.map((w) => (
         <FloatingWindow
           key={w.id}
-          title={WINDOW_TITLE[w.kind]}
+          title={w.design ? `${WINDOW_TITLE[w.kind]} · ${w.design.name}` : WINDOW_TITLE[w.kind]}
           initial={w.rect}
           z={100 + w.z}
           onClose={() => closeWindow(w.id)}
           onRaise={() => raiseWindow(w.id)}
         >
-          {w.kind === 'response' ? (
+          {w.kind === 'design' && w.design ? (
+            <DesignWindow
+              init={w.design}
+              scene={scene}
+              targetText={targetText}
+              onAdd={addDesigned}
+              onReplace={replaceDesigned}
+              onSave={saveUnit}
+            />
+          ) : w.kind === 'response' ? (
             <ResponseDetail store={respStore} band={band} onBand={setBand} />
           ) : w.kind === 'room' ? (
             <RoomDetail store={respStore} hasRoom={scene.room !== undefined} space={space} onSpace={setSpace} />

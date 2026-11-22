@@ -28,6 +28,8 @@ interface NumberFieldProps {
   readonly step?: number
   readonly digits?: number
   readonly disabled?: boolean
+  /** 칸 아래 덧붙임 (예: 설계 문제). 입력의 aria-describedby 로 이어진다 */
+  readonly note?: ReactNode
   /** SI 값으로 반영. Error 를 던지면 메시지를 칸 아래에 보여 준다 */
   readonly onCommit: (si: number) => void
 }
@@ -73,7 +75,7 @@ export function NumberField(p: NumberFieldProps) {
           value={text}
           disabled={p.disabled}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `${id}err` : undefined}
+          aria-describedby={[error ? `${id}err` : '', p.note ? `${id}note` : ''].filter(Boolean).join(' ') || undefined}
           onChange={(e) => setText(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => {
@@ -103,6 +105,11 @@ export function NumberField(p: NumberFieldProps) {
       {error && (
         <span id={`${id}err`} className="ed-field-error" role="alert">
           {error}
+        </span>
+      )}
+      {p.note && (
+        <span id={`${id}note`} className="ed-field-note">
+          {p.note}
         </span>
       )}
       {help?.panel}
