@@ -33,6 +33,14 @@ export const WALL_RAMP = 0.05
 /** 사용자 다항식 인자 자르는 범위 / (xmech/Xmax) */
 export const POLY_ARG_LIMIT = 1.2
 
+/** Curve 직렬화 값 */
+export interface CurveParams {
+  readonly coeffs: readonly number[]
+  readonly rational: number
+  readonly uLim: number
+  readonly floor: number
+}
+
 /**
  * 정규화 곡선 (값과 u 에 대한 1·2차 도함수). at(u) 가 v·d1·d2 를 채운다 (할당 없음 — 샘플마다 부름).
  */
@@ -61,6 +69,16 @@ export class Curve {
   /** 상수 1 (선형) */
   static unit(): Curve {
     return new Curve([1], 0, Infinity, 0)
+  }
+
+  /** 직렬화 값 (워크릿으로 보낼 때 — 구조적 복제 가능한 평범한 객체) */
+  get params(): CurveParams {
+    return { coeffs: Array.from(this.coeffs), rational: this.rational, uLim: this.uLim, floor: this.floor }
+  }
+
+  /** params 로 다시 만든다 (상태 v·d1·d2 는 새로) */
+  static from(p: CurveParams): Curve {
+    return new Curve(p.coeffs, p.rational, p.uLim, p.floor)
   }
 
   /** 상수 곡선이 아닌지 (u 에 따라 바뀜) */
@@ -206,6 +224,21 @@ export interface DriverNonlinearity {
     readonly powerRating: boolean
     readonly thermal: boolean
   }
+}
+
+/** DriverNonlinearity 직렬화 값 (곡선 → CurveParams) */
+export type DriverNonlinearityData = Omit<DriverNonlinearity, 'bl' | 'kms' | 'le'> & {
+  readonly bl: CurveParams
+  readonly kms: CurveParams
+  readonly le: CurveParams
+}
+
+export function nonlinearityData(nl: DriverNonlinearity): DriverNonlinearityData {
+  return { ...nl, bl: nl.bl.params, kms: nl.kms.params, le: nl.le.params }
+}
+
+export function nonlinearityFrom(d: DriverNonlinearityData): DriverNonlinearity {
+  return { ...d, bl: Curve.from(d.bl), kms: Curve.from(d.kms), le: Curve.from(d.le) }
 }
 
 /**
