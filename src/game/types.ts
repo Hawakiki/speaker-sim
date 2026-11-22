@@ -189,6 +189,23 @@ export interface Review {
   readonly paragraphs: readonly string[]
   /** 별점 0–5 (0.5 단위) */
   readonly stars: number
+  // 이하 선택 필드 (G1 리뷰 작성기가 늘 채움 — 예전 저장 기록에는 없을 수 있음)
+  /** 한 줄 요약 */
+  readonly summary?: string
+  /** 측정 하이라이트 (숫자 한 줄씩) */
+  readonly highlights?: readonly string[]
+  readonly pros?: readonly string[]
+  readonly cons?: readonly string[]
+  /** 이런 분께 */
+  readonly forWhom?: readonly string[]
+  /** 이런 분은 피하세요 */
+  readonly avoidIf?: readonly string[]
+  /** 들통난 거짓·오해 (주장 이름: 리뷰어 한 줄) */
+  readonly caughtLies?: readonly string[]
+  /** 별점 옆 한 줄 평 */
+  readonly verdictLine?: string
+  /** 글쓴 리뷰어 (패러디 인물) */
+  readonly reviewer?: { readonly name: string; readonly title: string }
 }
 
 /** 출시 결과 (출시 기록에 저장) */
@@ -213,6 +230,8 @@ export interface ReleaseReport {
   }
   /** 성능 반영 적정 소비자 가격 [원] (판매 단위) */
   readonly fairPrice?: number
+  /** 스펙표에 안 적어 감점된 기본 항목 (src/game/verdicts missingCoreClaims) */
+  readonly missingClaims?: readonly SpecClaimKind[]
 }
 
 /** 출시한 제품 (회사 기록 한 줄) */

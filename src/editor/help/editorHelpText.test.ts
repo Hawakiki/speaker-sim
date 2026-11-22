@@ -53,7 +53,7 @@ const REQUIRED: readonly EditorHelpKey[] = [
   'claimThd', 'claimThdWatts', 'claimThdFreq', 'claimDriverSize', 'claimSizeBasis', 'claimMaterial', 'claimCoatingOnly',
   'claimWeight', 'claimCrossover', 'publishGraphs', 'graphResponse', 'graphImpedance', 'graphDistortion', 'graphDirectivity',
   'adCopy', 'adValue', 'releaseSubmit', 'releaseCancel', 'releaseProgress', 'releaseBackToEdit',
-  'reviewHeadline', 'reviewScores', 'scoreSpec', 'scoreIronLaw', 'scoreRealism', 'scoreHonesty', 'scorePrice',
+  'reviewHeadline', 'reviewHighlights', 'reviewProsCons', 'reviewAudience', 'reviewLies', 'reviewScores', 'scoreSpec', 'scoreIronLaw', 'scoreRealism', 'scoreHonesty', 'scorePrice',
   'verdictTable', 'measuredCompare', 'costTable', 'priceVsCost', 'companyReputation', 'releaseHistory', 'reviewReopen', 'releaseLoadScene',
 ]
 

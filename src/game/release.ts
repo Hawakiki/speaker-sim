@@ -10,10 +10,23 @@ import { judgeAd } from './adJudge'
 import { costBreakdown } from './cost'
 import { MEASURE_STEPS, measureScene, type Measurement, type MeasureDetail, type ProgressFn } from './measure'
 import { driverInfos } from './parts'
-import { writeReview } from './review'
+import { writeReview, type PastRelease } from './review'
 import { fairPrice, ironLawScore, overallScore, priceScore, realismScore, specParts, specScore } from './scores'
-import { hiddenGraphs, hiddenPenalty, judgeClaim } from './verdicts'
-import type { ClaimVerdict, CostBreakdown, MeasuredSheet, ProductDraft, ReleaseReport, Scores, SpecClaim, SpecSheet } from './types'
+import { hiddenGraphs, hiddenPenalty, judgeClaim, missingCoreClaims, missingPenalty } from './verdicts'
+import type { ClaimVerdict, CompanyState, CostBreakdown, MeasuredSheet, ProductDraft, ReleaseReport, Scores, SpecClaim, SpecSheet } from './types'
+
+export type { PastRelease } from './review'
+
+/** 회사 출시 기록 → 리뷰 비교용 요약 (최근 n 개, 오래된 것 → 최근) */
+export function pastReleases(company: CompanyState | null | undefined, n = 5): PastRelease[] {
+  return (company?.releases ?? []).slice(-n).map((r) => ({
+    name: r.draft.name,
+    price: r.draft.price,
+    units: r.draft.units,
+    measured: r.report.measured,
+    overall: r.report.overall ?? overallScore(r.report.scores),
+  }))
+}
 
 export { addRelease, COMPANY_STORAGE_KEY, exportCompany, importCompany, loadCompany, newCompany, saveCompany, type KeyValueStore } from './company'
 
@@ -67,6 +80,8 @@ export interface JudgeOptions {
   readonly onProgress?: ProgressFn
   /** 이미 잰 측정을 다시 쓰기 (같은 장면일 때만) */
   readonly measurement?: Measurement
+  /** 회사의 지난 출시 (리뷰가 "지난번 ○○ 보다…" 로 비교 — pastReleases(company)) */
+  readonly history?: readonly PastRelease[]
 }
 
 /** judgeRelease 진행률 전체 단계 수 */
@@ -95,7 +110,9 @@ export function judgeRelease(scene: SpeakerScene, draft: ProductDraft, options: 
   const spec = specScore(m, parts)
   const iron = ironLawScore(m)
   const fair = fairPrice(cost, draft.units, spec)
-  const penalty = verdicts.reduce((a, v) => a + v.penalty, 0) + hiddenPenalty(m, draft.sheet.graphs, draft.sheet.claims)
+  const missing = missingCoreClaims(m, draft.sheet.claims)
+  const penalty =
+    verdicts.reduce((a, v) => a + v.penalty, 0) + hiddenPenalty(m, draft.sheet.graphs, draft.sheet.claims) + missingPenalty(m, draft.sheet.claims)
   const scores: Scores = {
     spec,
     ironLaw: iron.score,
@@ -105,7 +122,22 @@ export function judgeRelease(scene: SpeakerScene, draft: ProductDraft, options: 
   }
   const overall = overallScore(scores)
   const hidden = hiddenGraphs(m, draft.sheet.graphs)
-  const review = writeReview({ draft, m, cost, verdicts, scores, overall, parts, hidden, fair, ironRatio: iron.ratio })
+  const review = writeReview({
+    draft,
+    m,
+    cost,
+    verdicts,
+    scores,
+    overall,
+    parts,
+    hidden,
+    fair,
+    ironRatio: iron.ratio,
+    scene,
+    ironEta0: iron.eta0,
+    missing,
+    history: options.history,
+  })
   progress?.(JUDGE_STEPS, JUDGE_STEPS, '끝')
-  return { cost, measured: m.sheet, verdicts, scores, review, overall, hiddenGraphs: hidden, specParts: parts, fairPrice: fair }
+  return { cost, measured: m.sheet, verdicts, scores, review, overall, hiddenGraphs: hidden, specParts: parts, fairPrice: fair, missingClaims: missing }
 }

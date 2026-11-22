@@ -29,7 +29,7 @@ import { assignSlots, colorIds } from '../editor/response/series'
 import { wayCards } from '../editor/wayCards'
 import { measureDistortion, pinkNoiseCoilRise, type LimitKind } from '../scene/klippel'
 import { HF_WAY_SUFFIX, simulateScene, solveScene, type SceneResponse } from '../scene/physics'
-import { spinorama } from '../scene/spinorama'
+import { MAP_ANGLES, spinorama } from '../scene/spinorama'
 import { createSceneEngine } from '../scene/timeDomain'
 import type { SpeakerScene, Vec3 } from '../scene/types'
 import { STANDARD_AIR as air } from '../sim/air'
@@ -95,7 +95,22 @@ export interface Measurement {
     readonly band: readonly number[]
     /** 90 dB 레벨에서 코일이 죽는 톤이 있음 */
     readonly deathAt90: boolean
+    /** 톤별 연속 최대 음압의 입력 [V RMS] (8 Ω 환산 W = V²/8) */
+    readonly volts: Float64Array
+    /** 톤별 먼저 걸리는 한계의 주인 (웨이·포트·PR id) */
+    readonly limitId: readonly (string | null)[]
+    /** 90 dB 레벨에서 코일이 죽는 톤과 웨이 id */
+    readonly death90: readonly { readonly f: number; readonly id: string }[]
   }
+  /** 지향성 요약 (스피노라마 지도, 축상 대비 dB — 기준 축이 없으면 null) */
+  readonly directivity: {
+    /** 지도 줄 각도 [°] (MAP_ANGLES) */
+    readonly angles: readonly number[]
+    readonly horizontal: readonly Float64Array[]
+    readonly vertical: readonly Float64Array[]
+    /** 음향 출력 지향 지수 [dB] */
+    readonly spDi: Float64Array
+  } | null
   /** 유닛별 정격 입력 [W] (8 Ω 환산 시스템 입력) */
   readonly powerByDriver: readonly { readonly id: string; readonly watts: number }[]
   readonly weight: readonly WeightLine[]
@@ -189,10 +204,12 @@ export function measureScene(scene0: SpeakerScene, options: MeasureOptions = {})
   step('스피노라마 (마이크 70 방향)')
   const ax = spinAxes(scene)
   let lw: Float64Array
+  let directivity: Measurement['directivity'] = null
   if (ax) {
     const sol = solveScene(scene, freqs, air)
     const sp = spinorama(sol, { center: ax.center, forward: ax.forward, up: [0, 1, 0], mapDetail: 'coarse' })
     lw = sp.listeningWindow
+    directivity = { angles: MAP_ANGLES, horizontal: sp.horizontalMap, vertical: sp.verticalMap, spDi: sp.spDi }
   } else lw = simulateScene(scene, freqs, air, { space: 'freeSpace', diffraction: true }).splDb
   const refBand = referenceBand(freqs, lw, subOnly(drivers))
   const refI = idx(freqs, refBand[0], refBand[1])
@@ -268,7 +285,9 @@ export function measureScene(scene0: SpeakerScene, options: MeasureOptions = {})
   const thdAt90 = thdBand.length ? 100 * Math.max(...thdBand.map((i) => lv.thd[i])) : NaN
   const maxSpl = mean(dm.maxSpl.envelope, band)
   const limitKind = [...dm.tones.keys()].map((i) => dm.maxSpl.limits[dm.maxSpl.limiting[i]]?.kind ?? null)
+  const limitId = [...dm.tones.keys()].map((i) => dm.maxSpl.limits[dm.maxSpl.limiting[i]]?.id ?? null)
   const deathAt90 = Array.from(lv.coilDeath).some((k) => k >= 0)
+  const death90 = [...dm.tones.keys()].filter((i) => lv.coilDeath[i] >= 0).map((i) => ({ f: dm.tones[i], id: dm.drivers[lv.coilDeath[i]]?.id ?? '' }))
 
   // --- 무게·교차 ---------------------------------------------------------------
   step('무게·교차')
@@ -320,7 +339,8 @@ export function measureScene(scene0: SpeakerScene, options: MeasureOptions = {})
     sensHalf,
     sensFree,
     zMinAbove,
-    dist: { tones: dm.tones, w90, thd90: lv.thd, envelope: dm.maxSpl.envelope, limitKind, band, deathAt90 },
+    dist: { tones: dm.tones, w90, thd90: lv.thd, envelope: dm.maxSpl.envelope, limitKind, band, deathAt90, volts: dm.maxSpl.volts, limitId, death90 },
+    directivity,
     powerByDriver,
     weight,
     designCutoffs,

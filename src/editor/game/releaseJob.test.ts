@@ -16,4 +16,14 @@ describe('출시 계산 요청', () => {
     // 마지막은 "끝" (done = total)
     expect(got[got.length - 1].done).toBe(got[0].total)
   })
+
+  it('회사 기록 (history) 을 넘기면 리뷰가 지난 제품과 비교', () => {
+    const draft = { name: '시험 북쉘프 2', price: 300_000, units: 2 as const, sheet: autoSheet(TWO_WAY_SEALED) }
+    const first = runReleaseJob({ id: 1, kind: 'judge', scene: TWO_WAY_SEALED, draft })
+    if (first.kind !== 'judge') throw new Error(first.kind)
+    const history = [{ name: '시험 북쉘프 1', price: 250_000, units: 2 as const, measured: first.report.measured, overall: 40 }]
+    const r = runReleaseJob({ id: 2, kind: 'judge', scene: TWO_WAY_SEALED, draft, history })
+    if (r.kind !== 'judge') throw new Error(r.kind)
+    expect(r.report.review.paragraphs.join(' ')).toMatch(/지난번 제품 「시험 북쉘프 1」/)
+  })
 })

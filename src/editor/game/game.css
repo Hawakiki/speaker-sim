@@ -334,14 +334,68 @@
   line-height: 1.6;
 }
 
-.gm-review-text p:first-child {
+.gm-review-summary {
+  margin: 0 0 8px;
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.45;
+}
+
+.gm-verdict-line {
+  margin-left: 6px;
+  font-style: italic;
 }
 
 .gm-aside {
   color: var(--text-secondary);
   font-style: italic;
+}
+
+.gm-bullets {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+.gm-bullets li + li {
+  margin-top: 3px;
+}
+
+.gm-highlights {
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-review-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.gm-listpair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 14px;
+}
+
+.gm-listblock-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gm-listblock-good .gm-listblock-title {
+  color: var(--gm-true);
+}
+
+.gm-listblock-bad .gm-listblock-title {
+  color: var(--gm-false);
+}
+
+.gm-lies li {
+  border-left: 3px solid var(--gm-false);
+  padding-left: 6px;
+  list-style: none;
+  margin-left: -18px;
 }
 
 .gm-stars {

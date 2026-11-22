@@ -7,9 +7,17 @@
  *     절대 = log(300/f6) / log(300/20) (f6 20 Hz → 100, 300 Hz → 0)
  *     상자 대비 = 60 + 40·log₂(f_기대 / f3) — f_기대 = 이 상자 부피에서 감도 86 dB/1 W (η₀ ≈ 0.25 %) 로 철의 법칙 한계
  *       (아래 ironLaw 의 k_η) 가 주는 f3. 같은 상자에서 한계보다 한 옥타브 낮으면 100
- *   최대 음압 = 1 m 연속 85 dB → 0, 115 dB → 100 (선형)
+ *   최대 음압 = ½·절대 + ½·상자 대비 (저음과 같은 짜임 — 작은 북쉘프를 큰 톨보이와 절대값만으로 견주지 않게)
+ *     절대 = 1 m 연속 85 dB → 0, 115 dB → 100 (선형)
+ *     상자 대비 = 50 + 5·(최대 음압 − L_기대), L_기대 = 100 + 10·log₁₀(V_b / 10 L) [dB] (±10 dB → 100/0).
+ *       어림: 같은 기술이면 최대 음향 출력 ∝ 상자 부피 (유닛 면적·행정·코일 방열이 상자와 같이 커짐 → +10 dB/10배).
+ *       행정 한계만 보면 Vd ∝ V_b 라 같은 주파수에서 +20 dB/10배지만, 큰 상자는 철의 법칙대로 f3 가 10^⅓ 배 낮아
+ *       ω² 몫 −13 dB → +6.7 dB/10배 (열 한계 ∝ 코일 넓이 ∝ V_b^⅔ 도 +6.7 dB/10배). 둘 사이 +10 dB/10배를 쓴다.
+ *       기준 100 dB @ 10 L = 6.5" 우퍼 2웨이 북쉘프 (예제 2웨이 밀폐형 9.5 L 가 103 dB). 상자 부피가 없으면 절대만.
  *   왜곡 = 90 dB 에서 THD 0.1 % → 100, 10 % → 0 (log)
- *   감도 = 반공간 2.83 V 75 dB → 0, 95 dB → 100 (선형)
+ *   감도 = 반공간 2.83 V 75 dB → 0, 95 dB → 100 (선형). 액티브 (앰프 내장) 는 뺀다 (가중치 0, 남은 넷을 다시 합 1 로):
+ *     사는 사람은 2.83 V 감도를 쓸 일이 없고, DSP·내장 앰프로 감도를 내주고 평탄·저음을 산 몫은 철의 법칙 점수가
+ *     이미 본다 (이중 계산 방지). 화면 내역 (specParts) 에는 값이 그대로 남는다.
  *   90 dB 에서 코일이 죽는 톤이 있으면 spec ≤ 20
  * ironLaw (호프만 철의 법칙): η₀ = k_η·f3³·V_b. k_η 는 정렬마다 다른 상한 (η₀ = (4π²/c³)·f_s³·V_as/Q_es 에 정렬 식을 넣음):
  *   밀폐 (Q_tc 0.707, α → ∞): f_c = f_s√(1+α), Q_tc = Q_es√(1+α) → η₀ = 9.64·10⁻⁷·f3³·V_b·α/((1+α)·Q_tc) ≤ 1.36·10⁻⁶·f3³·V_b
@@ -57,21 +65,45 @@ export const ironLawF3 = (eta0: number, Vb: number): number => (eta0 / (K_ETA * 
 export const etaFromSpl1W = (spl: number): number => 10 ** ((spl - 112.1) / 10)
 const ETA_REF = etaFromSpl1W(86)
 
+/** 상자 부피에서 기대 1 m 연속 최대 음압 [dB] (머리 주석) */
+export const expectedMaxSpl = (Vb: number): number => 100 + 10 * Math.log10(Math.max(Vb, 1e-6) / 0.01)
+
+/** 최대 음압 점수 (절대·상자 대비) */
+export function maxSplParts(m: Measurement): { abs: number; rel: number | null } {
+  const abs = lin(m.sheet.maxSpl, 85, 115)
+  const rel = m.volume > 0 && Number.isFinite(m.sheet.maxSpl) ? clamp(50 + 5 * (m.sheet.maxSpl - expectedMaxSpl(m.volume))) : null
+  return { abs, rel }
+}
+
 export function specParts(m: Measurement): SpecParts {
   const s = m.sheet
   const abs = clamp((100 * Math.log(300 / s.f6)) / Math.log(300 / 20))
   const rel = m.volume > 0 ? clamp(60 + 40 * Math.log2(ironLawF3(ETA_REF, m.volume) / m.f3Half)) : 50
+  const ms = maxSplParts(m)
   return {
     flatness: lin(s.listeningWindowSd, 4, 0.5),
     bass: (abs + rel) / 2,
-    maxSpl: lin(s.maxSpl, 85, 115),
+    maxSpl: ms.rel === null ? ms.abs : (ms.abs + ms.rel) / 2,
     thd: Number.isFinite(s.thdAt90) && s.thdAt90 > 0 ? clamp(100 * (1 - (Math.log10(s.thdAt90) + 1) / 2)) : 50,
     sensitivity: lin(s.sensitivity2V83, 75, 95),
   }
 }
 
+/** 이 제품에 쓰는 spec 가중치 (액티브는 감도 0, 나머지 다시 합 1) */
+export function specWeights(active: boolean): Readonly<Record<keyof SpecParts, number>> {
+  if (!active) return SPEC_WEIGHTS
+  const rest = 1 - SPEC_WEIGHTS.sensitivity
+  return {
+    flatness: SPEC_WEIGHTS.flatness / rest,
+    bass: SPEC_WEIGHTS.bass / rest,
+    maxSpl: SPEC_WEIGHTS.maxSpl / rest,
+    thd: SPEC_WEIGHTS.thd / rest,
+    sensitivity: 0,
+  }
+}
+
 export function specScore(m: Measurement, p: SpecParts = specParts(m)): number {
-  const w = SPEC_WEIGHTS
+  const w = specWeights(m.active)
   const s = w.flatness * p.flatness + w.bass * p.bass + w.maxSpl * p.maxSpl + w.thd * p.thd + w.sensitivity * p.sensitivity
   return clamp(m.dist.deathAt90 ? Math.min(20, s) : s)
 }

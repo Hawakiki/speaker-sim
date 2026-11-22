@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { ALUMINUM_REAR_PORT, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../scene/examples'
+import { ALUMINUM_REAR_PORT, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, HORN_MONITOR, TWO_WAY_SEALED } from '../scene/examples'
 import type { SpeakerScene } from '../scene/types'
 import {
   AD_CATALOG,
@@ -19,26 +19,54 @@ import {
   overallScore,
   reputationWeight,
   saveCompany,
+  EMPTY_SHEET_PENALTY,
+  HIDDEN_GRAPH_PENALTY,
+  MISSING_CLAIM_PENALTY,
+  pastReleases,
+  PENALTY,
   type KeyValueStore,
+  type PastRelease,
   type Measurement,
   type ProductDraft,
+  type ReleaseReport,
+  type Review,
   type SpecClaim,
   type SpecSheet,
 } from '.'
-import { priceScore } from './scores'
+import { expectedMaxSpl, priceScore, specParts, specScore } from './scores'
 
 const draftOf = (sheet: SpecSheet, price = 600_000): ProductDraft => ({ name: '테스트 북쉘프', price, units: 2, sheet })
+/** 측정 기억 (같은 장면을 여러 시험이 다시 재지 않게) */
+const measureCache = new Map<SpeakerScene, Measurement>()
+const measured = (s: SpeakerScene): Measurement => {
+  let m = measureCache.get(s)
+  if (!m) {
+    m = measureScene(s)
+    measureCache.set(s, m)
+  }
+  return m
+}
+const honestRelease = (s: SpeakerScene, history?: readonly PastRelease[]): ReleaseReport => {
+  const m = measured(s)
+  return judgeRelease(s, draftOf(autoSheet(s, m.sheet), Math.round(estimateCost(s).total * 2 * 4)), { measurement: m, history })
+}
+/** 리뷰 글 전체 (헤드라인·요약·본문·하이라이트·장단점) */
+const allText = (r: Review): string =>
+  [r.headline, r.summary, ...r.paragraphs, ...(r.highlights ?? []), ...(r.pros ?? []), ...(r.cons ?? []), ...(r.caughtLies ?? []), r.verdictLine].join(' ')
+/** "다 맞다" 류 문장 */
+const ALL_TRUE = /전부 맞|모두 맞|모두 참|전부 측정 안|바늘이 안 움직/
+const NO_GRAPHS = { response: false, impedance: false, distortion: false, directivity: false }
 const memStore = (): KeyValueStore & { mem: Map<string, string> } => {
   const mem = new Map<string, string>()
   return { mem, getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v) }
 }
 
 describe('예제마다 정직한 자동 스펙표로 출시', () => {
+  const reviews = new Map<string, Review>()
   it.each(EXAMPLE_SCENES.map((s) => [s.name, s] as const))('%s: 정직 100, 판정 전부 참, 점수 0–100, 몇 초 안', (_n, scene) => {
     const t0 = performance.now()
-    const m = measureScene(scene)
-    const sheet = autoSheet(scene, m.sheet)
-    const r = judgeRelease(scene, draftOf(sheet, Math.round(estimateCost(scene).total * 2 * 4)), { measurement: m })
+    const r = honestRelease(scene)
+    reviews.set(scene.name, r.review)
     const ms = performance.now() - t0
     const bad = r.verdicts.filter((v) => v.verdict !== 'true')
     expect(bad.map((v) => `${JSON.stringify(v.claim)} → ${v.verdict}: ${v.note}`)).toEqual([])
@@ -51,6 +79,96 @@ describe('예제마다 정직한 자동 스펙표로 출시', () => {
     console.log(
       `[출시] ${scene.name}: 원가 ${Math.round(r.cost.total).toLocaleString()}원 · 성능 ${s.spec.toFixed(0)} 철법칙 ${s.ironLaw.toFixed(0)} 현실성 ${s.realism.toFixed(0)} 정직 ${s.honesty} 가격 ${s.price.toFixed(0)} → 종합 ${r.overall?.toFixed(0)} ★${r.review.stars} (${(ms / 1000).toFixed(1)} s) — ${r.review.headline}`,
     )
+  })
+
+  it('제품마다 다른 글: 이름이 같아도 헤드라인 전부·첫 문단 전부 다름, 리뷰어 2명 이상, 새 항목이 채워짐', () => {
+    // 기준: 예제 전부 (11개) 를 같은 제품 이름으로 정직하게 냈을 때 헤드라인 11/11, 첫 문단 11/11 이 서로 다름
+    // (글감의 숫자가 제품마다 달라서). 같은 이름이라 이름으로 달라지는 몫은 없다.
+    for (const s of EXAMPLE_SCENES) if (!reviews.has(s.name)) reviews.set(s.name, honestRelease(s).review)
+    const rs = [...reviews.values()]
+    expect(rs.length).toBe(EXAMPLE_SCENES.length)
+    expect(new Set(rs.map((r) => r.headline)).size).toBe(rs.length)
+    expect(new Set(rs.map((r) => r.paragraphs[0])).size).toBe(rs.length)
+    // 첫 문단의 리뷰어 인사 뒤 본문 (글감) 도 서로 다름
+    expect(new Set(rs.map((r) => r.paragraphs[0].split('. ').slice(1).join('. '))).size).toBe(rs.length)
+    expect(new Set(rs.map((r) => r.reviewer?.name)).size).toBeGreaterThanOrEqual(2)
+    for (const r of rs) {
+      expect(r.summary?.length).toBeGreaterThan(10)
+      expect(r.highlights?.length).toBeGreaterThanOrEqual(3)
+      expect(r.pros?.length).toBeGreaterThanOrEqual(1)
+      expect(r.cons?.length).toBeGreaterThanOrEqual(1)
+      expect(r.forWhom?.length).toBeGreaterThanOrEqual(1)
+      expect(r.avoidIf?.length).toBeGreaterThanOrEqual(1)
+      expect(r.verdictLine?.length).toBeGreaterThan(5)
+      expect(r.caughtLies).toEqual([])
+    }
+    // 같은 입력 → 같은 글
+    const again = honestRelease(EXAMPLE_SCENES[0]).review
+    expect(JSON.stringify(again)).toBe(JSON.stringify(reviews.get(EXAMPLE_SCENES[0].name)))
+  })
+})
+
+describe('리뷰 글감·정보 숨김', () => {
+  it('빈 스펙표 + 그래프 전부 숨김: "다 맞다" 없음, 숨김 감점, 리뷰어가 다 재서 공개', () => {
+    const m = measured(TWO_WAY_SEALED)
+    const r = judgeRelease(TWO_WAY_SEALED, draftOf({ claims: [], graphs: NO_GRAPHS, ads: [] }), { measurement: m })
+    const t = allText(r.review)
+    expect(t).not.toMatch(ALL_TRUE)
+    expect(t).toMatch(/숨겼|비밀|빈 종이/)
+    expect(r.missingClaims).toEqual(['frequencyRange', 'sensitivity', 'impedance', 'power'])
+    const graphs = Object.values(HIDDEN_GRAPH_PENALTY).reduce((a, b) => a + b, 0)
+    expect(r.scores.honesty).toBe(100 - (4 * MISSING_CLAIM_PENALTY + EMPTY_SHEET_PENALTY + graphs))
+    expect(r.scores.honesty).toBeLessThan(100)
+    // 거짓 하나 (15 이상) 보다 기본 항목 하나 숨김이 덜 나쁨
+    expect(MISSING_CLAIM_PENALTY).toBeLessThan(PENALTY.false)
+    // 측정 스펙표 전체를 하이라이트로 공개
+    expect(r.review.highlights?.length).toBeGreaterThanOrEqual(7)
+    expect(r.review.highlights?.join(' ')).toMatch(new RegExp(`감도 ${m.sheet.sensitivity2V83.toFixed(1)} dB`))
+  })
+
+  it('빈 스펙표 (그래프는 공개) · 기본 항목 하나 빠짐: 정직도 < 100, 숨김을 말함', () => {
+    const m = measured(TWO_WAY_SEALED)
+    const empty = judgeRelease(TWO_WAY_SEALED, draftOf({ claims: [], graphs: { ...NO_GRAPHS, response: true, impedance: true, distortion: true, directivity: true }, ads: [] }), {
+      measurement: m,
+    })
+    expect(allText(empty.review)).not.toMatch(ALL_TRUE)
+    expect(empty.review.paragraphs.join(' ')).toMatch(/백지|하나도 안 적/)
+    expect(empty.scores.honesty).toBe(100 - 4 * MISSING_CLAIM_PENALTY - EMPTY_SHEET_PENALTY)
+    const sheet = autoSheet(TWO_WAY_SEALED, m.sheet)
+    const noSens = judgeRelease(TWO_WAY_SEALED, draftOf({ ...sheet, claims: sheet.claims.filter((c) => c.kind !== 'sensitivity') }), { measurement: m })
+    expect(noSens.missingClaims).toEqual(['sensitivity'])
+    expect(noSens.scores.honesty).toBe(100 - MISSING_CLAIM_PENALTY)
+    expect(noSens.review.paragraphs.join(' ')).toMatch(/감도/)
+    expect(noSens.review.paragraphs.join(' ')).not.toMatch(ALL_TRUE)
+  })
+
+  it('특징 감지: 동축은 위아래 대칭, 혼은 빔·감도, 코일 사망 설계는 사망', () => {
+    const coax = allText(honestRelease(HIDDEN_WOOFER_COAX).review)
+    expect(coax).toMatch(/위아래/)
+    expect(coax).toMatch(/대칭/)
+    const horn = allText(honestRelease(HORN_MONITOR).review)
+    expect(horn).toMatch(/빔/)
+    expect(horn).toMatch(/감도 \d+(\.\d)? dB/)
+    const fragile: SpeakerScene = {
+      ...TWO_WAY_SEALED,
+      driverModels: TWO_WAY_SEALED.driverModels.map((d) => (d.id === 'tw25' ? { ...d, nonlinear: { ...d.nonlinear, coilFailC: 40 } } : d)),
+    }
+    const r = honestRelease(fragile)
+    expect(measured(fragile).dist.deathAt90).toBe(true)
+    expect(r.review.paragraphs[0]).toMatch(/코일/)
+    expect(allText(r.review)).toMatch(/탑니다|죽습니다/)
+    expect(r.review.highlights?.[0]).toMatch(/코일 사망/)
+  })
+
+  it('회사 기록이 있으면 지난 제품과 숫자로 비교', () => {
+    const first = honestRelease(TWO_WAY_SEALED)
+    const m = measured(TWO_WAY_SEALED)
+    const draft = draftOf(autoSheet(TWO_WAY_SEALED, m.sheet))
+    let company = newCompany('비교 음향')
+    company = addRelease(company, { id: 'a', releasedAt: '2026-11-22T00:00:00Z', draft: { ...draft, name: '1호기' }, scene: TWO_WAY_SEALED, report: first })
+    const r = honestRelease(HIDDEN_WOOFER_COAX, pastReleases(company))
+    expect(r.review.paragraphs.join(' ')).toMatch(/지난번 제품 「1호기」 에 비해: .*→/)
+    expect(pastReleases(null)).toEqual([])
   })
 })
 
@@ -252,6 +370,20 @@ describe('점수·리뷰·진행률', () => {
     expect(cheap.review.paragraphs.join(' ')).toMatch(/원가보다 싸게/)
     expect(priceScore(0, 0)).toBe(100)
     expect(overallScore({ spec: NaN, ironLaw: 100, realism: 100, honesty: 100, price: 100 })).toBeLessThanOrEqual(100)
+  })
+
+  it('성능 점수: 액티브는 감도를 빼고, 최대 음압은 상자 대비를 반반', () => {
+    const ma = measured(HIDDEN_WOOFER_COAX)
+    const pa = specParts(ma)
+    expect(specScore(ma, { ...pa, sensitivity: 0 })).toBeCloseTo(specScore(ma, { ...pa, sensitivity: 100 }), 9)
+    const mp = measured(TWO_WAY_SEALED)
+    const pp = specParts(mp)
+    expect(specScore(mp, { ...pp, sensitivity: 100 }) - specScore(mp, { ...pp, sensitivity: 0 })).toBeCloseTo(10, 6)
+    expect(expectedMaxSpl(0.01)).toBeCloseTo(100, 9)
+    expect(expectedMaxSpl(0.1)).toBeCloseTo(110, 9)
+    const abs = Math.max(0, Math.min(100, (100 * (mp.sheet.maxSpl - 85)) / 30))
+    const rel = Math.max(0, Math.min(100, 50 + 5 * (mp.sheet.maxSpl - expectedMaxSpl(mp.volume))))
+    expect(pp.maxSpl).toBeCloseTo((abs + rel) / 2, 9)
   })
 
   it('진행률 콜백: 0 → JUDGE_STEPS 까지 단계 이름과 함께', () => {
