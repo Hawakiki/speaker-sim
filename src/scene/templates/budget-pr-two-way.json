@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "name": "가성비 5인치 PR 북쉘프",
+  "enclosures": [
+    {
+      "id": "box",
+      "name": "본체",
+      "size": [
+        0.165,
+        0.34,
+        0.22
+      ],
+      "position": [
+        0.0024999999999999883,
+        0.17,
+        0.009999999999999995
+      ],
+      "yawDeg": 0,
+      "wall": 0.018,
+      "dividers": []
+    }
+  ],
+  "chambers": [
+    {
+      "id": "main",
+      "enclosureId": "box",
+      "cell": 0,
+      "fill": {
+        "material": "polyester",
+        "packingDensity": 10,
+        "fraction": 0.5
+      }
+    }
+  ],
+  "connectors": [
+    {
+      "id": "tweeter",
+      "name": "트위터",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          0,
+          0.08
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "kind": "driver",
+      "modelId": "tw25",
+      "reversed": false,
+      "terminals": {
+        "plus": "tweeter.2",
+        "minus": "gnd"
+      }
+    },
+    {
+      "id": "driver",
+      "name": "우퍼",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          0,
+          -0.07
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "kind": "driver",
+      "modelId": "lw130",
+      "reversed": false,
+      "terminals": {
+        "plus": "driver.3",
+        "minus": "gnd"
+      }
+    },
+    {
+      "id": "pr",
+      "name": "패시브 라디에이터",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "-x",
+        "uv": [
+          0,
+          0
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "kind": "pr",
+      "Sd": 0.008,
+      "Mmd": 0.06,
+      "Cms": 0.0002,
+      "Qms": 15,
+      "addedMass": 0.015,
+      "Xmax": 0.01,
+      "frameDiameter": 0.125
+    },
+    {
+      "id": "pr-2",
+      "name": "패시브 라디에이터 2",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+x",
+        "uv": [
+          0,
+          0
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "kind": "pr",
+      "Sd": 0.008,
+      "Mmd": 0.06,
+      "Cms": 0.0002,
+      "Qms": 15,
+      "addedMass": 0.015,
+      "Xmax": 0.01,
+      "frameDiameter": 0.125
+    }
+  ],
+  "network": {
+    "ampNode": "amp",
+    "parts": [
+      {
+        "id": "tweeter-C1",
+        "a": "amp",
+        "b": "tweeter.1",
+        "kind": "C",
+        "farads": 0.000016578639905405766,
+        "esr": 0.02
+      },
+      {
+        "id": "tweeter-L2",
+        "a": "tweeter.1",
+        "b": "gnd",
+        "kind": "L",
+        "henries": 0.0015278874536821952,
+        "dcr": 0.6111549814728781
+      },
+      {
+        "id": "tweeter-Rs",
+        "a": "tweeter.1",
+        "b": "tweeter.2",
+        "kind": "R",
+        "ohms": 3.2821067231191776
+      },
+      {
+        "id": "tweeter-Rp",
+        "a": "tweeter.2",
+        "b": "gnd",
+        "kind": "R",
+        "ohms": 2.2198814187564695
+      },
+      {
+        "id": "driver-L1",
+        "kind": "L",
+        "a": "amp",
+        "b": "driver.1",
+        "henries": 0.0016805904568265976,
+        "dcr": 0.672236182730639
+      },
+      {
+        "id": "driver-C2",
+        "kind": "C",
+        "a": "driver.1",
+        "b": "gnd",
+        "farads": 0.00004521677927128324,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-L3",
+        "kind": "L",
+        "a": "driver.1",
+        "b": "driver.2",
+        "henries": 0.000840295228413299,
+        "dcr": 0.3361180913653196
+      },
+      {
+        "id": "driver-C4",
+        "kind": "C",
+        "a": "driver.2",
+        "b": "gnd",
+        "farads": 0.000010048173171396276,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-Rs",
+        "kind": "R",
+        "a": "driver.2",
+        "b": "driver.3",
+        "ohms": 0.0641026699211424
+      },
+      {
+        "id": "driver-Rp",
+        "kind": "R",
+        "a": "driver.3",
+        "b": "gnd",
+        "ohms": 483.6151924183241
+      }
+    ]
+  },
+  "drive": {
+    "voltage": 2.83,
+    "amplifier": {
+      "dampingFactor": 1000000
+    },
+    "cable": null
+  },
+  "listening": {
+    "position": [
+      0.0024999999999999883,
+      0.25,
+      1.0002302703943
+    ]
+  },
+  "driverModels": [
+    {
+      "id": "tw25",
+      "name": "TW-25 알루미늄 돔 트위터 1\"",
+      "role": "tweeter",
+      "ts": {
+        "Re": 4.8,
+        "Le": 0.00005,
+        "Fs": 650,
+        "Qms": 1.4,
+        "Qes": 0.9,
+        "Vas": 0.00003,
+        "Sd": 0.00085,
+        "Xmax": 0.0003
+      },
+      "sealedRear": true,
+      "material": {
+        "material": "silk",
+        "thickness": 0.0001
+      },
+      "geometry": {
+        "frameDiameter": 0.104,
+        "cutoutDiameter": 0.075,
+        "depth": 0.03,
+        "displacement": 0.00008,
+        "acousticCenterDepth": 0.002,
+        "diaphragm": "dome"
+      }
+    },
+    {
+      "id": "lw130",
+      "name": "LW-130 우퍼 5\"",
+      "role": "woofer",
+      "ts": {
+        "Re": 5.6,
+        "Le": 0.0005,
+        "Fs": 38,
+        "Qms": 4,
+        "Qes": 0.38,
+        "Vas": 0.01498,
+        "Sd": 0.0085,
+        "Xmax": 0.006
+      },
+      "material": {
+        "material": "paper",
+        "thickness": 0.0004898979485566356
+      },
+      "geometry": {
+        "frameDiameter": 0.135,
+        "cutoutDiameter": 0.115,
+        "depth": 0.065,
+        "displacement": 0.0004,
+        "acousticCenterDepth": 0.02,
+        "diaphragm": "cone"
+      }
+    }
+  ]
+}
