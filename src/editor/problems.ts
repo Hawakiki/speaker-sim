@@ -1,23 +1,11 @@
-import {
-  cellAtLocal,
-  cellBounds,
-  footprint,
-  footprintHalfSpan,
-  footprintsOverlap,
-  geometryIssues,
-  localToWorld,
-  mountFrame,
-  mountPose,
-  worldToLocal,
-  type Footprint,
-} from '../scene/geometry'
+import { footprint, footprintsOverlap, geometryIssues, localToWorld, type Footprint } from '../scene/geometry'
 import { distanceToBoundary, grilleOpening, grilleOutline, pointInPolygon } from '../scene/grille'
 import type { Connector, DriverConnector, SpeakerScene } from '../scene/types'
 import { grilleIssues } from './grille/ops'
-import { hornSection, hornSpecIssues } from './horn/section'
+import { hornSpecIssues } from './horn/section'
 import { validateSceneRefs } from '../scene/validate'
 import { insideRoom } from '../room/geometry'
-import { footprintOf, hornBlockReason, mouthFootprint, ROOM_SIZE_RANGE } from './ops'
+import { footprintOf, hornBlockReason, ROOM_SIZE_RANGE } from './ops'
 import { orphanGroups, orphanMessage } from './orphanXover'
 
 /**
@@ -44,7 +32,7 @@ export function grilleProblems(scene: SpeakerScene): string[] {
 const mountKey = (c: Connector) =>
   `${c.mount.enclosureId}:${c.mount.kind === 'face' ? c.mount.face : c.mount.dividerId}`
 
-/** 장면 기하(geometry.footprint) 의 차지 영역 — 혼 입을 모름. 모델이 없으면 반경 0 */
+/** 장면 기하(geometry.footprint) 의 차지 영역 — 장착면 자리 혼 단면까지 (면 앞에 뜬 돌출 입은 모름). 모델이 없으면 반경 0 */
 function sceneFootprint(scene: SpeakerScene, c: Connector): Footprint {
   try {
     return footprint(scene, c)
@@ -53,39 +41,14 @@ function sceneFootprint(scene: SpeakerScene, c: Connector): Footprint {
   }
 }
 
-/**
- * 바깥면에 붙은 부품의 안쪽 여유 [m]: 안쪽 벽면에서 그 칸의 반대쪽 경계 (벽·칸막이) 까지. 칸막이 배치·계산 불가면 null.
- * geometry.clearanceIssues 와 같은 방식.
- */
-function innerRoom(scene: SpeakerScene, c: Connector): number | null {
-  const m = c.mount
-  if (m.kind !== 'face') return null
-  const e = scene.enclosures.find((x) => x.id === m.enclosureId)
-  if (!e) return null
-  const a = m.face[1] === 'x' ? 0 : m.face[1] === 'y' ? 1 : 2
-  const sign = m.face[0] === '+' ? 1 : -1
-  const local = [...worldToLocal(e, mountPose(scene, c).position)] as [number, number, number]
-  const inner = sign * (e.size[a] / 2 - e.wall)
-  local[a] = inner - sign * 1e-6
-  try {
-    const cell = cellAtLocal(e, local)
-    if (cell < 0) return null
-    const b = cellBounds(e, cell)
-    return Math.abs(inner - (sign > 0 ? b.min[a] : b.max[a]))
-  } catch {
-    return null
-  }
-}
-
 const mm = (x: number) => (x * 1000).toFixed(0)
 
 /**
  * 혼 문제 (계산을 막는다):
- *   - 혼 값 범위 (가져온 파일), 동축·뒤집은 드라이버에 단 혼 (계약 위반)
- *   - 드라이버 혼이 장착면 밖으로 나감 (매립 = 입, 돌출 = 면을 지나는 단면), 입이 다른 부품과 겹침
- *     (geometryIssues 는 드라이버 프레임만 본다)
- *   - 매립 혼 몸통 + 드라이버, 접지 않은 혼 통로가 반대쪽 벽·칸막이에 닿음 (바깥면 배치만)
- * 혼 통로의 입 겹침·면 밖은 geometry.footprint 가 이미 입 크기로 검사한다.
+ *   - 혼 값 범위 (가져온 파일), 동축·뒤집은 드라이버에 단 혼 (계약 위반), 돌출 길이 범위
+ *   - 돌출해 면 앞에 뜬 입이 다른 부품과 겹침 (장면 기하는 장착면 자리 단면만 본다)
+ * 장착면 밖·겹침 (장착면 자리 단면 = 매립이면 입)·몸통 깊이·접지 않은 혼 통로 길이는 geometryIssues 가 혼까지 보므로
+ * 여기서 다시 내지 않는다 (sceneProblems 에 한 번만).
  */
 export function hornProblems(scene: SpeakerScene): string[] {
   const out: string[] = []
@@ -102,34 +65,10 @@ export function hornProblems(scene: SpeakerScene): string[] {
       const why = hornBlockReason(scene, c)
       if (why) out.push(`${c.id}: ${why}`)
       if (!(h.protrusion >= 0 && h.protrusion <= spec.length)) out.push(`${c.id}: 돌출 길이는 0 이상, 혼 길이 이하여야 합니다`)
-      let f
-      try {
-        f = mountFrame(scene, c)
-      } catch {
-        continue
-      }
-      // 면을 지나는 단면 (매립 혼 = 입). 돌출한 혼의 입은 면 앞에 떠 있어 상자보다 커도 된다 (겹침은 아래에서 입으로)
-      const atPanel = spec.length - h.protrusion
-      const [pw, ph] = atPanel > 1e-9 ? hornSection(spec, atPanel) : [spec.throatDiameter, spec.throatDiameter]
-      const [su, sv] = h.protrusion === 0 ? footprintHalfSpan(mouthFootprint(spec)) : [pw / 2, ph / 2]
-      if (Math.abs(c.mount.uv[0]) + su > f.halfExtents[0] + 1e-9 || Math.abs(c.mount.uv[1]) + sv > f.halfExtents[1] + 1e-9)
-        out.push(`${c.id}: 혼 ${h.protrusion === 0 ? '입' : '몸통'}이 장착면 밖으로 나감`)
-      const room = innerRoom(scene, c)
-      const model = scene.driverModels.find((m) => m.id === c.modelId)
-      const e = scene.enclosures.find((x) => x.id === c.mount.enclosureId)
-      if (room !== null && model && e) {
-        // 혼 몸통이 벽 안쪽으로 들어간 길이 + 드라이버 장착 깊이 (배플 뒷면부터)
-        const depth = Math.max(0, spec.length - h.protrusion - e.wall) + model.geometry.depth
-        if (depth > room + 1e-9)
-          out.push(`${c.id}: 혼과 드라이버 깊이 ${mm(depth)} mm 가 안쪽 여유 ${mm(room)} mm 보다 김 — 반대쪽 벽/칸막이에 닿음`)
-      }
-    } else if (!spec.folded) {
-      const room = innerRoom(scene, c)
-      const e = scene.enclosures.find((x) => x.id === c.mount.enclosureId)
-      const depth = e ? spec.length - e.wall : spec.length
-      if (room !== null && depth > room + 1e-9)
-        out.push(`${c.id}: 혼 통로 길이가 안쪽 여유 ${mm(room)} mm 보다 김 — 접음을 켜거나 줄이세요`)
+      // 장착면 밖·몸통 깊이는 geometryIssues 가 혼까지 본다 (footprint = max(프레임, 장착면 자리 혼 단면),
+      // bodyDepth = 드라이버 + 벽 뒤 혼 길이) → 여기서 다시 내지 않는다
     }
+    // 접지 않은 혼 통로 길이도 geometry.clearanceIssues 가 본다
   }
   // 겹침: 어느 한쪽이라도 드라이버 혼이 있는 쌍만, 장면 기하가 이미 겹침으로 알린 쌍은 빼고
   const hasHorn = (c: Connector): c is DriverConnector => c.kind === 'driver' && c.horn !== undefined

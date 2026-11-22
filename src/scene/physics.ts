@@ -13,6 +13,8 @@
  *   챔버: 노드 ─ 공기(흡음재 복소 컴플라이언스) ─ GND, 노드 ─ 누설 RaL ─ GND
  *   포트: 챔버 ─ ρ(L + Σ안쪽 보정)/Sp ─ 입구 ─ Zrad ─ GND  (양 끝 챔버면 챔버 ─ 관 ─ 챔버, 방사 없음)
  *   PR: passiveRadiator.ts 와 같은 모델 (챔버 쪽 공기 질량 + 기계 임피던스/Sd² + 바깥 방사)
+ *   드라이버 앞 혼·압축 드라이버: 앞 노드 ─ [압축 챔버 + 위상 플러그] ─ [혼 (sim/horn 원뿔 조각 ABCD)] ─ 입 ─ 방사
+ *     (attachLoadedFront). 혼 통로: B면 챔버 ─ 목 끝단 질량 ─ 혼 ─ 입 ─ 방사 (또는 A면 챔버)
  * 주파수마다 circuit.solve 한 번으로 모든 출력을 읽는다.
  */
 import { P_REF, STANDARD_AIR, type Air } from '../sim/air'
@@ -21,7 +23,16 @@ import { amplifierOutputResistance, sourceImpedance as cableSourceImpedance } fr
 import { Complex } from '../sim/complex'
 import { coneRadius, driverFromTS, type Driver } from '../sim/driver'
 import { withBreakup, type DiaphragmMaterialId as SimMaterialId } from '../sim/materials'
-import { Circuit, GND, type Branch, type ImpedanceFn } from '../sim/mna'
+import {
+  compressionAbcd,
+  hornAbcd,
+  hornAcousticMass,
+  hornMouthArea,
+  hornMouthImpedance,
+  hornThroatArea,
+  openEndMass,
+} from '../sim/horn'
+import { cascadeAbcd, Circuit, GND, seriesAbcd, type Abcd, type AbcdFn, type Branch, type ImpedanceFn } from '../sim/mna'
 import { pistonAirMassAcoustic, pistonAirMassMechanical, pistonRadiationImpedance } from '../sim/radiation'
 import { pistonR1X1 } from '../sim/radiation'
 import { addDriver } from '../sim/systems/driverCircuit'
@@ -36,16 +47,18 @@ import {
   portTubeAbcd,
 } from '../sim/systems/vented'
 import { baffleEdgePaths, type EdgeDiffractionOptions, type EdgePaths } from './diffraction'
-import { pistonFactors, pistonPattern, type Aperture } from './directivity'
+import { aperturePattern, pistonFactors, type Aperture } from './directivity'
 import { channelTransfer } from './dsp'
 import { add, chamberVolume, length, mountFrame, mountPose, scale, type Frame } from './geometry'
 import { frameEdgePaths, grilleTransmission, radiatorGrille, type FramePaths, type RadiatorGrille } from './grille'
+import { hornMouthAperture } from './hornAcoustics'
 import type {
   Connector,
   DiaphragmMaterialId,
   DiaphragmSpec,
   DriverConnector,
   DriverModel,
+  HornConnector,
   PassiveRadiatorConnector,
   PortConnector,
   Side,
@@ -65,6 +78,8 @@ export interface SceneCircuitOptions {
   readonly leak?: boolean
   /** 포트 벽 경계층 손실 (vented.portLineConstants, simulateVented 의 wallLoss 와 같음). 기본 false = 무손실 관 */
   readonly portWallLoss?: boolean
+  /** 혼·위상 플러그 벽 경계층 손실 (horn.lossyMedium — 포트와 같은 식). 기본 false = 무손실 */
+  readonly hornWallLoss?: boolean
 }
 
 /** 음장 계산 옵션 (점 하나든 여러 점이든 같음) */
@@ -315,9 +330,19 @@ function acousticLoad(scene: SpeakerScene, c: Connector, air: Air): { Ma: number
       return { Ma: d.Mms / (d.Sd * d.Sd), Ca: d.Cms * d.Sd * d.Sd }
     }
     case 'horn':
-      // TODO(혼 물리 작업): 혼 통로의 저주파 음향 질량 (∫ρ/S(x) dx + 끝단 보정)
-      throw new Error(`${c.id}: 혼 통로는 아직 계산하지 않습니다`)
+      // 혼 통로: ρ∫dx/S + 목 끝단 (챔버 쪽, 비플랜지) + 입 끝단 (바깥이면 배플 플랜지, 챔버면 비플랜지) — 포트와 같은 꼴
+      return { Ma: hornPassageLowMass(c, air), Ca: Infinity }
   }
+}
+
+/** 혼 통로 저주파 음향 질량 [kg/m⁴] (acousticLoad 와 회로 끝단 질량이 같은 식) */
+function hornPassageLowMass(c: HornConnector, air: Air): number {
+  const outsideMouth = c.sideA.kind === 'outside'
+  return (
+    hornAcousticMass(c.spec, air) +
+    openEndMass(hornThroatArea(c.spec), false, air) +
+    openEndMass(hornMouthArea(c.spec), outsideMouth, air)
+  )
 }
 
 const touches = (s: Side, chamberId: string) => s.kind === 'chamber' && s.chamberId === chamberId
@@ -508,6 +533,52 @@ export function buildSceneCircuit(
     }
   }
 
+  /**
+   * 혼·압축 드라이버의 진동판 앞면 (A면):
+   *   앞 노드 ─[압축 챔버 Cc 분로 + 위상 플러그 관 (compression 이 있으면)]─[혼 2포트 (horn 이 있으면)]─ 입 노드
+   *   입 노드 ─ 방사 ─ GND (A면 바깥) 또는 ─ 끝단 질량 ─ 챔버 (A면 챔버)
+   * 하나의 Circuit.twoPort (ABCD 곱) 라 미지수는 2개만 늘어난다.
+   * 방사체: 입 중심 = 장착점 + 법선 × protrusion (혼 없는 압축 드라이버는 장착점 — 출구가 배플 구멍),
+   *   개구 = 입 (혼 빔 포함), 축 = 장착 법선, 회절 = 입이 배플면에 있을 때 (protrusion 0) 만 장착면 가장자리.
+   *   돌출 입은 baffle = null → freeSpace 에서 4π 단극 × D, 방사 임피던스는 플랜지 없는 관 끝.
+   * 진동판 앞 공기 부하: T/S Mms 는 맨 배플에서 잰 값 그대로 두고 (addDriver 가 피스톤 공기 질량 2개를 뺌),
+   *   앞쪽은 이 사슬의 저주파 질량 (위상 플러그·혼 공기 + 입 끝단) 이 대신 들어간다 → Fs 가 맨 배플보다 조금 내려감.
+   */
+  const attachLoadedFront = (con: DriverConnector, m: DriverModel, node: string) => {
+    if (con.reversed) throw new Error(`${con.id}: 뒤집어 단 드라이버에는 혼·압축 드라이버를 쓸 수 없습니다`)
+    if (m.coaxial) throw new Error(`${con.id}: 동축 유닛에는 혼을 붙이지 않습니다`)
+    const horn = con.horn
+    const comp = m.compression
+    const wallLoss = options.hornWallLoss ?? false
+    const chain: AbcdFn[] = []
+    if (comp) chain.push(compressionAbcd(comp, air, { wallLoss }))
+    if (horn) chain.push(hornAbcd(horn.spec, air, { wallLoss }))
+    const mouth = `${con.id}:A.mouth`
+    c.twoPort(node, GND, mouth, GND, (w): Abcd => cascadeAbcd(...chain.map((f) => f(w))), `${con.id}.horn`)
+    const exitRadius = comp ? comp.exitDiameter / 2 : coneRadius(sceneDriver(scene, con, air))
+    const flush = !horn || horn.protrusion <= 0
+    const s = con.sideA
+    if (s.kind === 'chamber') {
+      const area = horn ? hornMouthArea(horn.spec) : Math.PI * exitRadius * exitRadius
+      c.inductor(mouth, chamberNode(s.chamberId), openEndMass(area, flush, air), `${con.id}:A.Mend`)
+      return
+    }
+    const zrad = horn ? hornMouthImpedance(horn.spec, flush, air) : pistonRadiationImpedance(exitRadius, air)
+    const branch = c.impedance(mouth, GND, zrad, `${con.id}:A.Zrad`)
+    const pose = mountPose(scene, con)
+    radiators.push({
+      connectorId: con.id,
+      wayId: con.id,
+      kind: con.kind,
+      side: 'A',
+      branch,
+      position: horn ? add(pose.position, scale(pose.normal, horn.protrusion)) : pose.position,
+      baffle: flush ? baffleOf(scene, con, 'A') : null,
+      axis: axisOf(scene, con, 'A'),
+      aperture: horn ? hornMouthAperture(horn.spec, pose.u, pose.v, air) : { kind: 'circle', radius: exitRadius },
+    })
+  }
+
   for (const con of scene.connectors) {
     if (con.sideA.kind === 'outside' && con.sideB.kind === 'outside') throw new Error(`${con.id}: 양면이 모두 바깥`)
     const nA = `${con.id}:A`
@@ -525,11 +596,13 @@ export function buildSceneCircuit(
         const { coneVelocity } = addDriver(c, d, air, { elecPlus: plus, elecMinus: minus, front, rear }, `drv:${con.id}`)
         const a = coneRadius(d)
         const center = driverAcousticCenter(scene, con)
+        const loaded = con.horn !== undefined || m.compression !== undefined
         for (const side of ['A', 'B'] as const) {
           const node = side === 'A' ? nA : nB
           // 자체 밀폐 뒷면: 챔버·바깥 어디에도 잇지 않음 (상자 압력에 안 밀리고, 뒤로 방사하지 않음)
           if (m.sealedRear && side !== frontSide)
             c.impedance(node, GND, sealedRearImpedance(d, air), `${con.id}:${side}.sealed`)
+          else if (loaded && side === frontSide) attachLoadedFront(con, m, node)
           else attachPistonFace(con, side, node, a, center)
         }
         drivers.push({ id: con.id, cone: coneVelocity, plus, minus })
@@ -614,9 +687,37 @@ export function buildSceneCircuit(
         }
         break
       }
-      case 'horn':
-        // TODO(혼 물리 작업): 혼 통로 = 목 (B면 챔버) ─ 혼 2포트 (src/sim/horn) ─ 입 (A면, 방사 또는 챔버)
-        throw new Error(`${con.id}: 혼 통로는 아직 계산하지 않습니다`)
+      case 'horn': {
+        // 혼 통로: B면 챔버 ─ 목 끝단 질량 (챔버 쪽 비플랜지 0.6133a) ─ 혼 2포트 ─ 입 (A면).
+        //   A면 바깥: 입 ─ 배플 피스톤 방사 (매립 입, 저주파 끝단 질량 포함) ─ GND.  A면 챔버: 입 ─ 끝단 질량 ─ 챔버.
+        const sB = con.sideB
+        if (sB.kind !== 'chamber') throw new Error(`${con.id}: 혼 통로의 목 (B면) 은 챔버여야 합니다`)
+        const spec = con.spec
+        const Mt = openEndMass(hornThroatArea(spec), false, air)
+        const horn = hornAbcd(spec, air, { wallLoss: options.hornWallLoss ?? false })
+        const abcd = (w: number): Abcd => cascadeAbcd(seriesAbcd(new Complex(0, w * Mt)), horn(w))
+        const t = c.twoPort(chamberNode(sB.chamberId), GND, nA, GND, abcd, `${con.id}.horn`)
+        const sA = con.sideA
+        if (sA.kind === 'chamber') {
+          c.inductor(nA, chamberNode(sA.chamberId), openEndMass(hornMouthArea(spec), false, air), `${con.id}:A.Mend`)
+        } else {
+          const branch = c.impedance(nA, GND, hornMouthImpedance(spec, true, air), `${con.id}:A.Zrad`)
+          const pose = mountPose(scene, con)
+          radiators.push({
+            connectorId: con.id,
+            kind: 'horn',
+            side: 'A',
+            branch,
+            position: pose.position,
+            baffle: baffleOf(scene, con, 'A'),
+            axis: axisOf(scene, con, 'A'),
+            aperture: hornMouthAperture(spec, pose.u, pose.v, air),
+          })
+        }
+        // 공기 속도는 가장 빠른 목 기준 (두 끝 모두 목 분기, 넓이 = 목) — 입 체적속도는 branch (B → A 양수)
+        ports.push({ id: con.id, branch: t.port2, ends: [t.port1, t.port1], area: hornThroatArea(spec) })
+        break
+      }
     }
   }
 
@@ -847,7 +948,7 @@ export function sceneField(sol: SceneSolution, point: Vec3, options: FieldOption
         const omega = space === 'halfSpace' ? 2 * Math.PI : 4 * Math.PI
         const ph = -k * (dist[j] - ref)
         const f = factors[j]
-        const D = pistonPattern(r.aperture.kind, f[0], f[1], k)
+        const D = aperturePattern(r.aperture, f[0], f[1], k)
         gr = (D * Math.cos(ph)) / (omega * dist[j])
         gi = (D * Math.sin(ph)) / (omega * dist[j])
       }

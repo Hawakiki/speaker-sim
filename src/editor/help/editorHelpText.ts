@@ -1350,6 +1350,27 @@ export const EDITOR_HELP = {
     effect: '현실성 감점은 없습니다. 값만 비쌉니다.',
     typical: '동결 처리 케이블처럼 실제로 팔지만 소리는 그대로입니다.',
   },
+  realismHornMouth: {
+    term: '혼 입 크기',
+    full: '차단 파장 대비 입 둘레 (Horn mouth size)',
+    plain: '혼 입 둘레가 혼이 내려가는 소리의 파장보다 짧으면 소리가 입에서 되돌아옵니다.',
+    effect: '되돌아온 소리 때문에 저음 쪽 응답이 출렁입니다. 입 둘레가 파장의 절반보다 짧으면 감점입니다.',
+    typical: '좋은 혼은 입 둘레가 차단 파장과 비슷하거나 깁니다. 접은 저음 혼은 입이 작은 편입니다.',
+  },
+  realismHornCompression: {
+    term: '압축비',
+    full: '진동판 면적 대 목 면적 비 (Compression ratio)',
+    plain: '진동판 면적을 혼 목(또는 출구) 면적으로 나눈 값입니다.',
+    effect: '값이 크면 좁은 목으로 공기가 너무 빨리 흘러 큰 소리에서 일그러집니다.',
+    typical: '압축 드라이버는 출구 기준 약 2~10 입니다. 15 를 넘는 제품은 거의 없습니다.',
+  },
+  realismHornMissing: {
+    term: '혼 없는 압축 드라이버',
+    full: '혼에 물리지 않은 압축 드라이버 (Compression driver without horn)',
+    plain: '압축 드라이버는 혼에 물려 쓰는 부품입니다. 혼이 없으면 작은 구멍처럼 소리를 냅니다.',
+    effect: '저음이 거의 나오지 않고 고음만 가늘게 납니다. 그렇게 쓰는 제품이 없어 감점이 큽니다.',
+    typical: '실제로는 정지향성 혼, 트랙트릭스 혼 같은 혼에 항상 붙여 씁니다.',
+  },
 
   // ---- 듣기 창 (src/editor/listen) ----
   listenOpen: {

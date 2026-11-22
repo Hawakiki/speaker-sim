@@ -1,10 +1,13 @@
-import type { DiaphragmRuleKind, GrilleRuleKind, RuleKind } from '../realism/types'
+import type { DiaphragmRuleKind, GrilleRuleKind, HornRuleKind, RuleKind } from '../realism/types'
 import type { EditorHelpKey } from './help/editorHelpText'
 
 /** 규칙 종류 → 에디터 설명 키 (폼 화면 설명과 같은 글) */
-export const EDITOR_RULE_HELP: Readonly<Record<RuleKind | DiaphragmRuleKind | GrilleRuleKind, EditorHelpKey>> = {
+export const EDITOR_RULE_HELP: Readonly<Record<RuleKind | DiaphragmRuleKind | GrilleRuleKind | HornRuleKind, EditorHelpKey>> = {
   grilleBlocked: 'realismGrilleBlocked',
   grilleNoEffect: 'realismGrilleNoEffect',
+  hornMouth: 'realismHornMouth',
+  hornCompression: 'realismHornCompression',
+  hornMissing: 'realismHornMissing',
   driverMass: 'realismDriverMass',
   driverFs: 'realismDriverFs',
   driverQms: 'realismDriverQms',

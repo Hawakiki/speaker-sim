@@ -3,7 +3,10 @@
  * 제품은 모두 가상. 치수 단위 m.
  */
 import { designHighPass, designLowPass, lPad, zobel } from '../sim/crossover'
-import type { DriverModel, SpeakerScene } from './types'
+import { portLengthForTuning } from '../sim/systems/vented'
+import { chamberVolume } from './geometry'
+import { DRIVER_HORN_PRESETS } from './hornPresets'
+import type { DriverHorn, DriverModel, SpeakerScene } from './types'
 
 const MDF = 0.018
 
@@ -260,6 +263,32 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     },
     sealedRear: true,
     material: { material: 'titanium', thickness: 30e-6 },
+  },
+  {
+    // 1" 출구 압축 드라이버, 1.75" (44 mm) 코일 + 티타늄 돔. 돔 유효 지름 ≈ 39 mm (코일 위 돔만, 서라운드 제외) → Sd 12 cm².
+    // Mms 0.5 g (Ti 돔 + 알루미늄 리본 코일, 1.75" 급 공개 데이터시트 0.4~0.7 g), Bl 6.0 T·m, Re 5.8 Ω 에서 역산:
+    //   Cms = 1/(ωs²·Mms) = 0.203 mm/N, Vas = ρc²Sd²Cms ≈ 0.041 L, Qes = ωs·Mms·Re/Bl² ≈ 0.25.
+    //   (Fs 500 Hz, Qms 3 은 1.75" 압축 드라이버 데이터시트의 흔한 값. 맨 배플 기준 효율 η₀ ≈ 2 % — 혼이 압축비로 끌어올림)
+    // 압축 챔버: 돔과 위상 플러그 사이 평균 틈 0.5 mm × Sd → Vc = 0.6 cm³ (고역 한계 c·S_e/(2π·Vc) ≈ 46 kHz, 고역 롤오프는
+    //   주로 질량: f ≈ (Bl²/Re + ρc·Sd²/S_e)/(2π·Mmd) ≈ 2.6 kHz 위로 −6 dB/oct — 압축 드라이버에 흔한 "CD 보정" 이 필요한 이유).
+    // 위상 플러그 + 출구 보어 평균 길이 25 mm. 압축비 Sd/S_e = 12/5.07 ≈ 2.4 (types.ts 정의: 출구 면적 기준).
+    id: 'cd175',
+    name: 'CD-175 압축 드라이버 1" (1.75" Ti)',
+    role: 'tweeter',
+    ts: { Re: 5.8, Le: 0.05e-3, Fs: 500, Qms: 3, Qes: 0.25, Vas: 4.139e-5, Sd: 12e-4, Xmax: 0.0005 },
+    geometry: {
+      frameDiameter: 0.12,
+      // 혼 목 플랜지에 볼트로 물림 → 배플 구멍은 출구 보어 정도
+      cutoutDiameter: 0.03,
+      depth: 0.07,
+      displacement: 0.5e-3,
+      acousticCenterDepth: 0.03,
+      diaphragm: 'dome',
+    },
+    // 돔 뒤 캐비티는 자석 덮개 안에 밀폐
+    sealedRear: true,
+    material: { material: 'titanium', thickness: 50e-6 },
+    compression: { exitDiameter: 0.0254, chamberVolume: 0.6e-6, phasePlugLength: 0.025 },
   },
 ]
 
@@ -626,10 +655,223 @@ export const HIDDEN_WOOFER_COAX: SpeakerScene = (() => {
   }
 })()
 
+// ---------------------------------------------------------------------------
+// 혼·웨이브가이드 예제
+// ---------------------------------------------------------------------------
+
+/** 혼 프리셋 하나 (id 로) */
+function hornPreset(id: string): DriverHorn {
+  const p = DRIVER_HORN_PRESETS.find((x) => x.id === id)
+  if (!p) throw new Error(`unknown horn preset ${id}`)
+  return p.horn
+}
+
+/**
+ * 15" + 압축 드라이버 정지향성 혼 스튜디오 모니터 (액티브 2채널) 설계값.
+ * 구조: 바깥 0.5 × 0.8 × 0.45 m 벤트 (순부피 ≈ 138 L, 100 mm 포트, fb 35 Hz — portLengthForTuning),
+ *   WF-380 15" 아래, CD-175 + 정지향성 혼 (cdHorn 프리셋: 입 320 × 180 mm, 90° × 50°, 매립) 위.
+ * DSP (아날로그 원형, 1/12 oct 격자에서 100 Hz–15 kHz 폭 + RMS 를 패턴 탐색으로 줄인 뒤 반올림):
+ *   우퍼: LR4 LP 1.25 kHz + 1.3 kHz +6.5 dB Q 0.72 (15" 의 교차 아래 처짐: Le·브레이크업·혼 축에서 21° 벗어남 보정),
+ *     지연 0.34 ms (진동판 → 혼 목 → 입 경로 ≈ 0.2 m 만큼 HF 가 늦어 우퍼를 늦춤)
+ *   HF: LR4 HP 1.25 kHz + 고역 셸프 7 kHz +8.5 dB (압축 드라이버 질량 롤오프 보정 — "CD 보정") + 2.3 kHz −2.5 dB Q 1.5, −14 dB
+ *     (압축 드라이버 + 혼 감도 ≈ 112 dB 를 우퍼 ≈ 95 dB 에 맞춤)
+ * 결과 (halfSpace, 혼 축 1 m, scene/horn.test 가 고정): 100 Hz–15 kHz 최대−최소 ≈ 1.5 dB.
+ */
+export const HORN_MONITOR_DESIGN = {
+  portDiameter: 0.1,
+  fb: 35,
+  woofer: [
+    { kind: 'lowpass', alignment: 'linkwitz-riley', order: 4, freq: 1250 },
+    { kind: 'peak', freq: 1300, gainDb: 6.5, q: 0.72 },
+  ],
+  wooferDelay: 0.34e-3,
+  hf: [
+    { kind: 'highpass', alignment: 'linkwitz-riley', order: 4, freq: 1250 },
+    { kind: 'highshelf', freq: 7000, gainDb: 8.5, q: 0.7 },
+    { kind: 'peak', freq: 2300, gainDb: -2.5, q: 1.5 },
+  ],
+  hfGainDb: -14,
+} as const
+
+const HM_BOX = { width: 0.5, height: 0.8, depth: 0.45 } as const
+
+/** 15" 우퍼 + 압축 드라이버 + 정지향성 혼 2웨이 (스튜디오 혼 모니터 계열, 설계는 HORN_MONITOR_DESIGN) */
+export const HORN_MONITOR: SpeakerScene = (() => {
+  const D = HORN_MONITOR_DESIGN
+  const base: SpeakerScene = {
+    version: 1,
+    name: '15" 혼 스튜디오 모니터 (액티브)',
+    enclosures: [
+      {
+        id: 'box',
+        name: '본체',
+        size: [HM_BOX.width, HM_BOX.height, HM_BOX.depth],
+        position: [0, HM_BOX.height / 2, 0],
+        yawDeg: 0,
+        wall: MDF,
+        dividers: [],
+      },
+    ],
+    chambers: [{ id: 'main', enclosureId: 'box', cell: 0, fill: { material: 'polyester', packingDensity: 10, fraction: 0.3 } }],
+    connectors: [
+      {
+        id: 'woofer',
+        name: '우퍼',
+        kind: 'driver',
+        modelId: 'wf380',
+        mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0, -0.12] },
+        sideA: { kind: 'outside' },
+        sideB: { kind: 'chamber', chamberId: 'main' },
+        reversed: false,
+        terminals: { plus: 'w+', minus: 'gnd' },
+      },
+      {
+        id: 'hf',
+        name: '혼 (압축 드라이버)',
+        kind: 'driver',
+        modelId: 'cd175',
+        mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0, 0.27] },
+        sideA: { kind: 'outside' },
+        sideB: { kind: 'chamber', chamberId: 'main' },
+        reversed: false,
+        terminals: { plus: 'h+', minus: 'gnd' },
+        horn: hornPreset('cdHorn'),
+      },
+      {
+        id: 'port',
+        name: '포트',
+        kind: 'port',
+        mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [-0.17, -0.33] },
+        sideA: { kind: 'outside' },
+        sideB: { kind: 'chamber', chamberId: 'main' },
+        crossSection: { shape: 'round', diameter: D.portDiameter },
+        // 길이는 아래에서 순부피로 계산
+        length: 0.05,
+      },
+    ],
+    network: {
+      ampNode: 'amp',
+      parts: [],
+      channels: [
+        { id: 'chW', name: '우퍼', node: 'w+', dsp: D.woofer, gainDb: 0, delay: D.wooferDelay, invert: false },
+        { id: 'chH', name: '혼', node: 'h+', dsp: D.hf, gainDb: D.hfGainDb, delay: 0, invert: false },
+      ],
+    },
+    drive: IDEAL_DRIVE,
+    // 혼 축 위 1 m (앞면에서)
+    listening: { position: [0, HM_BOX.height / 2 + 0.27, HM_BOX.depth / 2 + 1] },
+    driverModels: [model('wf380'), model('cd175')],
+  }
+  // 포트 길이 = fb 를 주는 길이 (포트 관 부피는 길이에 따라 순부피를 바꾸므로 두 번 고정점 반복)
+  let s = base
+  for (let i = 0; i < 3; i++) {
+    const L = portLengthForTuning(D.fb, chamberVolume(s, 'main'), { shape: 'round', diameter: D.portDiameter })
+    s = { ...s, connectors: s.connectors.map((c) => (c.kind === 'port' ? { ...c, length: Math.round(L * 1000) / 1000 } : c)) }
+  }
+  return s
+})()
+
+/**
+ * 6.5" + 돔 트위터 OS 웨이브가이드 2웨이, 1 kHz 교차 (웨이브가이드 북쉘프 계열) 설계값.
+ * 구조: 바깥 0.23 × 0.38 × 0.28 m 밀폐 (흡음재 절반), PB-165 아래, TW-25 + OS 웨이브가이드 (waveguideOS 프리셋: 입 180 mm,
+ *   깊이 45 mm, 90°, 매립) 위. 웨이브가이드가 1–3 kHz 에서 트위터 축상 출력을 +3~5 dB 올리고 지향성을 우퍼와 맞춰
+ *   맨 돔으로는 무리인 1 kHz 교차를 가능하게 한다 (돔 편심이 같은 SPL 에서 줄어듦).
+ * 수동망 (1/12 oct 격자에서 200 Hz–15 kHz 폭 + RMS 를 음향 교차 1 kHz ± 0.1 oct 조건으로 패턴 탐색, 반올림):
+ *   우퍼: Linkwitz-Riley 2차 LP 1.22 kHz (R = Re) + Zobel. 전기 차단이 음향 교차보다 높은 건 우퍼 자체 롤오프 (Le, 배플 위치) 몫
+ *   트위터: Butterworth 3차 HP 810 Hz (C–L–C, R = Re) + L-pad 11.5 dB (웨이브가이드 트위터 ≈ 100 dB vs 우퍼 ≈ 88 dB)
+ *   (2차 트위터 하이패스는 같은 탐색에서 폭 3.6 dB 로 나빴다 — 돔 Fs 650 Hz 근처라 3차로 돔 편심과 공진을 눌러야 함)
+ * 결과 (halfSpace, 트위터 축 1 m, scene/horn.test 가 고정): 200 Hz–15 kHz 최대−최소 ≈ 3.2 dB (웨이브가이드가 4–8 kHz 를
+ *   +2 dB 올린 혹 — 수동 2차/3차로는 안 누름), 음향 교차 ≈ 1.0 kHz.
+ */
+export const WAVEGUIDE_TWO_WAY_DESIGN = {
+  woofer: { alignment: 'linkwitz-riley', order: 2, fc: 1220 },
+  tweeter: { alignment: 'butterworth', order: 3, fc: 810, lpadDb: 11.5 },
+} as const
+
+const WG_BOX = { width: 0.23, height: 0.38, depth: 0.28 } as const
+
+/** WAVEGUIDE_TWO_WAY_DESIGN → 소자 (노드: 우퍼 w+, Zobel wz, 트위터 하이패스 t0·t1, L-pad 뒤 t+) */
+function waveguideNetwork(): SpeakerScene['network'] {
+  const w = model('pb165').ts
+  const t = model('tw25').ts
+  const W = WAVEGUIDE_TWO_WAY_DESIGN.woofer
+  const T = WAVEGUIDE_TWO_WAY_DESIGN.tweeter
+  const lp = designLowPass(W.alignment, W.order, W.fc, w.Re).elements // [직렬 L, 병렬 C]
+  const hp = designHighPass(T.alignment, T.order, T.fc, t.Re).elements // [직렬 C, 병렬 L, 직렬 C]
+  const z = zobel(w.Re, w.Le, 1)
+  const pad = lPad(T.lpadDb, t.Re)
+  return {
+    ampNode: 'amp',
+    parts: [
+      { id: 'L1', kind: 'L', a: 'amp', b: 'w+', henries: lp[0].value, dcr: XO_DCR_PER_HENRY * lp[0].value },
+      { id: 'C1', kind: 'C', a: 'w+', b: 'gnd', farads: lp[1].value, esr: XO_CAP_ESR },
+      { id: 'Rz', kind: 'R', a: 'w+', b: 'wz', ohms: z.R },
+      { id: 'Cz', kind: 'C', a: 'wz', b: 'gnd', farads: z.C, esr: XO_CAP_ESR },
+      { id: 'C2', kind: 'C', a: 'amp', b: 't0', farads: hp[0].value, esr: XO_CAP_ESR },
+      { id: 'L2', kind: 'L', a: 't0', b: 'gnd', henries: hp[1].value, dcr: XO_DCR_PER_HENRY * hp[1].value },
+      { id: 'C3', kind: 'C', a: 't0', b: 't1', farads: hp[2].value, esr: XO_CAP_ESR },
+      { id: 'Rs', kind: 'R', a: 't1', b: 't+', ohms: pad.series },
+      { id: 'Rp', kind: 'R', a: 't+', b: 'gnd', ohms: pad.parallel },
+    ],
+  }
+}
+
+/** 6.5" + 돔 트위터 OS 웨이브가이드, 1 kHz 교차 (설계는 WAVEGUIDE_TWO_WAY_DESIGN) */
+export const WAVEGUIDE_TWO_WAY: SpeakerScene = {
+  version: 1,
+  name: '웨이브가이드 2웨이 북쉘프 (1 kHz 교차)',
+  enclosures: [
+    {
+      id: 'box',
+      name: '본체',
+      size: [WG_BOX.width, WG_BOX.height, WG_BOX.depth],
+      position: [0, WG_BOX.height / 2, 0],
+      yawDeg: 0,
+      wall: MDF,
+      dividers: [],
+    },
+  ],
+  chambers: [{ id: 'main', enclosureId: 'box', cell: 0, fill: { material: 'polyester', packingDensity: 10, fraction: 0.5 } }],
+  connectors: [
+    {
+      id: 'woofer',
+      name: '우퍼',
+      kind: 'driver',
+      modelId: 'pb165',
+      mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0, -0.085] },
+      sideA: { kind: 'outside' },
+      sideB: { kind: 'chamber', chamberId: 'main' },
+      reversed: false,
+      terminals: { plus: 'w+', minus: 'gnd' },
+    },
+    {
+      id: 'tweeter',
+      name: '트위터 (웨이브가이드)',
+      kind: 'driver',
+      modelId: 'tw25',
+      mount: { kind: 'face', enclosureId: 'box', face: '+z', uv: [0, 0.095] },
+      sideA: { kind: 'outside' },
+      sideB: { kind: 'chamber', chamberId: 'main' },
+      reversed: false,
+      terminals: { plus: 't+', minus: 'gnd' },
+      horn: hornPreset('waveguideOS'),
+    },
+  ],
+  network: waveguideNetwork(),
+  drive: IDEAL_DRIVE,
+  // 트위터 (웨이브가이드 입) 축 위 1 m
+  listening: { position: [0, WG_BOX.height / 2 + 0.095, WG_BOX.depth / 2 + 1] },
+  driverModels: [model('pb165'), model('tw25')],
+}
+
+/** 혼 예제 (EXAMPLE_SCENES 끝에도 들어간다 — 에디터 예제 목록에서 바로 불러 볼 수 있게) */
+export const HORN_EXAMPLE_SCENES: readonly SpeakerScene[] = [HORN_MONITOR, WAVEGUIDE_TWO_WAY]
+
 export const EXAMPLE_SCENES: readonly SpeakerScene[] = [
   TWO_WAY_SEALED,
   ISOBARIC_TUNNEL_SUB,
   BANDPASS_4TH,
   DOWNFIRING_SUB,
   HIDDEN_WOOFER_COAX,
+  ...HORN_EXAMPLE_SCENES,
 ]

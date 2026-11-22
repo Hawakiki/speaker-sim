@@ -1,6 +1,7 @@
 import { STANDARD_AIR, type Air } from '../sim/air'
 import { FIBERS } from '../sim/boxFill'
 import { conductorRadius } from '../sim/cable'
+import { hornCutoffFrequency, hornThroatArea } from '../sim/horn'
 import { breakupGain, breakupPeak, DIAPHRAGM_MATERIALS, diaphragmMass, twoMassFor } from '../sim/materials'
 import { pistonAirMassMechanical } from '../sim/radiation'
 import { portArea, portEndCorrection, portEquivalentRadius } from '../sim/systems/vented'
@@ -21,7 +22,11 @@ import type {
   DiaphragmTarget,
   Finding,
   Grade,
+  HornFinding,
+  HornRuleKind,
+  HornTarget,
   MountAxis,
+  RealismHornInput,
   RealismDiaphragm,
   RealismInput,
   RealismInputWithDiaphragm,
@@ -1008,6 +1013,86 @@ export function evaluateRealism(input: RealismInput, air: Air = STANDARD_AIR): R
   ].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
   const score = realismScore(findings)
   return { score, grade: realismGrade(score, findings), findings }
+}
+
+/**
+ * 혼 판정 (에디터용, 따로 평가해 합친다 — diaphragmFindings 와 같은 방식). 규칙 숫자는 RULES.horn.
+ *   입 크기: 입 둘레 / λ_c (λ_c = c/f_c, f_c = 같은 목·입·길이 지수 혼의 차단) — < 1 info, < 0.5 minor
+ *   압축비: Sd / 목 면적 (압축 드라이버는 Sd / 출구 면적) — > 10 minor, > 15 major
+ *   압축 드라이버를 혼 없이 씀: major
+ */
+export function hornFindings(input: RealismHornInput, air: Air = STANDARD_AIR): HornFinding[] {
+  const out: HornFinding[] = []
+  const R = RULES.horn
+  const h = input.horn
+  if (input.compression && !h) {
+    out.push(
+      finding<HornRuleKind, HornTarget>({
+        id: 'horn.missing',
+        rule: 'hornMissing',
+        target: 'driver.compression',
+        severity: 'major',
+        value: input.compression.exitDiameter * 1000,
+        unit: 'mm',
+        message: `압축 드라이버를 혼 없이 썼습니다. ${fmt(input.compression.exitDiameter * 1000)} mm 출구가 작은 구멍처럼 소리를 내서 저음이 거의 나오지 않습니다. 혼에 물려 쓰는 부품입니다.`,
+        detail: '압축 드라이버 = 진동판 앞 좁은 챔버 → 위상 플러그 → 작은 출구. 혼이 출구의 큰 공기 저항을 바깥 공기에 맞춰 준다',
+      }),
+    )
+  }
+  if (h) {
+    let fc = 0
+    let throat = 0
+    try {
+      fc = hornCutoffFrequency(h, air)
+      throat = hornThroatArea(h)
+    } catch {
+      return out
+    }
+    const round = h.mouthWidth === h.mouthHeight
+    const perimeter = round ? Math.PI * h.mouthWidth : 2 * (h.mouthWidth + h.mouthHeight)
+    if (fc > 0) {
+      const ratio = (perimeter * fc) / air.c
+      const sev: Severity | null = ratio < R.mouth.minor ? 'minor' : ratio < R.mouth.info ? 'info' : null
+      if (sev)
+        out.push(
+          finding<HornRuleKind, HornTarget>({
+            id: 'horn.mouth.small',
+            rule: 'hornMouth',
+            target: 'horn.mouth',
+            inputs: ['horn.mouth', 'horn.length', 'horn.throat'],
+            severity: sev,
+            value: ratio,
+            unit: '',
+            message:
+              sev === 'minor'
+                ? `입이 혼이 내려가는 주파수 (${hzText(fc)}) 에 비해 아주 작습니다. 소리가 입에서 되돌아와 응답이 크게 출렁입니다. 입을 키우거나 혼을 줄이세요.`
+                : `입이 혼이 내려가는 주파수 (${hzText(fc)}) 에 비해 조금 작습니다. 차단 근처에서 응답이 약간 출렁입니다.`,
+            detail: `입 둘레 ${fmt(perimeter * 1000)} mm / 차단 파장 c/f_c = ${fmt((air.c / fc) * 1000)} mm = ${fmt(ratio)} (Keele: ≥ 1 이면 입 반사가 작음). f_c = c·ln(S_입/S_목)/(4π·L)`,
+          }),
+        )
+    }
+    const exit = input.compression ? (Math.PI * input.compression.exitDiameter ** 2) / 4 : throat
+    if (input.Sd !== undefined && input.Sd > 0 && exit > 0) {
+      const cr = input.Sd / exit
+      const sev: Severity | null = cr > R.compression.major ? 'major' : cr > R.compression.minor ? 'minor' : null
+      if (sev)
+        out.push(
+          finding<HornRuleKind, HornTarget>({
+            id: 'horn.compression.high',
+            rule: 'hornCompression',
+            target: 'horn.throat',
+            inputs: ['horn.throat', 'driver.Sd', 'driver.compression'],
+            severity: sev,
+            value: cr,
+            unit: ':1',
+            typicalRange: [1, R.compression.minor],
+            message: `진동판이 ${input.compression ? '출구' : '목'}보다 ${fmt(cr)} 배 넓습니다. 좁은 곳으로 공기가 너무 빨리 흘러 큰 소리에서 일그러집니다.`,
+            detail: `압축비 = Sd / ${input.compression ? '출구' : '목'} 면적 = ${fmt(input.Sd * 1e4)} cm² / ${fmt(exit * 1e4)} cm². 흔한 압축 드라이버 (출구 기준) ≈ 2~10`,
+          }),
+        )
+    }
+  }
+  return out.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
 }
 
 /** 공통 평가 + 진동판 재질 판정을 합친 보고서 (에디터용). 점수·등급은 합친 발견으로 다시 계산 */

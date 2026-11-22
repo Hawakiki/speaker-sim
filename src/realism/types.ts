@@ -1,5 +1,6 @@
 import type { BoxFill } from '../sim/boxFill'
 import type { CableSpec } from '../sim/cable'
+import type { CompressionShape, HornShape } from '../sim/horn'
 import type { DiaphragmMaterialId, DiaphragmShape } from '../sim/materials'
 import type { PortGeometry } from '../sim/systems/vented'
 
@@ -210,8 +211,26 @@ export type DiaphragmFinding = Finding<DiaphragmRuleKind, DiaphragmTarget>
 export type GrilleRuleKind = 'grilleBlocked' | 'grilleNoEffect'
 export type GrilleTarget = 'grille.material' | 'grille.thickness'
 export type GrilleFinding = Finding<GrilleRuleKind, GrilleTarget>
-/** 공통 규칙 + 진동판 규칙 + 그릴 규칙 */
-export type AnyFinding = Finding | DiaphragmFinding | GrilleFinding
+/**
+ * 혼 규칙 — 에디터 전용 (판정은 evaluate.hornFindings, 숫자는 RULES.horn).
+ *   hornMouth: 입 둘레 ≪ 차단 파장 (입 반사 요동), hornCompression: 압축비 극단, hornMissing: 압축 드라이버를 혼 없이 씀
+ */
+export type HornRuleKind = 'hornMouth' | 'hornCompression' | 'hornMissing'
+export type HornTarget = 'horn.mouth' | 'horn.length' | 'horn.throat' | 'driver.Sd' | 'driver.compression'
+export type HornFinding = Finding<HornRuleKind, HornTarget>
+
+/** 혼 판정 입력 (SI). 모양은 sim/horn HornShape 와 같음 (scene HornSpec 을 그대로 넣을 수 있다) */
+export interface RealismHornInput {
+  /** 혼 (드라이버 앞 혼 또는 혼 통로). 없으면 혼 없음 */
+  readonly horn?: HornShape
+  /** 드라이버 앞 혼이면 진동판 면적 [m²] (압축비) */
+  readonly Sd?: number
+  /** 압축 드라이버 앞부분 (있으면 압축비 = Sd / 출구 면적, 혼이 없으면 hornMissing) */
+  readonly compression?: CompressionShape
+}
+
+/** 공통 규칙 + 진동판 규칙 + 그릴 규칙 + 혼 규칙 */
+export type AnyFinding = Finding | DiaphragmFinding | GrilleFinding | HornFinding
 
 /** 진동판 판정 입력: 공통 입력 + 재질 (driver 와 같이 줘야 함 — Sd·Mms 는 driver 의 T/S) */
 export interface RealismInputWithDiaphragm extends RealismInput {

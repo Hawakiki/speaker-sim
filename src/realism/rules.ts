@@ -251,6 +251,20 @@ export const RULES = {
    *     소리를 얼마나 줄이는지는 응답 그래프·정면 손실 읽기값이 숫자로 보여 준다 (현실성 ≠ 좋은 소리).
    */
   grille: { blockedAtHz: 1000, blockedDb: 6, blockedMaterials: ['solidWood', 'glass'], noEffect: ['goldMesh'] },
+
+  /**
+   * 혼.
+   *   mouth: 입 둘레 / 차단 파장 λ_c (= c/f_c, f_c = 등가 지수 혼 차단 sim/horn.hornCutoffFrequency).
+   *     Keele (1973, "Optimum horn mouth size", AES 46th) 의 경험칙: 입 둘레 ≥ λ_c 면 입 반사가 작아 응답이 매끈.
+   *     < 1 info (조금 요동), < 0.5 minor (입이 작아 입 반사로 응답이 크게 출렁 — 접힌 저음 혼·백로드 혼에 흔함).
+   *   compression: 압축비 = Sd / 목 (압축 드라이버는 출구) 면적. 1"·2" 출구 압축 드라이버는 출구 기준 ≈ 2~10 —
+   *     > 10 minor (드묾), > 15 major (출구로 공기가 너무 빨라 비선형 왜곡·위상 플러그 설계가 성립하기 어려움).
+   *   missing: 압축 드라이버를 혼 없이 쓰면 major (작은 출구가 배플 구멍처럼 방사 — 그렇게 쓰는 제품이 없다).
+   */
+  horn: {
+    mouth: { info: 1, minor: 0.5 },
+    compression: { minor: 10, major: 15 },
+  },
 } as const
 
 /**
