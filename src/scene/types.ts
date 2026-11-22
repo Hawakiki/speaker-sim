@@ -235,6 +235,73 @@ export interface DriverModel {
   readonly material?: DiaphragmSpec
   /** 동축 유닛: 같은 장착점·같은 축에 고역 유닛(HF)이 하나 더 있음. 위 ts/geometry 는 저역 유닛(LF) */
   readonly coaxial?: CoaxialSection
+  /**
+   * 압축 드라이버 (진동판 앞 좁은 압축 챔버 → 위상 플러그 → 작은 출구). 혼에 물려 쓰는 유닛
+   * (DriverConnector.horn 없이 쓰면 출구 구멍만 배플에 뚫린 셈). 압축비 = Sd / 출구 면적.
+   */
+  readonly compression?: CompressionSection
+}
+
+/** 압축 드라이버의 앞부분 */
+export interface CompressionSection {
+  /** 출구 (= 혼 목) 지름 [m] (1" = 0.0254, 1.4", 2") */
+  readonly exitDiameter: number
+  /** 진동판 앞 압축 챔버 부피 [m³] (위상 플러그 앞 얇은 틈) */
+  readonly chamberVolume: number
+  /** 위상 플러그 통로 평균 길이 [m] (진동판 → 출구) */
+  readonly phasePlugLength: number
+}
+
+// ---------------------------------------------------------------------------
+// 혼·웨이브가이드
+// ---------------------------------------------------------------------------
+
+/**
+ * 혼 벽 모양 (목 → 입 단면적 S(x) 변화). 물리는 src/sim/horn (Webster 혼 방정식).
+ *   conical: 원뿔 (S ∝ x²)
+ *   exponential: 지수 S = S_t·e^{m·x} (차단 f_c = c·m/(4π))
+ *   hyperbolic: Salmon 쌍곡-지수 S = S_t·(cosh(x/x₀) + T·sinh(x/x₀))², T = hyperbolicT (0–1, 1 이면 지수)
+ *   tractrix: 트랙트릭스 (구면 파면, 입에서 벽이 축과 90°)
+ *   oblateSpheroidal: 납작 회전타원 웨이브가이드 (목에서 벽 기울기 0 으로 매끈하게 시작 — 돔 트위터 웨이브가이드)
+ *   constantDirectivity: 정지향성 혼 (목 근처 지수 + 입 쪽 곧은 벽 = 덮는 각 유지, 주로 사각 입)
+ *   spherical: 구면파 혼 (큰 둥근 입이 바깥으로 말림 — 돌출형 대형 미드 혼)
+ */
+export type HornProfile =
+  | 'conical'
+  | 'exponential'
+  | 'hyperbolic'
+  | 'tractrix'
+  | 'oblateSpheroidal'
+  | 'constantDirectivity'
+  | 'spherical'
+
+export interface HornSpec {
+  readonly profile: HornProfile
+  /** 목 지름 [m] (드라이버 쪽). 드라이버 앞 혼이면 진동판 (또는 압축 드라이버 출구) 크기와 맞춘다 */
+  readonly throatDiameter: number
+  /** 입 크기 [m]: 가로 (장착면 u) × 세로 (v). 둥근 입이면 같게 */
+  readonly mouthWidth: number
+  readonly mouthHeight: number
+  /** 목 → 입 경로 길이 [m] (접은 혼은 펼친 길이) */
+  readonly length: number
+  /** hyperbolic 의 T (기본 0.7). 다른 형상은 무시 */
+  readonly hyperbolicT?: number
+  /** 설계 덮는 각 [°] 가로·세로 (constantDirectivity·conical·oblateSpheroidal). 없으면 입 크기·길이에서 계산 */
+  readonly coverage?: readonly [number, number]
+  /** 접음: 경로는 length 그대로, 외형만 상자 안에 접어 넣음 (접힘 모서리의 고역 반사는 모델 밖) */
+  readonly folded?: boolean
+}
+
+/**
+ * 드라이버 앞 혼·웨이브가이드 (앞면 로딩). 혼 축 = 장착 법선, 축 위치 = 장착 uv.
+ * protrusion = 혼 길이 중 장착면 바깥으로 튀어나온 길이 [m]:
+ *   0 = 입이 장착면과 같은 높이, 혼 몸통과 드라이버는 상자 안으로 들어감 (웨이브가이드·매립 혼)
+ *   length = 혼 전체가 상자 밖에 나와 있고 목이 장착면 (돌출형 혼)
+ * 상자 안에 든 몸통 부피는 B면 챔버에서 뺀다.
+ */
+export interface DriverHorn {
+  readonly spec: HornSpec
+  readonly protrusion: number
 }
 
 /**
@@ -275,6 +342,17 @@ export interface DriverConnector extends ConnectorBase {
   readonly terminals: { readonly plus: string; readonly minus: string }
   /** 동축 유닛의 HF 단자 노드. 모델에 coaxial 이 있으면 필수, 없으면 넣지 않음 */
   readonly hfTerminals?: { readonly plus: string; readonly minus: string }
+  /** 진동판 앞 혼·웨이브가이드 (없으면 맨 배플). 동축 유닛에는 붙이지 않는다 */
+  readonly horn?: DriverHorn
+}
+
+/**
+ * 상자 속 혼 통로 (백로드 혼, 나팔 포트, 접힌 저음 혼): 목 = B면 쪽 (챔버), 입 = A면 쪽 (보통 바깥).
+ * 장착 uv = 입 중심. 몸통은 장착 법선 반대로 상자 안에 (folded 면 접어서) 든다 — 포트와 같은 규약.
+ */
+export interface HornConnector extends ConnectorBase {
+  readonly kind: 'horn'
+  readonly spec: HornSpec
 }
 
 export interface PortConnector extends ConnectorBase {
@@ -301,7 +379,7 @@ export interface PassiveRadiatorConnector extends ConnectorBase {
   readonly frameDiameter: number
 }
 
-export type Connector = DriverConnector | PortConnector | PassiveRadiatorConnector
+export type Connector = DriverConnector | PortConnector | PassiveRadiatorConnector | HornConnector
 
 // ---------------------------------------------------------------------------
 // 전기

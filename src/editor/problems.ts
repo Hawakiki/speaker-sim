@@ -41,6 +41,7 @@ export interface GrilleWarning {
 function apertureRadius(scene: SpeakerScene, c: Connector): number {
   if (c.kind === 'pr') return Math.sqrt(c.Sd / Math.PI)
   if (c.kind === 'port') return c.crossSection.shape === 'round' ? c.crossSection.diameter / 2 : Math.hypot(c.crossSection.width, c.crossSection.height) / 2
+  if (c.kind === 'horn') return Math.hypot(c.spec.mouthWidth, c.spec.mouthHeight) / 2
   const m = scene.driverModels.find((x) => x.id === c.modelId)
   return m ? Math.sqrt(m.ts.Sd / Math.PI) : 0
 }
