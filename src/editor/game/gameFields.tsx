@@ -2,6 +2,7 @@
  * 게임 창 공용 조각: 설명창 붙은 동작 버튼, 가격 칸, 점수 막대, 별점.
  */
 import { useId, useState, type ReactNode } from 'react'
+import { GRADE_TEXT, gradeOf, type Grade, type GradeCut } from '../../game'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
 import { parseWon } from './sheetOps'
@@ -95,10 +96,13 @@ export function PriceField(p: { readonly value: number; readonly onCommit: (won:
   )
 }
 
-/** 0–100 점수 막대 (숫자도 같이 — 색·길이만으로 전하지 않음) */
-export function ScoreBar(p: { readonly label: string; readonly value: number; readonly help: EditorHelpKey; readonly note?: string }) {
+const GRADE_CLASS: Readonly<Record<Grade, string>> = { good: 'high', fair: 'mid', low: 'low' }
+
+/** 0–100 점수 막대 (숫자도 같이 — 색·길이만으로 전하지 않음). cut = 등급 경계 (기본 80·50, 성능은 SPEC_GRADE) */
+export function ScoreBar(p: { readonly label: string; readonly value: number; readonly help: EditorHelpKey; readonly note?: string; readonly cut?: GradeCut }) {
   const v = Math.max(0, Math.min(100, p.value))
-  const grade = v >= 80 ? '좋음' : v >= 50 ? '보통' : '낮음'
+  const g = gradeOf(v, p.cut)
+  const grade = GRADE_TEXT[g]
   return (
     <EditorHelpTip topic={p.help}>
       {(h) => (
@@ -108,7 +112,7 @@ export function ScoreBar(p: { readonly label: string; readonly value: number; re
             {h.button}
           </span>
           <span
-            className={`gm-score-bar gm-score-${v >= 80 ? 'high' : v >= 50 ? 'mid' : 'low'}`}
+            className={`gm-score-bar gm-score-${GRADE_CLASS[g]}`}
             role="meter"
             aria-label={p.label}
             aria-valuemin={0}
