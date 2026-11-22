@@ -43,6 +43,7 @@ import { ResponseDetail, ResponsePanel } from './response/ResponsePanel'
 import { createResponseStore } from './response/responseStore'
 import { FloatingWindow } from './panels/FloatingWindow'
 import { DirectivityWindow } from './directivity/DirectivityWindow'
+import { DistortionWindow } from './distortion/DistortionWindow'
 import { ListenWindow } from './listen/ListenWindow'
 import { presetRect, type Rect } from './panels/windowRect'
 import { EditorViewport, type CameraViewName } from './viewport/EditorViewport'
@@ -53,7 +54,7 @@ type Status = { readonly text: string; readonly error: boolean } | null
 
 interface DetailWindow {
   readonly id: number
-  readonly kind: 'response' | 'crossover' | 'directivity' | 'room' | 'listen'
+  readonly kind: 'response' | 'crossover' | 'directivity' | 'room' | 'listen' | 'distortion'
   readonly opener: HTMLElement | null
   readonly z: number
   readonly rect: Rect
@@ -65,6 +66,7 @@ const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
   directivity: '지향성 (스피노라마)',
   room: '방 자세히',
   listen: '듣기',
+  distortion: '왜곡 (큰 신호)',
 }
 
 /** 공간 모드 기억 (장면 데이터가 아닌 계산 옵션) */
@@ -706,6 +708,7 @@ export default function Editor() {
           store={respStore}
           onOpenDetail={(el) => openWindow('response', el)}
           onOpenDirectivity={(el) => openWindow('directivity', el)}
+          onOpenDistortion={(el) => openWindow('distortion', el)}
           onOpenListen={(el) => openWindow('listen', el)}
         />
       </aside>
@@ -737,6 +740,8 @@ export default function Editor() {
             <RoomDetail store={respStore} hasRoom={scene.room !== undefined} space={space} onSpace={setSpace} />
           ) : w.kind === 'directivity' ? (
             <DirectivityWindow scene={scene} draft={draftStore} />
+          ) : w.kind === 'distortion' ? (
+            <DistortionWindow scene={scene} space={space} />
           ) : w.kind === 'listen' ? (
             <ListenWindow scene={scene} space={space} />
           ) : (

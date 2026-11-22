@@ -183,7 +183,7 @@ export interface ImdResult {
   readonly watts: number
   readonly f1: number
   readonly f2: number
-  /** 스펙트럼 f₂ ± 4f₁ (Δf = f₁/2 칸) [dB SPL] */
+  /** 옆띠 f₂ + k·f₁ (k = −4…4) 의 주파수와 음압 [dB SPL] */
   readonly freqs: Float64Array
   readonly spectrum: Float64Array
   /** 같은 측정, 도플러 끔 */
@@ -299,10 +299,9 @@ export function measureImd(scene: SpeakerScene, watts: number, f1: number, f2req
     const t = n / fs
     x[n] = env * (A1 * Math.sin(2 * Math.PI * f1 * t) + A2 * Math.sin(2 * Math.PI * f2 * t))
   }
-  // 스펙트럼 칸: f₂ − 4f₁ … f₂ + 4f₁ 의 Δf 배수 + f₁
-  const lo = Math.max(1, Math.round((f2 - 4 * f1) / df))
-  const hi = Math.round((f2 + 4 * f1) / df)
-  const freqs = new Float64Array(hi - lo + 1).map((_, i) => (lo + i) * df)
+  // 옆띠 f₂ + k·f₁ (k = −4…4, 양수 주파수만) + f₁. 사이 칸은 정수 주기 Hann 창이라 0 에 가까워 그리지 않는다
+  const ks = [-4, -3, -2, -1, 0, 1, 2, 3, 4].filter((k) => f2 + k * f1 > 0)
+  const freqs = Float64Array.from(ks, (k) => f2 + k * f1)
   const all = new Float64Array([...freqs, f1])
   const run = (doppler: boolean) => {
     const se = createSceneEngine(scene, { fs, thermal: false, doppler })
@@ -324,7 +323,7 @@ export function measureImd(scene: SpeakerScene, watts: number, f1: number, f2req
   }
   const on = run(true)
   const off = run(false)
-  const at = (pa: number[], f: number) => pa[Math.round(f / df) - lo]
+  const at = (pa: number[], f: number) => pa[ks.indexOf(Math.round((f - f2) / f1))]
   const dd = (pa: number[]) => {
     const p2 = at(pa, f2)
     return {
@@ -343,7 +342,7 @@ export function measureImd(scene: SpeakerScene, watts: number, f1: number, f2req
   // 도플러 예측: f₂ 를 가장 크게 내는 방사체 (보정 K·U_red 크기) 의 움직임
   let doppler: ImdResult['doppler'] = null
   {
-    const i2 = Math.round(f2 / df) - lo
+    const i2 = ks.indexOf(0)
     let best = -1
     let jb = -1
     on.se.radiators.forEach((_r, j) => {
