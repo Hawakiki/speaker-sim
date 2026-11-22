@@ -179,6 +179,37 @@ export const DRIVER_LIBRARY: readonly DriverModel[] = [
     },
   },
   {
+    // 동축 5.25" 우퍼 + 1" 돔 (돔이 우퍼 극 안, 콘이 돔의 웨이브가이드 — Uni-Q 류). CX-110 과 달리 LF 뒤가 상자로 열림
+    //   → 상자·포트로 저음을 낸다 (10 L 벤트형 북쉘프에 맞는 체급).
+    // LF: Mms 14 g, Bl 7.4 T·m, Fs 50 Hz → Cms = 1/(ωs²Mms) ≈ 0.72 mm/N, Vas = ρc²Sd²Cms ≈ 7.4 L,
+    //     Qes = ωs·Mms·Re/Bl² ≈ 0.43, Qts ≈ 0.38, η₀ → 1 W 반공간 ≈ 85 dB (2.83 V ≈ 87 dB)
+    // HF: Mms 0.25 g, Bl 2.2 T·m, Fs 900 Hz → Vas ≈ 12.8 mL, Qes ≈ 1.31, 2.83 V ≈ 93 dB (LF 보다 ≈ 6 dB 높음 — 보통 감쇠해 맞춤)
+    id: 'cx130',
+    name: 'CX-130 동축 우퍼 5.25" + 1"',
+    role: 'woofer',
+    ts: { Re: 5.4, Le: 0.35e-3, Fs: 50, Qms: 3, Qes: 0.434, Vas: 7.415e-3, Sd: 0.0085, Xmax: 0.0045 },
+    geometry: {
+      frameDiameter: 0.14,
+      cutoutDiameter: 0.12,
+      depth: 0.075,
+      displacement: 0.6e-3,
+      acousticCenterDepth: 0.02,
+      diaphragm: 'cone',
+    },
+    // 마그네슘 콘 0.2 mm: m_d ≈ 3.4 g / Mmd ≈ 13.1 g (알루미늄보다 내부 손실이 커 첫 분할 진동 봉우리가 낮음)
+    material: { material: 'magnesium', thickness: 0.2e-3 },
+    coaxial: {
+      name: 'CX-130 HF 돔 1"',
+      role: 'tweeter',
+      ts: { Re: 4.5, Le: 0.04e-3, Fs: 900, Qms: 1.5, Qes: 1.314, Vas: 1.282e-5, Sd: 8.5e-4, Xmax: 0.0003 },
+      diaphragm: 'dome',
+      // 돔이 콘 목 (극 안) 에 있어 LF 음향 중심보다 조금 깊다
+      acousticCenterDepth: 0.024,
+      // 알루미늄 돔 40 µm: m_d ≈ 0.092 g / Mmd ≈ 0.22 g (TW-25 와 같은 돔)
+      material: { material: 'aluminum', thickness: 40e-6 },
+    },
+  },
+  {
     // 5" 롱스트로크 우퍼: Mms 12 g, Bl 6.5 T·m, Fs 38 Hz → Vas ≈ 15.0 L, Qes ≈ 0.38, Qts ≈ 0.35
     id: 'lw130',
     name: 'LW-130 우퍼 5"',
