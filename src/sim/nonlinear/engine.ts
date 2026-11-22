@@ -90,7 +90,7 @@ export interface EngineOptions {
   readonly thermal?: boolean
   /** 도플러 지연 (기본 true) */
   readonly doppler?: boolean
-  /** 샘플당 뉴턴 최대 횟수 (기본 24) */
+  /** 샘플당 뉴턴 최대 횟수 (기본 40 — 보통 2–3 회, 벽·코일 과열 같은 극단에서만 많아짐) */
   readonly maxIterations?: number
 }
 
@@ -135,6 +135,12 @@ export class NonlinearEngine {
   private readonly qScale: Float64Array
   /** 잔차 항 크기 (수렴 판정의 반올림 기준 — 서로 상쇄하는 큰 항이 있으면 상대 오차가 그만큼 커짐) */
   private readonly termScale: Float64Array
+  private readonly normWeight: Float64Array
+  private readonly Jold: Float64Array
+  private readonly Jwork: Float64Array
+  private readonly dqBar: Float64Array
+  private lambda = 1
+  private normDq = 0
   private readonly y0: Float64Array
   private readonly y: Float64Array
   private readonly ctrl: Int32Array
@@ -162,7 +168,7 @@ export class NonlinearEngine {
     const { ns, nu, nq, np } = this.sys
     if (spec.inputs.length !== nu) throw new Error(`입력 필터 ${spec.inputs.length}개 ≠ 회로 입력 ${nu}개`)
     this.thermalOn = opts.thermal ?? true
-    this.maxIt = opts.maxIterations ?? 24
+    this.maxIt = opts.maxIterations ?? 40
     this.chains = spec.inputs.map((x) => new SosChain(x.sections))
     this.gains = Float64Array.from(spec.inputs.map((x) => x.gain))
     this.h = new Float64Array(ns)
@@ -178,6 +184,10 @@ export class NonlinearEngine {
     const ctrl = new Set<number>()
     this.qScale = new Float64Array(nq).fill(1e-9)
     this.termScale = new Float64Array(nq)
+    this.normWeight = new Float64Array(nq)
+    this.Jold = new Float64Array(nq * nq)
+    this.Jwork = new Float64Array(nq * nq)
+    this.dqBar = new Float64Array(nq)
     for (const d of spec.drivers) {
       ctrl.add(d.pI).add(d.pU).add(d.pX)
       this.qScale[d.qe] = 1e-3 * d.Re
@@ -354,7 +364,7 @@ export class NonlinearEngine {
    * 잔차 r = q − f(y) 와 야코비안 J = I − (∂f/∂y)·Pq 를 채운다. 반환: 척도 잔차 제곱합.
    * y 의 제어 프로브는 y₀ + Pq·q 로 다시 계산한다.
    */
-  private residual(T: number): number {
+  private residual(T: number): void {
     const { nq, Pq } = this.sys
     const { q, y0, y, ctrl, r, J } = this
     for (let c = 0; c < ctrl.length; c++) {
@@ -438,12 +448,6 @@ export class NonlinearEngine {
       this.termScale[s.q] = (Math.abs(s.k0 * (s.kms.v - 1) * x) + Math.abs(w[0])) / s.area
       sub(s.q, s.pX, (s.k0 * (s.kms.v - 1 + (s.kms.d1 / X) * x) + w[1]) / s.area)
     }
-    let norm = 0
-    for (let k = 0; k < nq; k++) {
-      const e = r[k] / (Math.abs(q[k]) + this.qScale[k] + this.termScale[k])
-      norm += e * e
-    }
-    return norm
   }
 
   /** J[row,:] −= g·Pq[p,:] (화살표 함수 필드 — 샘플마다 새 클로저를 만들지 않음) */
@@ -456,42 +460,63 @@ export class NonlinearEngine {
     for (let k = 0; k < nq; k++) J[oj + k] -= g * Pq[oq + k]
   }
 
-  /** 감쇠 뉴턴 (되돌림): q 를 이번 샘플 해로 */
-  private solveNonlinear(T: number): void {
+  /** 가중 노름² (가중치 = 기준점 성분 크기의 역수) */
+  private wnorm(v: Float64Array): number {
+    let s = 0
+    for (let k = 0; k < v.length; k++) s += (v[k] * this.normWeight[k]) ** 2
+    return s
+  }
+
+  /** 지금 r·J 로 새 뉴턴 걸음: Jold ← J, Δq = −J⁻¹r, 기준점 qPrev ← q, q += Δq. 반환: 이미 수렴 (Δq 가 허용오차 안) */
+  private newtonStep(): boolean {
     const { nq } = this.sys
     const { q, qPrev, dq, r, J } = this
-    let lambda = 1
-    let normPrev = Infinity
+    this.Jold.set(J)
+    for (let k = 0; k < nq; k++) dq[k] = -r[k]
+    if (!solveSmall(nq, J, dq)) {
+      dq.fill(0)
+      return false
+    }
+    let conv = true
+    for (let k = 0; k < nq; k++) {
+      const s = Math.abs(q[k]) + this.qScale[k] + this.termScale[k]
+      this.normWeight[k] = 1 / s
+      if (!(Math.abs(dq[k]) <= NEWTON_TOL * s)) conv = false
+      qPrev[k] = q[k]
+      q[k] += dq[k]
+    }
+    this.normDq = this.wnorm(dq)
+    this.lambda = 1
+    return conv
+  }
+
+  /**
+   * 감쇠 뉴턴, 아핀 불변 단조성 시험 (Deuflhard): 시도점 q + λ·Δq 에서 같은 (옛) 야코비안으로 푼 단순 보정 Δq̄ 가
+   * ‖Δq̄‖ ≤ (1 − λ/4)·‖Δq‖ 면 받아들이고, 아니면 λ 를 반으로. 노름은 q 공간 (성분마다 자기 크기로 나눔) 이라
+   * 잔차의 단위 (V·N·Pa) 와 큰 항이 섞여도 잣대가 흔들리지 않는다. 수렴: 뉴턴 보정이 성분 크기의 1e-10 아래.
+   */
+  private solveNonlinear(T: number): void {
+    const { nq } = this.sys
+    const { q, qPrev, dq, r } = this
+    const bar = this.dqBar
     let it = 0
     let ok = false
-    for (; it < this.maxIt; it++) {
-      const norm = this.residual(T)
-      if (!Number.isFinite(norm)) {
-        // 수치가 깨짐: 직전 점으로 돌아가 반 걸음
-        lambda *= 0.5
-        for (let k = 0; k < nq; k++) q[k] = qPrev[k] + lambda * dq[k]
-        continue
-      }
-      if (norm > normPrev && lambda > 1 / 64) {
-        lambda *= 0.5
-        for (let k = 0; k < nq; k++) q[k] = qPrev[k] + lambda * dq[k]
-        continue
-      }
-      // 새 뉴턴 걸음: J·dq = −r
-      for (let k = 0; k < nq; k++) dq[k] = -r[k]
-      if (!solveSmall(nq, J, dq)) break
-      normPrev = norm
-      lambda = 1
-      let conv = true
-      for (let k = 0; k < nq; k++) {
-        qPrev[k] = q[k]
-        q[k] += dq[k]
-        if (Math.abs(dq[k]) > NEWTON_TOL * (Math.abs(q[k]) + this.qScale[k] + this.termScale[k])) conv = false
-      }
-      if (conv) {
-        ok = true
-        it++
-        break
+    this.residual(T)
+    if (this.newtonStep()) ok = true
+    for (it = 1; !ok && it < this.maxIt; it++) {
+      this.residual(T)
+      // 옛 야코비안으로 단순 보정
+      this.Jwork.set(this.Jold)
+      for (let k = 0; k < nq; k++) bar[k] = -r[k]
+      const nb = solveSmall(nq, this.Jwork, bar) ? this.wnorm(bar) : NaN
+      if (Number.isFinite(nb) && (nb <= (1 - this.lambda / 4) ** 2 * this.normDq || this.lambda < 1 / 64)) {
+        if (this.newtonStep()) {
+          ok = true
+          it++
+        }
+      } else {
+        this.lambda *= 0.5
+        for (let k = 0; k < nq; k++) q[k] = qPrev[k] + this.lambda * dq[k]
       }
     }
     this.stats.iterations += it
