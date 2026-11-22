@@ -6,6 +6,7 @@ import { designHighPass, designLowPass, lPad, zobel } from '../sim/crossover'
 import { portLengthForTuning } from '../sim/systems/vented'
 import { chamberVolume } from './geometry'
 import { DRIVER_HORN_PRESETS } from './hornPresets'
+import aluminumRearPortJson from './templates/aluminum-rear-port.json'
 import berylliumThreeWayJson from './templates/beryllium-three-way.json'
 import budgetPrTwoWayJson from './templates/budget-pr-two-way.json'
 import prTwoWayJson from './templates/pr-two-way.json'
@@ -949,11 +950,14 @@ export const HORN_EXAMPLE_SCENES: readonly SpeakerScene[] = [HORN_MONITOR, WAVEG
  *   PR_TWO_WAY: 6.5" + 1" 돔, 패시브 라디에이터 2개, 22 × 41 × 30 cm. 청취창 σ 0.76 dB
  *   BERYLLIUM_THREE_WAY: 10" + 3" 베릴륨 돔 (60 µm) + 1" 베릴륨, 밀폐 60 L, 교차 500 Hz·6 kHz, 극성 + − +
  *   BUDGET_PR_TWO_WAY: 5" 종이 콘 + 1" 실크 돔, 옆면 PR 2개, 6.7 L, 1 kHz (우퍼 LR4·트위터 LR2, 둘 다 +). 청취창 σ 1.18 dB
+ *   ALUMINUM_REAR_PORT: 유닛 설계 창으로 만든 13 cm 알루미늄 콘 우퍼 (Xmax 7.7 mm, 네오디뮴·쇼팅 링·주름 엣지) + 1" 알루미늄 돔,
+ *     깊은 24.5 L 상자 + 뒤 포트 Ø75 × 450 mm, f6 29 Hz. 청취창 σ 1.00 dB (대가: 감도 75.5 dB — 철의 법칙)
  */
 export const PR_TWO_WAY = prTwoWayJson as unknown as SpeakerScene
 export const BERYLLIUM_THREE_WAY = berylliumThreeWayJson as unknown as SpeakerScene
 export const BUDGET_PR_TWO_WAY = budgetPrTwoWayJson as unknown as SpeakerScene
-export const TEMPLATE_SCENES: readonly SpeakerScene[] = [BUDGET_PR_TWO_WAY, PR_TWO_WAY, BERYLLIUM_THREE_WAY]
+export const ALUMINUM_REAR_PORT = aluminumRearPortJson as unknown as SpeakerScene
+export const TEMPLATE_SCENES: readonly SpeakerScene[] = [BUDGET_PR_TWO_WAY, PR_TWO_WAY, ALUMINUM_REAR_PORT, BERYLLIUM_THREE_WAY]
 
 /** 에디터 예제 목록 전체 (기본 예제 + 직접 튜닝한 작품) */
 export const EXAMPLE_SCENES: readonly SpeakerScene[] = [

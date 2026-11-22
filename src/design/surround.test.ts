@@ -69,7 +69,10 @@ const woofer = designDriver(DESIGN_PRESETS.woofer, { id: 'dw', name: '설계 우
 describe('서라운드 마디 (sim)', () => {
   it('surround 필드가 없으면 예제·템플릿 장면 결과가 바꾸기 전과 비트 단위로 같음', () => {
     const base = BASELINE as Record<string, number[]>
-    for (const s of [...EXAMPLE_SCENES, ...TEMPLATE_SCENES]) {
+    // 설계 창 유닛 (surround 필드 있음) 이 든 장면은 서라운드 마디 이전 코드로 낼 수 없으니 비교 대상이 아니다
+    const plain = [...EXAMPLE_SCENES, ...TEMPLATE_SCENES].filter((s) => !s.driverModels.some((m) => m.surround))
+    expect(plain.length).toBeGreaterThanOrEqual(Object.keys(base).length)
+    for (const s of plain) {
       const sol = solveScene(s, FREQS)
       const f = sceneField(sol, s.listening.position)
       expect([...f.re, ...f.im, ...sol.impedanceMag], s.name).toEqual(base[s.name])
