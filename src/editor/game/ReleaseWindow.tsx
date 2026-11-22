@@ -4,7 +4,7 @@
  * 판정 숫자는 만들지 않는다 (src/game judgeRelease). 정직값과 다른 칸은 정보로만 알린다.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { AD_CATALOG, type CompanyState, type MeasuredSheet, type ProductDraft, type ProductRelease, type ReleaseReport, type SpecSheet } from '../../game'
+import { AD_CATALOG, pastReleases, type CompanyState, type MeasuredSheet, type ProductDraft, type ProductRelease, type ReleaseReport, type SpecSheet } from '../../game'
 import type { SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { CheckField, FieldGroup, NumberField, SelectField, TextField } from '../panels/fields'
@@ -121,7 +121,7 @@ export function ReleaseWindow(p: Props) {
     const draft: ProductDraft = { name: name.trim(), price, units, sheet }
     setError(null)
     setJudging({ scene: p.scene, draft })
-    job.run({ kind: 'judge', scene: p.scene, draft })
+    job.run({ kind: 'judge', scene: p.scene, draft, history: pastReleases(p.company) })
   }
 
   if (done)

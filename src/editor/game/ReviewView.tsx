@@ -1,6 +1,8 @@
 /**
- * 리뷰 (출시 결과): 헤드라인·별점·글, 점수 5개, 주장별 판정, 내 스펙표 대 측정, 원가와 가격 대비.
- * 계산은 하지 않는다 — ProductRelease.report 를 보여 주기만 (숫자는 src/game 이 정함).
+ * 리뷰 (출시 결과): 헤드라인·한 줄 요약·별점·한 줄 평, 글, 측정 하이라이트, 점수 5개, 장점/단점, 이런 분께/피하세요,
+ * 들통난 거짓, 주장별 판정, 내 스펙표 대 측정, 원가와 가격 대비.
+ * 계산은 하지 않는다 — ProductRelease.report 를 보여 주기만 (숫자는 src/game 이 정함). 예전 기록에는 새 항목
+ * (요약·하이라이트·장단점…) 이 없을 수 있어 있는 것만 보여 준다.
  */
 import type { ReactNode } from 'react'
 import type { ClaimVerdictKind, MeasuredSheet, ProductRelease, PublishedGraphs, SpecClaim, SpecClaimKind } from '../../game'
@@ -8,7 +10,7 @@ import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
 import { releaseDate, UNITS_LABEL } from './companyOps'
 import { ScoreBar, Stars } from './gameFields'
-import { adText, claimHead, claimText, claimValueText, formatWon, hzText } from './sheetOps'
+import { adText, CLAIM_KIND_LABEL, claimHead, claimText, claimValueText, formatWon, hzText } from './sheetOps'
 
 const VERDICT_BADGE: Readonly<Record<ClaimVerdictKind, { readonly mark: string; readonly text: string }>> = {
   true: { mark: '✓', text: '참' },
@@ -42,6 +44,31 @@ function Section(p: { readonly title: string; readonly help: EditorHelpKey; read
 }
 
 const n1 = (x: number) => String(Number(x.toFixed(1)))
+
+/** 글자 목록 (비었으면 안 그림) */
+function Bullets(p: { readonly items: readonly string[] | undefined; readonly className?: string }) {
+  if (!p.items?.length) return null
+  return (
+    <ul className={`gm-bullets${p.className ? ` ${p.className}` : ''}`}>
+      {p.items.map((t, i) => (
+        <li key={i}>{t}</li>
+      ))}
+    </ul>
+  )
+}
+
+/** 제목 달린 짧은 목록 (장점/단점, 이런 분께/피하세요) */
+function ListBlock(p: { readonly title: string; readonly mark: string; readonly tone: 'good' | 'bad'; readonly items: readonly string[] | undefined }) {
+  if (!p.items?.length) return null
+  return (
+    <div className={`gm-listblock gm-listblock-${p.tone}`}>
+      <h5 className="gm-listblock-title">
+        <span aria-hidden="true">{p.mark}</span> {p.title}
+      </h5>
+      <Bullets items={p.items} />
+    </div>
+  )
+}
 
 /** 리뷰어가 잰 값 표 한 줄: 같은 종류의 내 주장과 나란히 */
 function compareRows(m: MeasuredSheet): readonly { readonly kind: SpecClaimKind | null; readonly label: string; readonly measured: string }[] {
@@ -77,6 +104,9 @@ export function ReviewView({ release, companyName }: { readonly release: Product
         { label: '조립·검사', cost: cost.labor },
       ].filter((l) => l.cost > 0)
   const counts = verdicts.reduce<Record<ClaimVerdictKind, number>>((a, v) => ({ ...a, [v.verdict]: a[v.verdict] + 1 }), { true: 0, misleading: 0, false: 0, unverifiable: 0 })
+  const missing = report.missingClaims ?? []
+  const hasProsCons = !!(review.pros?.length || review.cons?.length)
+  const hasAudience = !!(review.forWhom?.length || review.avoidIf?.length)
 
   return (
     <article className="gm-review">
@@ -86,10 +116,18 @@ export function ReviewView({ release, companyName }: { readonly release: Product
             <p className="gm-kicker">
               측정 리뷰 · {companyName ? `${companyName} ` : ''}
               <strong>{draft.name}</strong> · {formatWon(draft.price)} ({UNITS_LABEL[units]}) · {releaseDate(release.releasedAt)}
+              {review.reviewer && (
+                <>
+                  {' '}
+                  · 글 {review.reviewer.name} ({review.reviewer.title})
+                </>
+              )}
             </p>
             <h3 className="gm-headline">“{review.headline}”</h3>
+            {review.summary && <p className="gm-review-summary">{review.summary}</p>}
             <div className="gm-review-stars">
               <Stars stars={review.stars} />
+              {review.verdictLine && <span className="gm-verdict-line">{review.verdictLine}</span>}
               {h.button}
             </div>
             {h.panel}
@@ -103,18 +141,53 @@ export function ReviewView({ release, companyName }: { readonly release: Product
             <p key={i}>{t}</p>
           ))}
           {hidden.length > 0 && <p className="gm-aside">공개하지 않은 그래프: {hidden.map((k) => GRAPH_LABEL[k]).join(', ')}</p>}
+          {missing.length > 0 && <p className="gm-aside">스펙표에 안 적은 기본 항목: {missing.map((k) => CLAIM_KIND_LABEL[k]).join(', ')}</p>}
         </div>
 
-        <Section title="점수" help="reviewScores">
-          <div className="gm-scores">
-            <ScoreBar label="성능" help="scoreSpec" value={scores.spec} />
-            <ScoreBar label="철의 법칙" help="scoreIronLaw" value={scores.ironLaw} />
-            <ScoreBar label="현실성" help="scoreRealism" value={scores.realism} />
-            <ScoreBar label="정직도" help="scoreHonesty" value={scores.honesty} />
-            <ScoreBar label="가격 적당" help="scorePrice" value={scores.price} />
-          </div>
-        </Section>
+        <div className="gm-col">
+          {review.highlights && review.highlights.length > 0 && (
+            <Section title="측정 하이라이트" help="reviewHighlights">
+              <Bullets items={review.highlights} className="gm-highlights" />
+            </Section>
+          )}
+          <Section title="점수" help="reviewScores">
+            <div className="gm-scores">
+              <ScoreBar label="성능" help="scoreSpec" value={scores.spec} />
+              <ScoreBar label="철의 법칙" help="scoreIronLaw" value={scores.ironLaw} />
+              <ScoreBar label="현실성" help="scoreRealism" value={scores.realism} />
+              <ScoreBar label="정직도" help="scoreHonesty" value={scores.honesty} />
+              <ScoreBar label="가격 적당" help="scorePrice" value={scores.price} />
+            </div>
+          </Section>
+        </div>
       </div>
+
+      {(hasProsCons || hasAudience) && (
+        <div className="gm-review-lists">
+          {hasProsCons && (
+            <Section title="장점과 단점" help="reviewProsCons">
+              <div className="gm-listpair">
+                <ListBlock title="좋은 점" mark="+" tone="good" items={review.pros} />
+                <ListBlock title="아쉬운 점" mark="−" tone="bad" items={review.cons} />
+              </div>
+            </Section>
+          )}
+          {hasAudience && (
+            <Section title="누구에게 맞나" help="reviewAudience">
+              <div className="gm-listpair">
+                <ListBlock title="이런 분께" mark="✓" tone="good" items={review.forWhom} />
+                <ListBlock title="이런 분은 피하세요" mark="✗" tone="bad" items={review.avoidIf} />
+              </div>
+            </Section>
+          )}
+        </div>
+      )}
+
+      {review.caughtLies && review.caughtLies.length > 0 && (
+        <Section title="들통난 거짓" help="reviewLies">
+          <Bullets items={review.caughtLies} className="gm-lies" />
+        </Section>
+      )}
 
       <Section title="주장별 판정" help="verdictTable">
         {verdicts.length === 0 ? (
