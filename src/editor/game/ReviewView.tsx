@@ -1,0 +1,238 @@
+/**
+ * 리뷰 (출시 결과): 헤드라인·별점·글, 점수 5개, 주장별 판정, 내 스펙표 대 측정, 원가와 가격 대비.
+ * 계산은 하지 않는다 — ProductRelease.report 를 보여 주기만 (숫자는 src/game 이 정함).
+ */
+import type { ReactNode } from 'react'
+import type { ClaimVerdictKind, MeasuredSheet, ProductRelease, PublishedGraphs, SpecClaim, SpecClaimKind } from '../../game'
+import { EditorHelpTip } from '../help/EditorHelpTip'
+import type { EditorHelpKey } from '../help/editorHelpText'
+import { releaseDate, UNITS_LABEL } from './companyOps'
+import { ScoreBar, Stars } from './gameFields'
+import { adText, claimHead, claimText, claimValueText, formatWon, hzText } from './sheetOps'
+
+const VERDICT_BADGE: Readonly<Record<ClaimVerdictKind, { readonly mark: string; readonly text: string }>> = {
+  true: { mark: '✓', text: '참' },
+  misleading: { mark: '△', text: '오해' },
+  false: { mark: '✗', text: '거짓' },
+  unverifiable: { mark: '?', text: '못 잼' },
+}
+
+const GRAPH_LABEL: Readonly<Record<keyof PublishedGraphs, string>> = {
+  response: '주파수 응답',
+  impedance: '임피던스',
+  distortion: '왜곡',
+  directivity: '지향성',
+}
+
+function Section(p: { readonly title: string; readonly help: EditorHelpKey; readonly children: ReactNode }) {
+  return (
+    <EditorHelpTip topic={p.help}>
+      {(h) => (
+        <section className="gm-section">
+          <h4 className="gm-section-title">
+            {p.title}
+            {h.button}
+          </h4>
+          {h.panel}
+          {p.children}
+        </section>
+      )}
+    </EditorHelpTip>
+  )
+}
+
+const n1 = (x: number) => String(Number(x.toFixed(1)))
+
+/** 리뷰어가 잰 값 표 한 줄: 같은 종류의 내 주장과 나란히 */
+function compareRows(m: MeasuredSheet): readonly { readonly kind: SpecClaimKind | null; readonly label: string; readonly measured: string }[] {
+  return [
+    { kind: 'frequencyRange', label: '주파수 응답 (±3 dB)', measured: `${hzText(m.range3dB[0])} – ${hzText(m.range3dB[1])} · −6 dB ${hzText(m.f6)}` },
+    { kind: 'sensitivity', label: '감도 (2.83 V, 1 m, 반공간)', measured: `${n1(m.sensitivity2V83)} dB` },
+    { kind: 'impedance', label: '임피던스 (공칭 · 최저)', measured: `${n1(m.impedanceNominal)} Ω · 최저 ${n1(m.impedanceMin)} Ω` },
+    { kind: 'power', label: '연속 정격 출력', measured: `${Math.round(m.powerRms)} W` },
+    { kind: 'maxSpl', label: '최대 음압 (1 m 연속)', measured: `${n1(m.maxSpl)} dB` },
+    { kind: 'thd', label: '왜곡 (90 dB, 가장 나쁜 곳)', measured: `${Number(m.thdAt90.toFixed(2))} %` },
+    { kind: 'weight', label: '무게 (한 짝)', measured: `${n1(m.weightKg)} kg` },
+    { kind: 'crossover', label: '크로스오버', measured: m.crossoverHz.length ? m.crossoverHz.map(hzText).join(', ') : '없음' },
+    { kind: null, label: '청취창 고르기 (표준편차)', measured: `±${n1(m.listeningWindowSd)} dB` },
+  ]
+}
+
+const isSpec = (c: ProductRelease['report']['verdicts'][number]['claim']): c is SpecClaim => 'kind' in c
+
+export function ReviewView({ release, companyName }: { readonly release: ProductRelease; readonly companyName?: string }) {
+  const { draft, report, scene } = release
+  const { review, scores, cost, measured, verdicts } = report
+  const units = draft.units
+  const unitCost = cost.total * units
+  const ratio = unitCost > 0 ? draft.price / unitCost : null
+  const hidden = (Object.keys(draft.sheet.graphs) as (keyof PublishedGraphs)[]).filter((k) => !draft.sheet.graphs[k])
+  const lines = cost.lines.length
+    ? cost.lines
+    : [
+        { label: '유닛', cost: cost.drivers },
+        { label: '크로스오버', cost: cost.crossover },
+        { label: '상자', cost: cost.cabinet },
+        { label: '앰프·DSP', cost: cost.electronics },
+        { label: '조립·검사', cost: cost.labor },
+      ].filter((l) => l.cost > 0)
+  const counts = verdicts.reduce<Record<ClaimVerdictKind, number>>((a, v) => ({ ...a, [v.verdict]: a[v.verdict] + 1 }), { true: 0, misleading: 0, false: 0, unverifiable: 0 })
+
+  return (
+    <article className="gm-review">
+      <EditorHelpTip topic="reviewHeadline">
+        {(h) => (
+          <header className="gm-review-head">
+            <p className="gm-kicker">
+              측정 리뷰 · {companyName ? `${companyName} ` : ''}
+              <strong>{draft.name}</strong> · {formatWon(draft.price)} ({UNITS_LABEL[units]}) · {releaseDate(release.releasedAt)}
+            </p>
+            <h3 className="gm-headline">“{review.headline}”</h3>
+            <div className="gm-review-stars">
+              <Stars stars={review.stars} />
+              {h.button}
+            </div>
+            {h.panel}
+          </header>
+        )}
+      </EditorHelpTip>
+
+      <div className="gm-review-body">
+        <div className="gm-review-text">
+          {review.paragraphs.map((t, i) => (
+            <p key={i}>{t}</p>
+          ))}
+          {hidden.length > 0 && <p className="gm-aside">공개하지 않은 그래프: {hidden.map((k) => GRAPH_LABEL[k]).join(', ')}</p>}
+        </div>
+
+        <Section title="점수" help="reviewScores">
+          <div className="gm-scores">
+            <ScoreBar label="성능" help="scoreSpec" value={scores.spec} />
+            <ScoreBar label="철의 법칙" help="scoreIronLaw" value={scores.ironLaw} />
+            <ScoreBar label="현실성" help="scoreRealism" value={scores.realism} />
+            <ScoreBar label="정직도" help="scoreHonesty" value={scores.honesty} />
+            <ScoreBar label="가격 적당" help="scorePrice" value={scores.price} />
+          </div>
+        </Section>
+      </div>
+
+      <Section title="주장별 판정" help="verdictTable">
+        {verdicts.length === 0 ? (
+          <p className="ed-hint">리뷰어가 따로 판정한 주장이 없습니다.</p>
+        ) : (
+          <>
+            <p className="gm-verdict-sum">
+              {(Object.keys(VERDICT_BADGE) as ClaimVerdictKind[]).map((k) => (
+                <span key={k} className={`gm-badge gm-badge-${k}`}>
+                  <span aria-hidden="true">{VERDICT_BADGE[k].mark}</span> {VERDICT_BADGE[k].text} {counts[k]}
+                </span>
+              ))}
+            </p>
+            <div className="gm-table-wrap">
+              <table className="gm-table gm-verdicts">
+                <caption className="ed-visually-hidden">주장별 판정</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">주장</th>
+                    <th scope="col">판정</th>
+                    <th scope="col">리뷰어 한 줄</th>
+                    <th scope="col" className="gm-num">
+                      벌점
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {verdicts.map((v, i) => (
+                    <tr key={i}>
+                      <th scope="row">{isSpec(v.claim) ? claimText(v.claim, scene) : `광고: ${adText(v.claim)}`}</th>
+                      <td>
+                        <span className={`gm-badge gm-badge-${v.verdict}`}>
+                          <span aria-hidden="true">{VERDICT_BADGE[v.verdict].mark}</span> {VERDICT_BADGE[v.verdict].text}
+                        </span>
+                      </td>
+                      <td>{v.note}</td>
+                      <td className="gm-num">{v.penalty > 0 ? `−${n1(v.penalty)}` : '0'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Section>
+
+      <Section title="내 스펙표 대 리뷰어가 잰 값" help="measuredCompare">
+        <div className="gm-table-wrap">
+          <table className="gm-table gm-compare">
+            <caption className="ed-visually-hidden">내 스펙표와 리뷰어 측정값</caption>
+            <thead>
+              <tr>
+                <th scope="col">항목</th>
+                <th scope="col">내 스펙표</th>
+                <th scope="col">리뷰어가 잰 값</th>
+              </tr>
+            </thead>
+            <tbody>
+              {compareRows(measured).map((r) => {
+                const mine = r.kind ? draft.sheet.claims.find((c) => c.kind === r.kind) : undefined
+                return (
+                  <tr key={r.label}>
+                    <th scope="row">{r.label}</th>
+                    <td className={mine ? undefined : 'gm-dim'}>{r.kind === null ? '스펙표에 없는 항목' : mine ? claimValueText(mine) : '안 적음'}</td>
+                    <td>{r.measured}</td>
+                  </tr>
+                )
+              })}
+              {draft.sheet.claims
+                .filter((c) => c.kind === 'driverSize' || c.kind === 'material')
+                .map((c, i) => (
+                  <tr key={`u${i}`}>
+                    <th scope="row">{claimHead(c, scene)}</th>
+                    <td>{claimValueText(c)}</td>
+                    <td className="gm-dim">판정 표를 보세요</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+
+      <div className="gm-review-money">
+        <Section title="원가 (한 짝)" help="costTable">
+          <table className="gm-table gm-cost">
+            <caption className="ed-visually-hidden">원가 내역</caption>
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={i}>
+                  <th scope="row">{l.label}</th>
+                  <td className="gm-num">{formatWon(l.cost)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row">합계 (한 짝)</th>
+                <td className="gm-num">{formatWon(cost.total)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </Section>
+        <Section title="가격 대비" help="priceVsCost">
+          <dl className="gm-dl">
+            <dt>가격 ({UNITS_LABEL[units]})</dt>
+            <dd>{formatWon(draft.price)}</dd>
+            <dt>원가 ({UNITS_LABEL[units]})</dt>
+            <dd>{formatWon(unitCost)}</dd>
+            <dt>남는 돈</dt>
+            <dd className={draft.price - unitCost < 0 ? 'gm-loss' : undefined}>
+              {draft.price - unitCost < 0 ? '손해 ' : ''}
+              {formatWon(draft.price - unitCost)}
+            </dd>
+            <dt>가격 ÷ 원가</dt>
+            <dd className="gm-ratio">{ratio === null ? '원가 정보 없음' : `${ratio.toFixed(1)}배`}</dd>
+          </dl>
+        </Section>
+      </div>
+    </article>
+  )
+}
