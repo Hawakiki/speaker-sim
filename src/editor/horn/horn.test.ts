@@ -23,7 +23,8 @@ import { hornProblems, hornWarnings, sceneProblems } from '../problems'
 import { connectorHole } from '../viewport/plates'
 import { hornWallGeometry, mouthFlangeGeometry } from './hornGeometry'
 import { HORN_PROFILE_TEXT, matchDriverHornPreset } from './profiles'
-import { HORN_PROFILES, hornSection, hornSpecIssues, hornStations, hornVolume, profileSize, sectionSpans } from './section'
+import { HORN_PROFILES, hornSection, hornSpecIssues, hornStations, hornVolume, sectionSpans } from './section'
+import { hornSectionSize } from '../../sim/horn'
 import { addSection, moveSection, normalizeSections, removeSection, toSections, toSimple, updateSection } from './sections'
 
 // ---------------------------------------------------------------------------
@@ -66,6 +67,12 @@ const passage = (id: string) => HORN_PASSAGE_PRESETS.find((p) => p.id === id)!.s
 const driver = (s: SpeakerScene, id: string) => s.connectors.find((c) => c.id === id) as DriverConnector
 const clean = (s: SpeakerScene) => [...validateSceneRefs(s), ...sceneProblems(s, { room: false })]
 
+/** 단면 크기 비교: 물리 단면은 둥근 단면을 등가 사각 (×√π/2) 로 거쳐 오므로 반올림 1e-17 m — 1e-12 m 로 비교 */
+function expectSize(got: readonly number[], want: readonly number[]) {
+  expect(got).toHaveLength(want.length)
+  got.forEach((g, i) => expect(g).toBeCloseTo(want[i], 12))
+}
+
 // ---------------------------------------------------------------------------
 // 화면용 단면 함수
 // ---------------------------------------------------------------------------
@@ -100,18 +107,38 @@ describe('화면용 단면 함수 (spec, x) → [가로, 세로]', () => {
 
   it('형상 식이 교과서 꼴: 원뿔은 곧은 선, 지수는 기하 평균, 쌍곡 T = 1 은 지수와 같음', () => {
     const [d0, d1] = [0.02, 0.2]
+    // 둥근 입 (가로 = 세로) — 원 ↔ 사각 보간이 없어 지름이 형상 식 그대로
+    const round = (profile: HornSpec['profile'], hyperbolicT?: number): HornSpec => ({
+      profile,
+      throatDiameter: d0,
+      mouthWidth: d1,
+      mouthHeight: d1,
+      length: 1,
+      ...(hyperbolicT !== undefined ? { hyperbolicT } : {}),
+    })
+    const d = (sp: HornSpec, s: number) => hornSection(sp, s * sp.length)[0]
     // 원뿔 r(x) 선형 → 가운데 = 산술 평균
-    expect(profileSize('conical', d0, d1, 0.5)).toBeCloseTo((d0 + d1) / 2, 12)
+    expect(d(round('conical'), 0.5)).toBeCloseTo((d0 + d1) / 2, 12)
     // 지수 S = S_t e^{mx} → 지름 d0·k^s, 가운데 = 기하 평균 √(d0·d1)
-    expect(profileSize('exponential', d0, d1, 0.5)).toBeCloseTo(Math.sqrt(d0 * d1), 12)
-    // 쌍곡 cosh + T sinh 은 T = 1 에서 e^a (지수). 이분법 근 → 1e-9 m
-    for (const s of [0.25, 0.5, 0.75]) expect(profileSize('hyperbolic', d0, d1, s, 1)).toBeCloseTo(profileSize('exponential', d0, d1, s), 9)
+    expect(d(round('exponential'), 0.5)).toBeCloseTo(Math.sqrt(d0 * d1), 12)
+    // 쌍곡 cosh + T sinh 은 T = 1 에서 e^a (지수). 닫힌 꼴 근 → 1e-12 m
+    for (const s of [0.25, 0.5, 0.75]) expect(d(round('hyperbolic', 1), s)).toBeCloseTo(d(round('exponential'), s), 12)
     // 납작 회전타원: 목에서 기울기 0 → Δd ≈ (d1² − d0²) s² / (2 d0) (2차), 원뿔은 (d1 − d0) s (1차).
     // s = 0.001: 9.9e-7 m 대 1.8e-4 m — 테일러 근사 오차는 s² 차수라 상대 1e-3 으로 비교
     const s = 0.001
-    const dOS = profileSize('oblateSpheroidal', d0, d1, s) - d0
+    const dOS = d(round('oblateSpheroidal'), s) - d0
     expect(dOS).toBeCloseTo(((d1 * d1 - d0 * d0) * s * s) / (2 * d0), 9)
-    expect(dOS).toBeLessThan((profileSize('conical', d0, d1, s) - d0) * 0.01)
+    expect(dOS).toBeLessThan((d(round('conical'), s) - d0) * 0.01)
+  })
+
+  it('화면 단면 = 물리 단면 (sim hornSectionSize) — 형상 7종·구간 혼', () => {
+    for (const p of HORN_PROFILES) {
+      const sp = spec(p)
+      for (let i = 0; i <= 20; i++) {
+        const x = (sp.length * i) / 20
+        expect(hornSection(sp, x)).toEqual([...hornSectionSize(sp, x)])
+      }
+    }
   })
 
   it('트랙트릭스: 입 근처에서 벽이 축과 거의 수직 (마지막 1 % 에서 반지름 증가가 평균 기울기보다 큼)', () => {
@@ -151,11 +178,11 @@ describe('구간 혼 단면 · 일관성', () => {
   })
 
   it('단면이 구간 끝값을 지나고, 곧은 관은 일정, 계단은 경계에서 뒤쪽 값', () => {
-    expect(hornSection(sectioned, 0)).toEqual([0.05, 0.05])
+    expectSize(hornSection(sectioned, 0), [0.05, 0.05])
     const end1 = hornSection(sectioned, 0.1 - 1e-12)
     expect(end1[0]).toBeCloseTo(0.08, 9)
-    expect(hornSection(sectioned, 0.1)).toEqual([0.08, 0.08])
-    expect(hornSection(sectioned, 0.125)).toEqual([0.08, 0.08])
+    expectSize(hornSection(sectioned, 0.1), [0.08, 0.08])
+    expectSize(hornSection(sectioned, 0.125), [0.08, 0.08])
     // 셋째 구간 시작 (확장실): x0 = 0.1 + 0.05 (부동소수 합 그대로)
     const x2 = sectionSpans(sectioned)[2].x0
     expect(x2).toBeCloseTo(0.15, 12)
@@ -168,9 +195,10 @@ describe('구간 혼 단면 · 일관성', () => {
   it('그리기 표본: 계단 자리에 같은 x 두 점 (평평한 고리 면), 이음매는 한 점', () => {
     const st = hornStations(sectioned, 30)
     const at = (x: number) => st.filter((p) => Math.abs(p.x - x) < 1e-12)
-    expect(at(0.15).map((p) => p.w)).toEqual([0.08, 0.15])
+    expectSize(at(0.15).map((p) => p.w), [0.08, 0.15])
     expect(at(0.1)).toHaveLength(1)
-    expect(st[0]).toEqual({ x: 0, w: 0.05, h: 0.05 })
+    expect(st[0].x).toBe(0)
+    expectSize([st[0].w, st[0].h], [0.05, 0.05])
     expect(st.at(-1)!.x).toBeCloseTo(0.25, 12)
   })
 
@@ -201,7 +229,7 @@ describe('구간 혼 단면 · 일관성', () => {
     const moved = moveSection(two, 1, -1)
     expect(moved.sections![0].profile).toBe('straight')
     // 첫 구간이 된 곧은 관: 시작은 목 (단면이 목에서 0.1 로 계단 — 첫 구간 시작 = 목 규칙)
-    expect(hornSection(moved, 0)).toEqual([0.1, 0.1])
+    expectSize(hornSection(moved, 0), [0.1, 0.1])
     const wider = updateSection(two, 1, { endWidth: 0.3, endHeight: 0.2 })
     expect([wider.mouthWidth, wider.mouthHeight]).toEqual([0.3, 0.2])
     expect(wider.sections![1].endWidth).toBe(0.3)
