@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DOWNFIRING_SUB, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_SEALED } from '../scene/examples'
+import { DOWNFIRING_SUB, DRIVER_LIBRARY, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_SEALED } from '../scene/examples'
 import { chamberVolume } from '../scene/geometry'
 import { evaluateRealism, evaluateRealismWithDiaphragm } from '../realism/evaluate'
 import { STANDARD_AIR } from '../sim/air'
@@ -111,5 +111,18 @@ describe('에디터 현실성: 부품 → evaluateRealism 입력', () => {
       expect(r.worst && GRADE_RANK[r.worst]).toBe(worst)
       expect(r.worstCount).toBe(r.items.filter((x) => GRADE_RANK[x.report.grade] === worst).length)
     }
+  })
+})
+
+describe('리본·AMT (진동판 형태를 현실성 규칙에 넘김)', () => {
+  it.each(['rb60', 'amt25'])('2웨이 트위터 자리의 %s: 현실적 (재질 없는 AMT 도 RULES.ribbon 범위로)', (id) => {
+    const m = DRIVER_LIBRARY.find((x) => x.id === id)!
+    const s = {
+      ...TWO_WAY_SEALED,
+      connectors: TWO_WAY_SEALED.connectors.map((c) => (c.id === 'tweeter' ? { ...c, modelId: id } : c)),
+      driverModels: [TWO_WAY_SEALED.driverModels[0], m],
+    }
+    const [item] = connectorRealism(s, conn(s, 'tweeter'))
+    expect(item.report.grade, item.report.findings.map((f) => f.id).join()).toBe('현실적')
   })
 })
