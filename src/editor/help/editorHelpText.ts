@@ -1086,6 +1086,20 @@ export const EDITOR_HELP = {
     effect: '놓으면 LF·HF 단자가 따로 생깁니다. 패시브는 앰프에 병렬, 액티브는 빈 채널에 잇습니다.',
     typical: '스튜디오 모니터와 차량용에 흔합니다.',
   },
+  libRibbon: {
+    term: '리본 트위터',
+    full: '얇은 금속 박 트위터 (Ribbon tweeter)',
+    plain: '자석 사이에 매단 아주 얇은 알루미늄 박이 직접 떨며 소리를 냅니다. 진동판이 아주 가볍습니다.',
+    effect: '박의 저항이 아주 작아 정합 트랜스(변압기)로 앰프에 맞춥니다. 세로로 긴 틈이라 옆으로 넓고 위아래로 좁게 퍼집니다.',
+    typical: '틈은 폭 1 cm, 높이 5~7 cm 가 흔합니다. 조금밖에 못 움직여서 2 kHz 위에서 씁니다.',
+  },
+  libAmt: {
+    term: 'AMT',
+    full: '주름 막 트위터, 에어 모션 트랜스포머 (Air Motion Transformer)',
+    plain: '아코디언처럼 접은 막이 주름을 오므렸다 폈다 하며 공기를 짜냅니다. 막 넓이가 창보다 몇 배 큽니다.',
+    effect: '공기가 막보다 몇 배 빨리 나와서 소리가 큽니다. 사각 창이라 좁은 쪽 방향으로 더 넓게 퍼집니다.',
+    typical: '창은 2.5 × 4 cm 쯤이 흔합니다. 1.5 kHz 위에서 많이 씁니다.',
+  },
   // ---- 청취 높이 자동 맞춤 ----
   listenAlignRef: {
     term: '기준 드라이버',
@@ -1798,6 +1812,8 @@ export const ACTION_KEYS = [
   'splAnechoic',
   'realismSummary',
   'libCoax',
+  'libRibbon',
+  'libAmt',
   'circuitDiagram',
   'listenAlignTweeter',
   'listenAlignArray',

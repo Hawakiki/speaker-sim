@@ -364,9 +364,24 @@ function coaxial(v: unknown, p: string): CoaxialSection {
   }
 }
 
+/**
+ * 리본·AMT 직사각형 개구 [m]: 양수, 진동판이 리본, 프레임 원 안 (대각선 √(w² + h²) ≤ 프레임 지름).
+ * 앞판은 프레임 원에 내접하는 사각형으로 그린다 (viewport/ribbonBody) — 개구가 그 안에 들어가야 함.
+ */
+function ribbonAperture(v: unknown, p: string, diaphragm: DriverModel['geometry']['diaphragm'], frame: number) {
+  const o = obj(v, p)
+  const width = pos(o.width, `${p}.width`, 1)
+  const height = pos(o.height, `${p}.height`, 1)
+  if (diaphragm !== 'ribbon') throw new Bad(`${p}: 진동판이 리본 (diaphragm = 'ribbon') 일 때만 씁니다`)
+  if (Math.hypot(width, height) > frame) throw new Bad(`${p}: 개구 대각선이 프레임 지름보다 큽니다`)
+  return { width, height }
+}
+
 function driverModel(v: unknown, p: string): DriverModel {
   const o = obj(v, p)
   const g = obj(o.geometry, `${p}.geometry`)
+  const frameDiameter = pos(g.frameDiameter, `${p}.geometry.frameDiameter`, 3)
+  const diaphragm = oneOf(g.diaphragm, `${p}.geometry.diaphragm`, DIAPHRAGMS)
   return {
     id: id(o.id, `${p}.id`),
     name: str(o.name, `${p}.name`),
@@ -377,12 +392,13 @@ function driverModel(v: unknown, p: string): DriverModel {
     ...(o.material !== undefined ? { material: diaphragmSpec(o.material, `${p}.material`) } : {}),
     ...(o.compression !== undefined ? { compression: compression(o.compression, `${p}.compression`) } : {}),
     geometry: {
-      frameDiameter: pos(g.frameDiameter, `${p}.geometry.frameDiameter`, 3),
+      frameDiameter,
       cutoutDiameter: pos(g.cutoutDiameter, `${p}.geometry.cutoutDiameter`, 3),
       depth: pos(g.depth, `${p}.geometry.depth`, 3),
       displacement: num(g.displacement, `${p}.geometry.displacement`, 0, 1),
       acousticCenterDepth: num(g.acousticCenterDepth, `${p}.geometry.acousticCenterDepth`, 0, 1),
-      diaphragm: oneOf(g.diaphragm, `${p}.geometry.diaphragm`, DIAPHRAGMS),
+      diaphragm,
+      ...(g.ribbon !== undefined ? { ribbon: ribbonAperture(g.ribbon, `${p}.geometry.ribbon`, diaphragm, frameDiameter) } : {}),
     },
   }
 }
