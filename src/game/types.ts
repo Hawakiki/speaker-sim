@@ -145,6 +145,15 @@ export interface MeasuredSheet {
   readonly crossoverHz: readonly number[]
   /** 청취창 300 Hz–10 kHz 표준편차 [dB] */
   readonly listeningWindowSd: number
+  // 이하 선택 필드 (G1 핵심 측정이 늘 채움 — 정의는 src/game/measure.ts 머리 주석)
+  /** range3dB 안에서 정직하게 적을 허용 오차 ±dB (≥ 3, 0.5 dB 올림) */
+  readonly rangeToleranceDb?: number
+  /** 2.83 V / 1 m 자유 공간 + 회절 감도 [dB] */
+  readonly sensitivityFree?: number
+  /** thdAt90 을 잰 입력 [W, 8 Ω 기준] */
+  readonly thdLevelWatts?: number
+  /** 액티브 (앰프 내장) — 임피던스는 스피커 단자가 없어 의미 없음 */
+  readonly active?: boolean
 }
 
 /** 주장 판정: true 정직 · misleading 조건 생략/유리한 조건 (기술적으로 참) · false 틀린 숫자 · unverifiable 재지 못함 */
@@ -189,6 +198,21 @@ export interface ReleaseReport {
   readonly verdicts: readonly ClaimVerdict[]
   readonly scores: Scores
   readonly review: Review
+  // 이하 선택 필드 (G1 핵심이 늘 채움)
+  /** 종합 점수 0–100 (별점·평판의 바탕 — src/game/scores overallScore) */
+  readonly overall?: number
+  /** 공개 안 해서 감점된 그래프 */
+  readonly hiddenGraphs?: readonly (keyof PublishedGraphs)[]
+  /** spec 점수의 세부 (각 0–100) */
+  readonly specParts?: {
+    readonly flatness: number
+    readonly bass: number
+    readonly maxSpl: number
+    readonly thd: number
+    readonly sensitivity: number
+  }
+  /** 성능 반영 적정 소비자 가격 [원] (판매 단위) */
+  readonly fairPrice?: number
 }
 
 /** 출시한 제품 (회사 기록 한 줄) */
