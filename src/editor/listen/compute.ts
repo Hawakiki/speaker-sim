@@ -12,6 +12,7 @@ import { powerOnGrid, welchPsd } from '../../audio/loudness'
 import { ROOM_PRE_DELAY, sceneRoomImpulse, type RoomStage } from '../../audio/roomImpulse'
 import { sceneImpulse, type ListenSpace, type MeterFilter, type SceneImpulse } from '../../audio/sceneImpulse'
 import type { SpeakerScene } from '../../scene/types'
+import { motionFilters } from '../motion/filters'
 import { sceneProblems } from '../problems'
 import { effectiveSpace, type SpaceMode } from '../response/compute'
 
@@ -143,15 +144,41 @@ export function listenSpace(scene: SpeakerScene, space: SpaceMode): ListenMode {
 /** 방 계산이 전체에서 차지하는 진행률 몫 (나머지는 무향 경로·계기 필터 — 거실 2웨이 실측 ≈ 1.1 s : 0.2 s) */
 const ROOM_SHARE = 0.85
 
-const meterSets = (r: SceneImpulse): Pick<IrSet, 'meters' | 'amps'> => ({
-  meters: r.meters.map((m) => ({ id: m.id, label: m.label, kind: m.kind, limit: m.limit, ir: Float32Array.from(m.ir) })),
-  amps: r.amps.map((a) => ({
-    id: a.id,
-    label: a.label,
-    voltageIr: Float32Array.from(a.voltageIr),
-    currentIr: Float32Array.from(a.currentIr),
-  })),
-})
+/**
+ * 편심 계기 (드라이버·PR) IR: 움직임 필터 (회로 프로브의 복소 변위, motion/filters) 를 그대로 쓴다 [m/V].
+ *   근거: sceneImpulse 의 계기 필터는 듣기 IR 의 N (음압 수렴 기준) 위의 크기 배열 + 최소 위상이라, 벤트 fb 의 콘 변위 골처럼
+ *   음압에 작게 보이는 긴 울림 (τ = QL/(π·fb)) 이 원형 겹침으로 골을 메운다 (33 Hz 벤트: 0.79 vs 정확 0.65 mm).
+ *   움직임 필터는 변위 IR 꼬리가 다 담길 때까지 N 을 늘린다. 같은 앞 지연이라 계기가 소리·앰프 계기와 시간 정렬된다.
+ *   위 대역은 MOTION_F_MAX (4 kHz) 위를 반 코사인으로 0 — 변위 ∝ 1/f² 이상이라 피크에 거의 안 들어감.
+ *   포트 속도 계기는 sceneImpulse 것 그대로 (속도 봉우리는 fb 에 있어 겹침이 메울 골이 없음).
+ */
+function excursionMeterIrs(scene: SpeakerScene, r: SceneImpulse): Map<string, Float64Array> {
+  const set = motionFilters(scene, { fs: r.fs, n: r.n, preDelay: r.preDelay })
+  const out = new Map<string, Float64Array>()
+  set.elements.forEach((e, i) => {
+    if (e.kind !== 'port') out.set(e.id, set.irs[i])
+  })
+  return out
+}
+
+const meterSets = (scene: SpeakerScene, r: SceneImpulse): Pick<IrSet, 'meters' | 'amps'> => {
+  const exact = r.meters.some((m) => m.kind !== 'port') ? excursionMeterIrs(scene, r) : new Map<string, Float64Array>()
+  return {
+    meters: r.meters.map((m) => ({
+      id: m.id,
+      label: m.label,
+      kind: m.kind,
+      limit: m.limit,
+      ir: Float32Array.from((m.kind !== 'port' ? exact.get(m.id) : undefined) ?? m.ir),
+    })),
+    amps: r.amps.map((a) => ({
+      id: a.id,
+      label: a.label,
+      voltageIr: Float32Array.from(a.voltageIr),
+      currentIr: Float32Array.from(a.currentIr),
+    })),
+  }
+}
 
 export function computeIr(req: IrRequest, onProgress?: (stage: ListenStage, fraction: number) => void): IrReply {
   const space = listenSpace(req.scene, req.space)
@@ -186,7 +213,7 @@ export function computeIr(req: IrRequest, onProgress?: (stage: ListenStage, frac
         converged: room.lo.converged && room.early.converged && an.converged,
         passbandPa: room.passbandPa,
         power: powerOnGrid(ir),
-        ...meterSets(an),
+        ...meterSets(req.scene, an),
         ms: performance.now() - t0,
         space,
         dry: { ir: dryIr, power: powerOnGrid(dryIr), passbandPa: an.passbandPa, n: an.n },
@@ -222,7 +249,7 @@ export function computeIr(req: IrRequest, onProgress?: (stage: ListenStage, frac
       converged: r.converged,
       passbandPa: r.passbandPa,
       power: powerOnGrid(ir),
-      ...meterSets(r),
+      ...meterSets(req.scene, r),
       ms: performance.now() - t0,
       space,
       dry: null,
