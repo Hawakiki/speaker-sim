@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../scene/examples'
+import { DRIVER_LIBRARY, EXAMPLE_SCENES, HIDDEN_WOOFER_COAX, TWO_WAY_SEALED } from '../scene/examples'
 import type { SpeakerScene } from '../scene/types'
 import { moveConnector, setRoom, updateChamber } from './ops'
 import { ROOM_PRESETS } from './room/presets'
@@ -60,6 +60,27 @@ describe('내보내기/가져오기', () => {
     expect(at((j) => (j.driverModels[0].material.material = 'unobtanium'))).toMatch(/driverModels\[0\]\.material\.material/)
     expect(at((j) => (j.driverModels[0].material.thickness = 0))).toMatch(/material\.thickness/)
     expect(at((j) => (j.driverModels[0].coaxial!.material.thickness = 0.02))).toMatch(/coaxial\.material\.thickness/)
+  })
+
+  it('리본 개구 (geometry.ribbon): 왕복 동일, 0 이하·리본 아닌 진동판·프레임보다 큰 개구는 거부', () => {
+    const rb = DRIVER_LIBRARY.find((m) => m.id === 'rb60')!
+    const amt = DRIVER_LIBRARY.find((m) => m.id === 'amt25')!
+    const s: SpeakerScene = {
+      ...TWO_WAY_SEALED,
+      connectors: TWO_WAY_SEALED.connectors.map((c) => (c.id === 'tweeter' ? { ...c, modelId: 'rb60' } : c)),
+      driverModels: [...TWO_WAY_SEALED.driverModels, rb, amt],
+    }
+    expect(importSceneJson(exportScene(s))).toEqual({ ok: true, scene: s })
+    const at = (mutate: (g: { ribbon: { width: number; height: number }; diaphragm: string; frameDiameter: number }) => void) => {
+      const j = JSON.parse(exportScene(s))
+      mutate(j.driverModels[2].geometry)
+      return fail(JSON.stringify(j))[0]
+    }
+    expect(at((g) => (g.ribbon.width = 0))).toMatch(/driverModels\[2\]\.geometry\.ribbon\.width/)
+    expect(at((g) => (g.ribbon.height = -0.01))).toMatch(/driverModels\[2\]\.geometry\.ribbon\.height/)
+    expect(at((g) => (g.diaphragm = 'dome'))).toMatch(/driverModels\[2\]\.geometry\.ribbon/)
+    // 대각선 √(0.01² + 0.12²) = 0.1204 > 프레임 0.104
+    expect(at((g) => (g.ribbon.height = 0.12))).toMatch(/driverModels\[2\]\.geometry\.ribbon: 개구 대각선/)
   })
 
   it('JSON 아님 / 너무 큼 / 모양 틀림 → 이유와 함께 거부', () => {

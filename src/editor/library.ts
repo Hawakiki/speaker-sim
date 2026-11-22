@@ -4,7 +4,7 @@
 import { DRIVER_LIBRARY } from '../scene/examples'
 import { footprintHalfSpan, innerSize, worldToLocal } from '../scene/geometry'
 import { DRIVER_HORN_PRESETS, HORN_PASSAGE_PRESETS } from '../scene/hornPresets'
-import type { DriverHorn, Enclosure, HornSpec, SpeakerScene, Vec3 } from '../scene/types'
+import type { DriverHorn, DriverModel, Enclosure, HornSpec, SpeakerScene, Vec3 } from '../scene/types'
 import { diaphragmLabel } from './diaphragm'
 import { addGrille } from './grille/ops'
 import type { EditorHelpKey } from './help/editorHelpText'
@@ -39,6 +39,12 @@ export interface LibraryItem {
 
 const mm = (m: number) => `${Math.round(m * 1000)} mm`
 
+/** AMT = 주름 막: 등가 Sd (주름 벽 면적) 가 개구보다 1.5 배 넘게 큼 (속도 변환). 평평한 리본 박은 Sd ≈ 개구 */
+function isAmt(m: DriverModel): boolean {
+  const r = m.geometry.ribbon
+  return r !== undefined && m.ts.Sd > 1.5 * r.width * r.height
+}
+
 const hornSize = (s: HornSpec) =>
   `${s.mouthWidth === s.mouthHeight ? `입 ⌀${mm(s.mouthWidth)}` : `입 ${Math.round(s.mouthWidth * 1000)} × ${mm(s.mouthHeight)}`} · 목 ⌀${mm(s.throatDiameter)}`
 
@@ -70,7 +76,7 @@ export const LIBRARY: readonly LibraryItem[] = [
       detail: m.coaxial
         ? `동축 LF ${diaphragmLabel(m.geometry.diaphragm, m.material)} + HF ${diaphragmLabel(m.coaxial.diaphragm, m.coaxial.material)} · 프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · 뒤 밀폐`
         : `${diaphragmLabel(m.geometry.diaphragm, m.material)} · 프레임 ${mm(m.geometry.frameDiameter)} · Fs ${m.ts.Fs} Hz · Sd ${Math.round(m.ts.Sd * 1e4)} cm²${m.sealedRear ? ' · 뒤 밀폐' : ''}`,
-      help: m.coaxial ? 'libCoax' : 'libDriver',
+      help: m.coaxial ? 'libCoax' : m.geometry.ribbon ? (isAmt(m) ? 'libAmt' : 'libRibbon') : 'libDriver',
       kind: 'connector',
       template: { kind: 'driver', modelId: m.id },
     }),

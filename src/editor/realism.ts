@@ -56,10 +56,10 @@ export function driverRealismInput(m: DriverModel, way: 'lf' | 'hf', axis: Mount
   if (way === 'hf') {
     if (!m.coaxial) throw new Error(`${m.name}: 동축 유닛이 아닙니다`)
     const x = m.coaxial
-    return { driver: { ...x.ts, axis }, ...(x.material ? { diaphragm: { ...x.material, shape: x.diaphragm } } : {}) }
+    return { driver: { ...x.ts, axis, diaphragm: x.diaphragm }, ...(x.material ? { diaphragm: { ...x.material, shape: x.diaphragm } } : {}) }
   }
   return {
-    driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter, axis },
+    driver: { ...m.ts, frameDiameter: m.geometry.frameDiameter, axis, diaphragm: m.geometry.diaphragm },
     ...(m.material ? { diaphragm: { ...m.material, shape: m.geometry.diaphragm } } : {}),
   }
 }

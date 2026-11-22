@@ -15,6 +15,7 @@ import { FACES } from '../model'
 import type { EditorColors } from './colors'
 import { localEnclosure, localMountFrame, SECTION_HIDDEN } from './local'
 import { MotionDiaphragm, PortSlug } from './MotionParts'
+import { RibbonBody } from './RibbonBody'
 import {
   CIRCLE_SEGMENTS,
   connectorHole,
@@ -447,6 +448,7 @@ function Mat(p: { color: string; glow: string | null; metal?: number; rough?: nu
 /** 드라이버: 프레임 링 + 서라운드 + 진동판(콘/돔) + 바스켓 + 자석. reversed 면 몸통이 +z(A면) 쪽 */
 function DriverBody(p: { id: string; model: DriverModel; reversed: boolean; colors: EditorColors; glow: string | null }) {
   const g = p.model.geometry
+  if (g.ribbon) return <RibbonBody {...p} />
   const rF = g.frameDiameter / 2
   const rC = driverConeRadius(p.model)
   const depth = g.depth

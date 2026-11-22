@@ -411,6 +411,17 @@ function driverAcousticCenter(
   return add(pose.position, scale(pose.normal, c.reversed ? depth : -depth))
 }
 
+/**
+ * 드라이버 진동판 방사 개구: geometry.ribbon 이 있으면 장착면 u (width)·v (height) 축의 사각형, 없으면 Sd 원 (반경 a).
+ * 방사 임피던스는 둘 다 Sd 원 피스톤 (AMT 는 Sd = 주름 면적이라 개구보다 큼 — 저주파 R ∝ ω²ρ/(2πc) 는 면적과 무관)
+ */
+function driverAperture(scene: SpeakerScene, c: DriverConnector, m: DriverModel, a: number): Aperture {
+  const rb = m.geometry.ribbon
+  if (!rb) return { kind: 'circle', radius: a }
+  const pose = mountPose(scene, c)
+  return { kind: 'rect', width: rb.width, height: rb.height, u: pose.u, v: pose.v }
+}
+
 /** 바깥면 방사체의 배플 정보 (상자 바깥면 장착 + 바깥으로 나가는 면이 A면일 때) */
 function baffleOf(scene: SpeakerScene, c: Connector, side: 'A' | 'B'): Frame | null {
   return c.mount.kind === 'face' && side === 'A' ? mountFrame(scene, c) : null
@@ -513,6 +524,7 @@ export function buildSceneCircuit(
     radius: number,
     position: Vec3,
     wayId = con.id,
+    aperture: Aperture = { kind: 'circle', radius },
   ) => {
     const s = side === 'A' ? con.sideA : con.sideB
     if (s.kind === 'chamber') {
@@ -528,7 +540,7 @@ export function buildSceneCircuit(
         position,
         baffle: baffleOf(scene, con, side),
         axis: axisOf(scene, con, side),
-        aperture: { kind: 'circle', radius },
+        aperture,
       })
     }
   }
@@ -603,7 +615,7 @@ export function buildSceneCircuit(
           if (m.sealedRear && side !== frontSide)
             c.impedance(node, GND, sealedRearImpedance(d, air), `${con.id}:${side}.sealed`)
           else if (loaded && side === frontSide) attachLoadedFront(con, m, node)
-          else attachPistonFace(con, side, node, a, center)
+          else attachPistonFace(con, side, node, a, center, con.id, driverAperture(scene, con, m, a))
         }
         drivers.push({ id: con.id, cone: coneVelocity, plus, minus })
 
