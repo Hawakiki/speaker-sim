@@ -247,6 +247,74 @@ export interface DriverModel {
   readonly compression?: CompressionSection
   /** 큰 신호 (비선형·열) 파라미터. 없으면 Xmax·T/S 에서 표준 정의로 만든 기본값 (src/sim/nonlinear) */
   readonly nonlinear?: NonlinearSpec
+  /**
+   * 유닛 설계 창에서 만든 유닛이면 그 물리 설계 (다시 열어 고치기용). 계산은 위 ts·geometry·material·nonlinear 를 쓴다
+   * — 이 값들은 src/design designDriver(design) 의 결과를 저장한 것 (손으로 고친 파일이면 어긋날 수 있고, 그때도 ts 가 이김).
+   */
+  readonly design?: DriverDesign
+}
+
+// ---------------------------------------------------------------------------
+// 유닛 직접 설계 (물리 부품 → T/S). 물리는 src/design, 창은 src/editor/design
+// ---------------------------------------------------------------------------
+
+/** 자석 재질: 페라이트 (싸고 크고 무거움), 네오디뮴 (작고 가볍고 강함), 알니코 (빈티지) */
+export type MagnetMaterialId = 'ferrite' | 'neodymium' | 'alnico'
+/** 코일 선재: 구리, 구리 입힌 알루미늄 (CCAW), 알루미늄 */
+export type CoilWireId = 'copper' | 'ccaw' | 'aluminum'
+/** 보빈 (코일을 감는 통) 재질. 알루미늄 보빈은 열을 잘 빼지만 맴돌이 전류로 댐핑이 생김 */
+export type CoilFormerId = 'paper' | 'kapton' | 'glassFiber' | 'aluminum'
+/** 서라운드 (진동판 바깥 테두리). integral = 돔과 한 몸 (실크 돔 등) */
+export type SurroundMaterialId = 'rubber' | 'foam' | 'cloth' | 'integral'
+
+/**
+ * 유닛 물리 설계 (입력). 여기서 Sd·Mms·Cms·Bl·Re·Le → T/S, Xmax, 비선형 곡선, 열 회로, 형상이 계산된다.
+ * 입력 범위·기본값은 src/design (DESIGN_RANGES, DESIGN_PRESETS). 모든 길이는 SI [m].
+ */
+export interface DriverDesign {
+  /** 설계 형식 버전 (persist 검증용) */
+  readonly version: 1
+  readonly role: DriverRole
+  readonly diaphragm: {
+    readonly shape: 'cone' | 'dome'
+    /** 유효 진동 지름 [m] (진동판 + 서라운드 절반, Sd = π·d²/4) */
+    readonly effectiveDiameter: number
+    readonly material: DiaphragmMaterialId
+    /** 진동판 두께 [m] */
+    readonly thickness: number
+  }
+  readonly suspension: {
+    readonly surround: SurroundMaterialId
+    /** 서라운드 + 스파이더 합친 스프링 강성 Kms [N/m] (작은 신호) */
+    readonly stiffness: number
+    /** 서스펜션이 버티는 한쪽 최대 변위 Xmech [m] (넘으면 단단한 멈춤) */
+    readonly travel: number
+  }
+  readonly coil: {
+    /** 코일 지름 [m] */
+    readonly diameter: number
+    /** 감은 높이 [m] (자기 틈보다 길면 오버행, 짧으면 언더행) */
+    readonly windingHeight: number
+    /** 감은 층 수 (정수) */
+    readonly layers: number
+    readonly wire: CoilWireId
+    /** 선 지름 (절연 제외) [m] */
+    readonly wireDiameter: number
+    readonly former: CoilFormerId
+  }
+  readonly motor: {
+    readonly magnet: MagnetMaterialId
+    /** 자석 질량 [kg] */
+    readonly magnetMass: number
+    /** 자기 틈 높이 (윗판 두께) [m] */
+    readonly gapHeight: number
+    /** 쇼팅 링 (극 둘레 구리 링: Le 와 Le(x) 를 줄임) */
+    readonly shortingRing: boolean
+    /** 자성유체를 틈에 채움 (트위터에 흔함: 코일 냉각 + 댐핑) */
+    readonly ferrofluid: boolean
+  }
+  /** 뒤가 자체 밀폐 (돔 트위터·밀폐 캔 미드) 일 때 뒤 공기 부피 [m³]. 없으면 뒤가 상자 챔버로 열림 */
+  readonly rearChamber?: number
 }
 
 /**
