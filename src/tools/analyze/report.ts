@@ -167,11 +167,18 @@ function dist(scene: SpeakerScene, opts: ReportOptions, out: string[]) {
   const space: MeasureSpace = opts.space === 'half' ? 'halfSpace' : 'freeSpaceDiffraction'
   const d = measureDistortion(scene, { levels: opts.levels ?? [1, 10, 100], tones: DIST_TONES, space })
   out.push(`## 왜곡·최대 음압 (${(d.ms / 1000).toFixed(1)} s) · 정격 ` + d.drivers.map((x) => `${x.id} ${x.powerRating.toFixed(0)} W${x.ratingDefault ? '(기본)' : ''}`).join(', '))
+  out.push('  코일 정격/사망 온도 ' + d.drivers.map((x) => `${x.id} ${x.coilRatedC.toFixed(0)}/${x.coilFailC.toFixed(0)} °C${x.failDefault ? '(어림)' : ''}`).join(', '))
   for (const lv of d.levels) {
-    const thd = DIST_TONES.map((t, i) => `${hz(t)}:${Number.isFinite(lv.thd[i]) ? (lv.thd[i] * 100).toFixed(1) : '-'}`).join(' ')
+    // 코일 사망 칸 (그 레벨·톤을 계속 틀면 탐): THD 대신 "사망:<유닛>"
+    const thd = DIST_TONES.map((t, i) => {
+      const k = lv.coilDeath[i]
+      if (k >= 0) return `${hz(t)}:사망(${d.drivers[k].id})`
+      return `${hz(t)}:${Number.isFinite(lv.thd[i]) ? (lv.thd[i] * 100).toFixed(1) : '-'}`
+    }).join(' ')
     const ex = d.drivers.map((x, k) => `${x.id} ${(Math.max(...Array.from(lv.excursionRatio[k])) * 100).toFixed(0)}%`).join(', ')
+    const coil = lv.coilTempC.map((c, k) => (c >= d.drivers[k].coilFailC ? `사망(${d.drivers[k].coilFailC.toFixed(0)})` : c.toFixed(0))).join('/')
     out.push(`  ${lv.watts} W (${lv.volts.toFixed(1)} V) THD% ${thd}`)
-    out.push(`     편심/Xmax 최대 ${ex} · 코일 ${lv.coilTempC.map((c) => c.toFixed(0)).join('/')} °C`)
+    out.push(`     편심/Xmax 최대 ${ex} · 코일 (분홍 잡음 정상 상태) ${coil} °C`)
   }
   const m = d.maxSpl
   out.push('  최대 SPL ' + DIST_TONES.map((t, i) => `${hz(t)}:${m.envelope[i].toFixed(0)}(${m.limits[m.limiting[i]]?.kind ?? '-'} ${m.limits[m.limiting[i]]?.id ?? ''})`).join(' '))

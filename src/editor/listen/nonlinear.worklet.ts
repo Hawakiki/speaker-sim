@@ -1,7 +1,7 @@
 /// 비선형 듣기 AudioWorklet 'listen-nonlinear': 음원 (스테레오/모노) → 앰프 전압 (× k_v) → 엔진 (채널마다) → 방사체 묶음 신호.
 ///   출력 g (2 채널 = 왼쪽·오른쪽 스피커) = Σ_{j∈g} u_j / k_v [m³/s per FS] → 뒤의 컨볼버 (K_g × 디지털 배율) 가 소리로.
 ///   계산은 nlRenderer.ts (순수, 시험됨). 여기는 워크릿 껍데기: 매개변수 kv (k-rate), 메시지, 계기·움직임 묶음 보내기.
-///   메인 → 여기: { chuff: boolean } · { motion: boolean }
+///   메인 → 여기: { chuff: boolean } · { motion: boolean } · { repair: true } (죽은 코일 교체) · { protection: boolean }
 ///   여기 → 메인: { kind: 'meter', frame, loadMs, audioMs } (METER_SECONDS 마다) · { kind: 'motion', ...MotionBatch }
 ///   움직임 묶음 frame = 그 블록을 처리한 currentFrame + preDelay (엔진 입력 → 들리는 소리의 지연 = FIR 앞 지연) →
 ///   선형 움직임 필터 (같은 앞 지연) 와 같은 시각 규약이라 움직임 저장소가 그대로 화면 프레임에 맞춘다.
@@ -25,6 +25,9 @@ const MOTION_BLOCKS = 4
 /** 메인 → 워크릿 메시지 */
 interface WorkletMessage {
   readonly chuff?: boolean
+  /** 죽은 코일 모두 새 유닛으로 */
+  readonly repair?: boolean
+  readonly protection?: boolean
   readonly motion?: boolean
   readonly aheadPort?: MessagePort
   /** 멈춤·탐색 페이드 [샘플] */
@@ -72,6 +75,8 @@ class ListenNonlinearProcessor extends AudioWorkletProcessor {
     this.port.onmessage = (e: MessageEvent<WorkletMessage>) => {
       const d = e.data
       if (d.chuff !== undefined) this.ren.chuff = d.chuff
+      if (d.repair) this.ren.repair()
+      if (d.protection !== undefined) this.ren.setProtection(d.protection)
       if (d.motion !== undefined) {
         this.motionOn = d.motion
         this.motionBlocks = 0

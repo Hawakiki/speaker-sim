@@ -125,7 +125,7 @@ export function RibbonBody(p: { id: string; model: DriverModel; reversed: boolea
       </mesh>
       {/* 진동판 (움직임: 박·막 전체가 축 방향으로). 띠는 개구 외접 타원 */}
       <group scale={[hu * SQRT2, hv * SQRT2, 1]}>
-        <MotionDiaphragm id={p.id} radius={1} z0={z0} colors={c}>
+        <MotionDiaphragm id={p.id} radius={1} z0={z0} colors={c} smokeDepth={Math.min(hu, hv) * SQRT2}>
           <group scale={[1 / (hu * SQRT2), 1 / (hv * SQRT2), 1]}>
             <mesh geometry={geom} position={[0, 0, z0]}>
               {isFoil ? (

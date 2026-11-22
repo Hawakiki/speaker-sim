@@ -10,24 +10,29 @@
  *     2장 "Transducer drive mechanisms", Colloms "High Performance Loudspeakers" 6판 부품 장) 에 흔한 자릿수
  */
 import type { CoilFormerId, CoilWireId, MagnetMaterialId, SurroundMaterialId, SurroundProfileId } from '../scene/types'
+import { ALUMINUM_MELT_C, COPPER_MELT_C } from '../sim/nonlinear/failure'
 
 export const MU0 = 4e-7 * Math.PI
 
-/** 코일 선재: 밀도 [kg/m³], 비저항 [Ω·m] (20 °C), 비열 [J/(kg·K)] */
+/**
+ * 코일 선재: 밀도 [kg/m³], 비저항 [Ω·m] (20 °C), 비열 [J/(kg·K)], 녹는점 [°C] (코일 사망 온도의 절대 상한 —
+ * sim/nonlinear/failure.ts, CCAW 는 알루미늄 심이 먼저 녹음)
+ */
 export interface WireMaterial {
   readonly name: string
   readonly rho: number
   readonly resistivity: number
   readonly heat: number
+  readonly meltC: number
 }
 
 export const WIRE: Readonly<Record<CoilWireId, WireMaterial>> = {
   // 풀림 구리 IEC 60028: 1.7241e-8 Ω·m (100 % IACS)
-  copper: { name: '구리', rho: 8960, resistivity: 1.724e-8, heat: 385 },
+  copper: { name: '구리', rho: 8960, resistivity: 1.724e-8, heat: 385, meltC: COPPER_MELT_C },
   // CCAW 15 % (부피): 전도율 = 0.15·σ_Cu + 0.85·σ_Al (병렬) → 2.57e-8, 밀도 0.15·8960 + 0.85·2700 = 3640, 비열은 질량 가중
-  ccaw: { name: '구리 입힌 알루미늄 (CCAW)', rho: 3640, resistivity: 2.57e-8, heat: 708 },
+  ccaw: { name: '구리 입힌 알루미늄 (CCAW)', rho: 3640, resistivity: 2.57e-8, heat: 708, meltC: ALUMINUM_MELT_C },
   // 알루미늄 1350 (61 % IACS) 2.82e-8
-  aluminum: { name: '알루미늄', rho: 2700, resistivity: 2.82e-8, heat: 897 },
+  aluminum: { name: '알루미늄', rho: 2700, resistivity: 2.82e-8, heat: 897, meltC: ALUMINUM_MELT_C },
 }
 
 /**
@@ -47,6 +52,10 @@ export const COIL_ADHESIVE_FILL = 0.5
  * 보빈 재질. 두께는 1" 코일 기준 (코일 지름에 따라 0.6–2 배로 비례), 열 등급 허용 상승 [K] 은 보빈 + 같이 쓰는 접착제의
  * 흔한 한계 (종이 + 일반 접착제 ≈ 140–150 °C, 캡톤·유리섬유·알루미늄 + 고온 에폭시 ≈ 180–200 °C) 에서 주위 20 °C 와
  * 여유를 뺀 값. 전도율 [S/m] 은 맴돌이 댐핑용 (알루미늄만 의미 있음, 슬릿 없는 보빈 가정).
+ * 사망 온도 failC [°C] = 보빈 + 접착 이음이 몇 초 안에 무너지는 단기 한계 (재료 핸드북 범위의 아래쪽):
+ *   종이: 크라프트지 자연 발화 218–246 °C (흔히 "화씨 451 도" ≈ 233 °C) 에 일반 접착제 → 230
+ *   캡톤·알루미늄: 폴리이미드 필름은 400 °C 를 견디지만 고온 에폭시 이음의 단기 한계 250–300 °C → 300
+ *   유리섬유: 에폭시 적층판 분해 온도 Td (5 % 무게 감소) 300–340 °C, 이음 포함 → 280
  */
 export interface FormerMaterial {
   readonly name: string
@@ -60,14 +69,21 @@ export interface FormerMaterial {
   readonly sigma: number
   /** 정격 입력에서 허용하는 코일 온도 상승 [K] */
   readonly allowedRise: number
+  /** 코일 사망 온도 [°C] (단기 한계) */
+  readonly failC: number
 }
 
 export const FORMER: Readonly<Record<CoilFormerId, FormerMaterial>> = {
-  paper: { name: '종이 (크라프트)', rho: 800, thickness: 0.15e-3, heat: 1340, conductivity: 0.05, sigma: 0, allowedRise: 120 },
-  kapton: { name: '캡톤 (폴리이미드)', rho: 1420, thickness: 0.075e-3, heat: 1090, conductivity: 0.12, sigma: 0, allowedRise: 150 },
-  glassFiber: { name: '유리섬유 (에폭시 적층)', rho: 1850, thickness: 0.1e-3, heat: 800, conductivity: 0.3, sigma: 0, allowedRise: 160 },
+  paper: { name: '종이 (크라프트)', rho: 800, thickness: 0.15e-3, heat: 1340, conductivity: 0.05, sigma: 0, allowedRise: 120, failC: 230 },
+  kapton: { name: '캡톤 (폴리이미드)', rho: 1420, thickness: 0.075e-3, heat: 1090, conductivity: 0.12, sigma: 0, allowedRise: 150, failC: 300 },
+  glassFiber: { name: '유리섬유 (에폭시 적층)', rho: 1850, thickness: 0.1e-3, heat: 800, conductivity: 0.3, sigma: 0, allowedRise: 160, failC: 280 },
   // 알루미늄 1100/3003 계열 박 (전도율 3.4–3.7e7 S/m)
-  aluminum: { name: '알루미늄', rho: 2700, thickness: 0.1e-3, heat: 897, conductivity: 200, sigma: 3.5e7, allowedRise: 160 },
+  aluminum: { name: '알루미늄', rho: 2700, thickness: 0.1e-3, heat: 897, conductivity: 200, sigma: 3.5e7, allowedRise: 160, failC: 300 },
+}
+
+/** 설계 코일의 사망 온도 [°C]: 보빈·접착 단기 한계와 선재 녹는점 중 낮은 것 */
+export function designCoilFailC(coil: { readonly former: CoilFormerId; readonly wire: CoilWireId }): number {
+  return Math.min(FORMER[coil.former].failC, WIRE[coil.wire].meltC)
 }
 
 /**

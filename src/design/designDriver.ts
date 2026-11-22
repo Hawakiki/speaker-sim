@@ -27,7 +27,8 @@
  *   8. 열: 코일 열용량 = Σ m·c (선·피복·보빈), 코일 → 자석 열저항 = 틈 전도 (공기 또는 자성유체) ∥ 틈 밖 코일 면 대류,
  *      자석 → 주위 = 모터·프레임 면 대류·복사 (parts.HEAT_TRANSFER), 자석 열용량 = 자석 + 철 + 프레임 절반.
  *      정격 입력 = 허용 코일 상승 (보빈·접착제 등급, parts.FORMER.allowedRise) / (Rv + Rm) — sim/nonlinear/thermal 의
- *      2차 열 회로가 정격에서 정상 상태로 그 상승에 닿는다.
+ *      2차 열 회로가 정격에서 정상 상태로 그 상승에 닿는다. 코일 사망 온도 = 보빈·접착 단기 한계와 선재 녹는점 중 낮은 것
+ *      (parts.designCoilFailC → nonlinear.coilFailC).
  *   9. 서라운드 마디 (model.surround → sim/materials withBreakup): 움직이는 몫 질량 m_s/3, 방사 면적 π·a·w (Sd 에 들어 있는
  *      서라운드 절반), 자체 공진 = 굽은 띠 굽힘 공진 (양끝 고정 보 × 곡률 배수, parts.SURROUND_PROFILE) → 굽힘 강성.
  */
@@ -51,6 +52,7 @@ import {
   AIR_CONDUCTIVITY,
   CLAMPED_BEAM_LAMBDA2,
   COIL_POLYMER,
+  designCoilFailC,
   FERROFLUID,
   FORMER,
   FRAME,
@@ -539,7 +541,7 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
     ...(d.rearChamber ? { sealedRear: true } : {}),
     material: { material: d.diaphragm.material, thickness: d.diaphragm.thickness },
     surround: surroundNode,
-    nonlinear: { bl, kms, le, xmech: Xmech, powerRating, thermal: { rthVc, cthVc, rthMag, cthMag } },
+    nonlinear: { bl, kms, le, xmech: Xmech, powerRating, thermal: { rthVc, cthVc, rthMag, cthMag }, coilFailC: designCoilFailC(d.coil) },
     design: d,
   }
   return { model, derived, issues }

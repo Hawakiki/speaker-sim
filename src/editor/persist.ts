@@ -44,6 +44,7 @@ import { normalizeSections } from './horn/sections'
 import { hornProblems } from './problems'
 import type { BoxFill, FillMaterial } from '../sim/boxFill'
 import { DIAPHRAGM_MATERIALS } from '../sim/materials'
+import { AMBIENT_C, COPPER_MELT_C } from '../sim/nonlinear/failure'
 import type { CableSpec, Stranding } from '../sim/cable'
 import type { PortCrossSection } from '../sim/systems/vented'
 import type { DriverDesign } from '../scene/types'
@@ -376,6 +377,8 @@ function nonlinearSpec(v: unknown, p: string): NonlinearSpec {
           },
         }
       : {}),
+    // 주위보다 높고 구리 녹는점 (절대 상한) 이하
+    ...(o.coilFailC !== undefined ? { coilFailC: num(o.coilFailC, `${p}.coilFailC`, AMBIENT_C + 1, COPPER_MELT_C) } : {}),
   }
 }
 

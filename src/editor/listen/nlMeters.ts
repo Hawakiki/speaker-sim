@@ -3,10 +3,12 @@
  *   nonlinearPathData: 계산 결과 → 그래프에 넣을 값 (FIR × 디지털 배율, 렌더러 설정, 처음 온도 이어 받기).
  *   engineMeterValues: 선형 계기 행 (IrSet.meters 순서) 에 엔진 실제 값 (드라이버·PR 변위, 포트 속도) 을 맞춰 넣는다.
  *   reduceFrames: 워크릿 계기 묶음 여러 개 → 최댓값 (최근 1 초·최대 기록).
+ *   coilRows·newDeaths: 코일 온도·상태 행, 사건 기록 (코일 사망 — sim/nonlinear/failure).
  */
 import type { IrData, NonlinearPathData } from './graph'
 import type { MeterSet } from './compute'
 import { DIGITAL_SCALE } from './levels'
+import { coilCelsius, coilState } from '../../sim/nonlinear/failure'
 import { compressionAt, type NonlinearSet } from './nlCompute'
 import type { NlMeterFrame, RendererConfig } from './nlRenderer'
 
@@ -31,7 +33,36 @@ export function rememberTemps(prev: TempMemory, set: NonlinearSet, f: NlMeterFra
   return mem
 }
 
-export function nonlinearPathData(set: NonlinearSet, temps: TempMemory | null = null): NonlinearPathData {
+/** 드라이버 id → [왼쪽, 오른쪽] 죽은 순간 코일 상승 [K] (0 = 살아 있음) — 설계를 바꿔도 탄 코일은 그대로 */
+export type DeadMemory = ReadonlyMap<string, readonly [number, number]>
+
+/** 계기 묶음 → 사망 기억 (묶은 웨이마다 같은 값) */
+export function rememberDead(prev: DeadMemory, set: NonlinearSet, f: NlMeterFrame): DeadMemory {
+  const mem = new Map(prev)
+  set.drivers.forEach((d, i) => {
+    const v: [number, number] = [f.dead[2 * i] ?? 0, f.dead[2 * i + 1] ?? 0]
+    const isDead = v[0] > 0 || v[1] > 0
+    for (const id of d.ids) {
+      if (isDead) mem.set(id, v)
+      else mem.delete(id)
+    }
+  })
+  return mem
+}
+
+/** 묶음의 기억한 사망: 웨이 중 하나라도 죽었으면 (가장 큰 값) */
+function rememberedDead(dead: DeadMemory, ids: readonly string[], ch: 0 | 1): number {
+  let t = 0
+  for (const id of ids) t = Math.max(t, dead.get(id)?.[ch] ?? 0)
+  return t
+}
+
+export function nonlinearPathData(
+  set: NonlinearSet,
+  temps: TempMemory | null = null,
+  dead?: DeadMemory,
+): NonlinearPathData {
+  const anyDead = dead !== undefined && set.drivers.some((d) => rememberedDead(dead, d.ids, 0) > 0 || rememberedDead(dead, d.ids, 1) > 0)
   const config: RendererConfig = {
     blueprint: set.blueprint,
     taps: set.taps,
@@ -45,6 +76,14 @@ export function nonlinearPathData(set: NonlinearSet, temps: TempMemory | null = 
           initialTemps: {
             coil: set.drivers.map((d) => rememberedTemp(temps, d.ids, 0)),
             magnet: set.drivers.map((d) => rememberedTemp(temps, d.ids, 1)),
+          },
+        }
+      : {}),
+    ...(anyDead
+      ? {
+          initialDead: {
+            left: set.drivers.map((d) => rememberedDead(dead, d.ids, 0)),
+            right: set.drivers.map((d) => rememberedDead(dead, d.ids, 1)),
           },
         }
       : {}),
@@ -76,6 +115,11 @@ export function reduceFrames(frames: readonly NlMeterFrame[]): NlMeterFrame | nu
     idle += f.idle
   }
   const run = Math.max(1, samples - idle)
+  const min = (pick: (f: NlMeterFrame) => Float32Array) => {
+    const out = new Float32Array(pick(frames[0]).length).fill(1)
+    for (const f of frames) pick(f).forEach((v, i) => (out[i] = Math.min(out[i], v)))
+    return out
+  }
   return {
     excursion: max((f) => f.excursion),
     prExcursion: max((f) => f.prExcursion),
@@ -83,6 +127,10 @@ export function reduceFrames(frames: readonly NlMeterFrame[]): NlMeterFrame | nu
     chuff: max((f) => f.chuff),
     coil: lastF.coil,
     magnet: lastF.magnet,
+    dead: lastF.dead,
+    protect: min((f) => f.protect),
+    protectThermal: min((f) => f.protectThermal),
+    protectExcursion: min((f) => f.protectExcursion),
     iterations: it / run,
     degraded: deg / run,
     failures: fail,
@@ -103,6 +151,10 @@ export function maxFrame(a: NlMeterFrame | null, b: NlMeterFrame): NlMeterFrame 
     chuff: m(a.chuff, b.chuff),
     coil: m(a.coil, b.coil),
     magnet: m(a.magnet, b.magnet),
+    // 사망은 마지막 상태 (수리하면 풀림), 보호는 가장 많이 줄인 값
+    protect: b.protect.map((v, i) => Math.min(v, a.protect[i] ?? 1)),
+    protectThermal: b.protectThermal.map((v, i) => Math.min(v, a.protectThermal[i] ?? 1)),
+    protectExcursion: b.protectExcursion.map((v, i) => Math.min(v, a.protectExcursion[i] ?? 1)),
     iterations: Math.max(a.iterations, b.iterations),
     degraded: Math.max(a.degraded, b.degraded),
     failures: a.failures + b.failures,
@@ -128,10 +180,77 @@ export function engineMeterValues(meters: readonly MeterSet[], set: NonlinearSet
   })
 }
 
-/** 코일 행: 드라이버마다 온도 상승 [K], 코일 온도 [°C], 출력 눌림 [dB] */
+/**
+ * 코일 행: 드라이버마다 온도 상승 [K], 코일 온도 [°C], 출력 눌림 [dB], 정격·사망 온도, 상태 (failure.coilState),
+ * 죽은 채널 (왼쪽·오른쪽, 모노면 둘 다) 과 죽은 순간 온도 [°C] (둘 중 큰 값).
+ */
 export function coilRows(set: NonlinearSet, f: NlMeterFrame | null) {
   return set.drivers.map((d, i) => {
     const dT = f ? f.coil[i] : 0
-    return { id: d.id, label: d.label, dT, celsius: 20 + dT, db: compressionAt(d.compressionDb, dT), rated: d.powerRating }
+    const dl = f ? (f.dead[2 * i] ?? 0) : 0
+    const dr = f ? (f.dead[2 * i + 1] ?? 0) : 0
+    const dead = dl > 0 || dr > 0
+    const celsius = coilCelsius(dT)
+    return {
+      id: d.id,
+      label: d.label,
+      dT,
+      celsius,
+      db: compressionAt(d.compressionDb, dT),
+      rated: d.powerRating,
+      ratedC: d.coilRatedC,
+      failC: d.coilFailC,
+      failDefault: d.failDefault,
+      state: coilState(celsius, d.coilRatedC, dead),
+      deadSides: { left: dl > 0, right: dr > 0 },
+      deathC: dead ? coilCelsius(Math.max(dl, dr)) : null,
+    }
   })
+}
+
+export type CoilRow = ReturnType<typeof coilRows>[number]
+
+/** 사건 기록에 남기는 최근 건수 */
+export const EVENT_LOG_LIMIT = 20
+
+/** 사건 기록 한 줄 */
+export interface CoilEvent {
+  /** 고유 번호 (React key) */
+  readonly seq: number
+  /** 벽시계 시각 [ms since epoch] · 재생 위치 [s] (없으면 null) */
+  readonly at: number
+  readonly position: number | null
+  readonly label: string
+  /** 'left' | 'right' | 'both' (모노·양쪽 같이) */
+  readonly side: 'left' | 'right' | 'both'
+  readonly celsius: number
+  readonly cause: 'thermal' | 'repair'
+}
+
+/** 사망 기억 → 계기 묶음의 dead 배열 모양 (새 엔진의 첫 묶음과 비교할 "앞 상태") */
+export function deadArray(set: NonlinearSet, dead: DeadMemory): Float32Array {
+  const out = new Float32Array(2 * set.drivers.length)
+  set.drivers.forEach((d, i) => {
+    out[2 * i] = rememberedDead(dead, d.ids, 0)
+    out[2 * i + 1] = rememberedDead(dead, d.ids, 1)
+  })
+  return out
+}
+
+/**
+ * 새 사망 사건: 앞 상태 (prevDead, 계기 묶음의 dead 모양) 에선 살아 있다가 이번 (next) 에 죽은 (드라이버, 채널).
+ * 두 채널이 같이 죽으면 하나로.
+ */
+export function newDeaths(set: NonlinearSet, prevDead: ArrayLike<number> | null, next: NlMeterFrame): { index: number; side: CoilEvent['side']; rise: number }[] {
+  const out: { index: number; side: CoilEvent['side']; rise: number }[] = []
+  set.drivers.forEach((_d, i) => {
+    const was = (ch: number) => (prevDead ? (prevDead[2 * i + ch] ?? 0) > 0 : false)
+    const now = (ch: number) => (next.dead[2 * i + ch] ?? 0) > 0
+    const l = now(0) && !was(0)
+    const r = now(1) && !was(1)
+    if (l && r) out.push({ index: i, side: 'both', rise: Math.max(next.dead[2 * i], next.dead[2 * i + 1]) })
+    else if (l) out.push({ index: i, side: 'left', rise: next.dead[2 * i] })
+    else if (r) out.push({ index: i, side: 'right', rise: next.dead[2 * i + 1] })
+  })
+  return out
 }

@@ -15,11 +15,18 @@
  *   에서 선형 응답 비. 합 = 전체 눌림 (dB).
  * 최대 음압: 주파수마다 먼저 걸리는 한계의 입력 (선형 모델) → 그 입력의 선형 SPL. 한계 기준:
  *   편심 = 드라이버·PR 피크 편심 Xmax (Klippel 정의: Bl 82 %·Cms 75 % — 이 엔진의 기본 곡선이 맞춤),
- *   열 = 사인 코일 전력 = 정격 입력, 포트 = 공기 속도 피크 17 m/s (ui/design PORT_NOISE_VELOCITY, 바람 소리).
+ *   열 = 사인 코일 전력 = 정격 입력, 포트 = 공기 속도 피크 17 m/s (ui/design PORT_NOISE_VELOCITY, 바람 소리),
+ *   열 사망 = 그 톤을 계속 틀었을 때 정상 상태 코일 온도가 사망 온도에 닿는 입력 (아래).
  *   그 입력으로 엔진을 돌린 실제 기본파 SPL 도 같이 (비선형 눌림 포함).
+ * 코일 사망 (sim/nonlinear/failure): 계단 사인 한 걸음은 짧아 측정 중에는 열을 끄지만, 같은 레벨·톤을 계속 틀면
+ *   (열 몫 눌림과 같은 정상 상태 가정) 코일 상승은 r = P(r)·(R_v + R_m), P(r) = V²·|I(f; r)|²·Re₀(1 + α·r) 의 고정점에
+ *   간다. 전압 구동이라 P(r) 은 r 에 따라 줄어 고정점이 하나 → "정상 상태가 사망 상승 r_f 에 닿음" ⇔ V²·S(f) ≥ r_f,
+ *   S(f) = (R_v + R_m)·|I(f; r_f)|²·Re₀(1 + α·r_f) (1 V 당, 그 코일만 r_f 로 데운 선형 응답). 문턱 V_f = √(r_f / S).
+ *   레벨 전압이 V_f 이상인 칸은 THD 대신 "코일 사망" (가장 낮은 V_f 의 유닛).
  */
 import { STANDARD_AIR } from '../sim/air'
-import { ALPHA_CU, COIL_TEMP_LIMIT } from '../sim/nonlinear/curves'
+import { ALPHA_CU } from '../sim/nonlinear/curves'
+import { AMBIENT_C } from '../sim/nonlinear/failure'
 import { thermalSteadyState } from '../sim/nonlinear/thermal'
 import { besselJ } from '../sim/special'
 import { PORT_NOISE_VELOCITY } from '../ui/design'
@@ -39,8 +46,8 @@ export const DEFAULT_TONES: readonly number[] = [
 /** 분석할 최고 고조파 차수·주파수 */
 export const MAX_HARMONIC = 9
 export const HARMONIC_LIMIT = 20000
-/** 주위 온도 [°C] */
-export const AMBIENT_C = 20
+/** 주위 온도 [°C] (sim/nonlinear/failure) */
+export { AMBIENT_C }
 
 export const wattsToVolts = (w: number): number => Math.sqrt(NOMINAL_LOAD * w)
 
@@ -155,9 +162,11 @@ export interface DistortionLevel {
   readonly excursionRatio: readonly Float64Array[]
   /** 드라이버별 정상 상태 코일 온도 [°C] (분홍 잡음, 이 레벨) */
   readonly coilTempC: readonly number[]
+  /** 톤별: 이 레벨로 계속 틀면 먼저 죽는 드라이버 번호 (drivers 색인, 살면 −1) — 그 칸은 THD 대신 "코일 사망" */
+  readonly coilDeath: Int32Array
 }
 
-export type LimitKind = 'excursion' | 'thermal' | 'port'
+export type LimitKind = 'excursion' | 'thermal' | 'coilDeath' | 'port'
 
 export interface MaxSplResult {
   /** 한계별 그 한계만의 최대 SPL [dB] */
@@ -201,8 +210,16 @@ export interface ImdResult {
 export interface DistortionResult {
   readonly tones: Float64Array
   readonly levels: readonly DistortionLevel[]
-  /** 드라이버 (웨이) id·Xmax·정격 입력 (엔진 순서) */
-  readonly drivers: readonly { readonly id: string; readonly xmax: number; readonly powerRating: number; readonly ratingDefault: boolean }[]
+  /** 드라이버 (웨이) id·Xmax·정격 입력·정격 온도·사망 온도 [°C] (엔진 순서) */
+  readonly drivers: readonly {
+    readonly id: string
+    readonly xmax: number
+    readonly powerRating: number
+    readonly ratingDefault: boolean
+    readonly coilRatedC: number
+    readonly coilFailC: number
+    readonly failDefault: boolean
+  }[]
   readonly maxSpl: MaxSplResult
   readonly imd: readonly ImdResult[]
   /** 계산 시간 [ms] */
@@ -243,6 +260,26 @@ export function pinkNoiseCoilRise(se: SceneEngine, volts: number): number[] {
     if (delta < 0.01) break
   }
   return rise
+}
+
+/**
+ * 사인 연속 입력의 코일 사망 문턱 [V RMS] (드라이버 × 주파수, 머리 주석 "코일 사망"). 그 코일만 사망 상승으로 데운
+ * 선형 응답으로 S(f) 를 구한다 (다른 코일은 차가움 — 패시브 망에서 다른 코일이 데워진 만큼의 작은 상호 영향은 뺌).
+ * 사망 온도가 없으면 (Infinity) Infinity.
+ */
+export function sineDeathVolts(se: SceneEngine, freqs: ArrayLike<number>): Float64Array[] {
+  const eng = se.engine
+  return se.drivers.map((d, k) => {
+    const rf = eng.failureRise(k)
+    if (!Number.isFinite(rf)) return new Float64Array(freqs.length).fill(Infinity)
+    const ed = eng.spec.drivers[k]
+    const p = eng.linearResponse(freqs, se.drivers.map((_x, j) => (j === k ? rf : 0))).probes[ed.pI]
+    const rth = d.nl.thermal.rthVc + d.nl.thermal.rthMag
+    return Float64Array.from(freqs, (_f, i) => {
+      const S = (rth * (p.re[i] ** 2 + p.im[i] ** 2) * ed.Re * (1 + ALPHA_CU * rf)) / (ed.count ?? 1)
+      return S > 0 ? Math.sqrt(rf / S) : Infinity
+    })
+  })
 }
 
 /** 기본 IMD 주파수: f₂ = 동축이면 4 kHz, 아니면 1 kHz. f₁ = f₂ 를 가장 크게 내는 방사체를 움직이는 진동판이 Xmax 대비 가장 많이 움직이는 후보 */
@@ -414,6 +451,10 @@ export function measureDistortion(scene: SpeakerScene, options: DistortionOption
     const iRms = Math.sqrt(d.nl.powerRating / d.Re)
     limits.push({ kind: 'thermal', id: d.id, vRms: Float64Array.from(tones, (_f, i) => iRms / Math.hypot(p.re[i], p.im[i])) })
   })
+  const deathVolts = sineDeathVolts(se48, tones)
+  se48.drivers.forEach((d, k) => {
+    if (deathVolts[k].some(Number.isFinite)) limits.push({ kind: 'coilDeath', id: d.id, vRms: deathVolts[k] })
+  })
   const vMax = new Float64Array(nt).fill(Infinity)
   const limiting = new Int32Array(nt).fill(-1)
   limits.forEach((l, li) =>
@@ -459,6 +500,14 @@ export function measureDistortion(scene: SpeakerScene, options: DistortionOption
     const sl = new Float64Array(nt)
     const cnl = new Float64Array(nt)
     const xr = se48.drivers.map(() => new Float64Array(nt))
+    const vLevel = wattsToVolts(w)
+    const coilDeath = Int32Array.from(tones, (_f, i) => {
+      let best = -1
+      deathVolts.forEach((v, k) => {
+        if (vLevel >= v[i] && (best < 0 || v[i] < deathVolts[best][i])) best = k
+      })
+      return best
+    })
     toneRes.forEach((t, i) => {
       const L = t.levels[li]
       const h = L.harmonics.map((c) => Math.hypot(c.re, c.im))
@@ -485,6 +534,7 @@ export function measureDistortion(scene: SpeakerScene, options: DistortionOption
       compressionThermal: thermal[li].ratio,
       excursionRatio: xr,
       coilTempC: thermal[li].rise.map((r) => AMBIENT_C + r),
+      coilDeath,
     }
   })
 
@@ -506,12 +556,17 @@ export function measureDistortion(scene: SpeakerScene, options: DistortionOption
   return {
     tones,
     levels: distLevels,
-    drivers: se48.drivers.map((d) => ({ id: d.id, xmax: d.Xmax, powerRating: d.nl.powerRating, ratingDefault: d.nl.defaults.powerRating })),
+    drivers: se48.drivers.map((d) => ({
+      id: d.id,
+      xmax: d.Xmax,
+      powerRating: d.nl.powerRating,
+      ratingDefault: d.nl.defaults.powerRating,
+      coilRatedC: d.nl.coilRatedC,
+      coilFailC: d.nl.coilFailC,
+      failDefault: d.nl.defaults.coilFail,
+    })),
     maxSpl,
     imd,
     ms: performance.now() - t0,
   }
 }
-
-/** 코일 온도 한계 [°C] (정보 표시) */
-export { COIL_TEMP_LIMIT }

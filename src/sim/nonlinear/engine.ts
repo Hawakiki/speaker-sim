@@ -16,6 +16,12 @@
  *   4점 라그랑주 분수 지연. 정지 상태 (x = 0) 에서 D = D₀ (정수) 라 보간이 정확히 항등 → 선형 응답은 z^{−D₀} 뿐.
  * 워크릿용: blueprint()/fromBlueprint (이산화한 계 + 곡선 값을 구조적 복제로), 블록 뉴턴 예산 (blockBudget),
  *   프로브 탭 (createBuffers taps), 조용한 구간 식기 (cool).
+ * 코일 사망 (failure.ts): 열 갱신 뒤 코일 상승이 사망 온도 − 주위에 닿으면 그 드라이버는 다음 샘플부터 개방 회로.
+ *   재이산화 없이 전기 직렬 전압원 q_e 의 식을 "코일 전류 = 0" 제약으로 바꾼다 (잔차 r_e = Re₀·i) — q_e 는 끊긴 코일 양 끝에
+ *   걸리는 전압이 되고, 회로의 나머지 (패시브 크로스오버·다른 유닛) 는 그 가지가 열린 회로를 그대로 푼다 (정확한 개방).
+ *   진동판은 기계 회로에 그대로 남아 상자 압력에 끌려 다닌다 (실제 죽은 유닛처럼). 수리 (repair) = 새 유닛: 상태·온도 0.
+ * 유닛 보호 (setProtection, 기본 꺼짐): 실제 액티브 스피커의 보호 DSP 처럼 모델 상태 (코일 온도·진동판 변위) 를 보고
+ *   그 유닛을 먹이는 입력 (앰프 채널) 의 게인을 줄인다 — 아래 PROTECT_* 주석.
  */
 import { Complex } from '../complex'
 import { solveComplexInPlace } from '../linalg'
@@ -29,9 +35,28 @@ import {
   type DriverNonlinearity,
   type DriverNonlinearityData,
 } from './curves'
+import { AMBIENT_C } from './failure'
 import { SosChain, type Biquad } from './iir'
 import { discretize, type DiscreteSystem, type TdNetwork, type TdProbe } from './netlist'
 import { thermalStep, type ThermalStep } from './thermal'
+
+/**
+ * 유닛 보호 (보호 DSP 의 흔한 두 갈래 — 코일 온도 모델 리미터 + 변위 리미터. Klippel "Active protection of loudspeakers"
+ * 응용 노트, 액티브 스피커·스피커 관리 앰프 (드라이버 프리셋으로 패시브 상자를 지키는 프로 앰프) 의 공개 설명 수준).
+ *   열: 코일 상승 T 가 시작점 T₀ (정격 온도, 사망이 정격보다 낮게 적혔으면 사망의 80 %) 을 넘으면
+ *       g_th = (T_lim − T)/(T_lim − T₀) (0–1), T_lim = T₀ + PROTECT_THERMAL_SPAN·(T_fail − T₀).
+ *       코일 전력 ∝ g² 이라 T_lim 에서 전력이 0 → 코일은 T_lim 을 넘지 못한다 (dT_v/dt = −(T_v − T_m)/(R_v C_v) ≤ 0).
+ *       코일 온도는 열 시정수 (≥ 1 s) 로 느리게 변해 샘플마다 바로 계산해도 게인이 매끈하다.
+ *   변위: |x| 가 PROTECT_X·xmech 를 넘는 샘플마다 g_x ← g_x·(1 − a·(1 − X_lim/|x|)) (공격 PROTECT_ATTACK_S),
+ *       아래면 1 쪽으로 풀림 (PROTECT_RELEASE_S). 되먹임 리미터라 처음 한두 봉우리는 조금 넘을 수 있다 (앞보기 없음).
+ *   거는 곳: 드라이버마다 요구 g = min(g_th, g_x) → 그 드라이버를 먹이는 입력 k 마다 min. 액티브 (웨이마다 앰프 채널) 면
+ *     그 웨이만, 패시브 (입력 하나) 면 상자 전체가 같이 줄어든다 (앰프 쪽 보호 — 패시브 크로스오버 안에는 DSP 가 없음).
+ *   보호 모델 = 엔진 상태 그대로 (모델 오차 없는 이상적 보호). 실제 제품은 모델 오차만큼 여유를 더 둔다.
+ */
+export const PROTECT_THERMAL_SPAN = 0.75
+export const PROTECT_X = 0.8
+export const PROTECT_ATTACK_S = 0.002
+export const PROTECT_RELEASE_S = 1
 
 export type SampleArray = Float32Array | Float64Array
 
@@ -99,6 +124,8 @@ export interface EngineSpec {
   readonly ports: readonly EnginePort[]
   readonly springs: readonly EngineSpring[]
   readonly outputs: readonly EngineOutput[]
+  /** 드라이버마다 그 코일을 먹이는 입력 번호 (보호가 줄일 곳). 없으면 처음 보호를 켤 때 선형 응답으로 정함 (computeFeed) */
+  readonly feed?: readonly (readonly number[])[]
 }
 
 export interface EngineOptions {
@@ -145,16 +172,17 @@ export interface EngineBlueprint {
   readonly springs: readonly (Omit<EngineSpring, 'kms'> & { readonly kms: CurveParams })[]
   readonly outputs: readonly EngineOutput[]
   readonly options: EngineOptions
+  readonly feed?: readonly (readonly number[])[]
 }
 
 /** 엔진 상태 사본 (saveState/loadState — 구조적 복제 가능). 통계는 넣지 않는다 */
 export interface EngineState {
-  /** 배열 상태: h, q, 외삽 q₋₁·q₋₂, ψ₋₁, 코일·자석 온도, ΔRe, LU */
+  /** 배열 상태: h, q, 외삽 q₋₁·q₋₂, ψ₋₁, 코일·자석 온도, ΔRe, LU, 사망, 보호 (변위 게인·입력 게인) */
   readonly arrays: readonly Float64Array[]
   readonly piv: Int32Array
   readonly chains: readonly Float64Array[]
   readonly delay: readonly Float64Array[]
-  /** [외삽 이력 수, LU 유효, θ, 지름길 수, 지연선 위치] */
+  /** [외삽 이력 수, LU 유효, θ, 지름길 수, 지연선 위치, 보호 켬] */
   readonly scalars: readonly number[]
 }
 
@@ -164,6 +192,8 @@ export interface Spectrum {
   readonly im: Float64Array
 }
 
+/** 입력 → 드라이버 연결로 보는 코일 전류 몫 (computeFeed) */
+const FEED_SHARE = 0.1
 /** 뉴턴 상대 허용오차 */
 const NEWTON_TOL = 1e-10
 /** 코드 반복 최대 횟수 · 수축 한계 (넘으면 새 야코비안) */
@@ -234,6 +264,21 @@ export class NonlinearEngine {
   private delayPos = 0
   private readonly motionDriver: Int32Array
   private readonly motionK: Float64Array
+  /** 사망 문턱 상승 [K] (사망 온도 − 주위), 사망 = 0 (살아 있음) 또는 죽은 순간의 코일 상승 [K] */
+  private readonly failRise: Float64Array
+  private readonly dead: Float64Array
+  /** 보호: 켬, 드라이버별 열 시작·한계 상승 [K], 변위 문턱 [m], 변위 게인 상태, 열 게인 (마지막), 입력별 게인 */
+  private protectOn = false
+  private readonly protT0: Float64Array
+  private readonly protTlim: Float64Array
+  private readonly protX: Float64Array
+  private readonly gX: Float64Array
+  private readonly gTh: Float64Array
+  private readonly protGain: Float64Array
+  private readonly protAttack: number
+  private readonly protRelease: number
+  /** 드라이버 d 가 입력 k 에서 먹으면 feedMask[d·nu + k] = 1 */
+  private feedMask: Uint8Array | null = null
 
   /** sys: 미리 이산화한 계 (fromBlueprint) — 없으면 spec.net 을 이산화 */
   constructor(spec: EngineSpec, opts: EngineOptions, sys?: DiscreteSystem) {
@@ -292,6 +337,21 @@ export class NonlinearEngine {
     this.tMag = new Float64Array(nd)
     this.dRe = new Float64Array(nd)
     this.thermalSteps = spec.drivers.map((d) => thermalStep(d.nl.thermal, 1 / opts.fs))
+    // 사망 문턱 (사망 온도가 없는 옛 직렬화 값이면 사망 없음)
+    this.failRise = Float64Array.from(spec.drivers, (d) => (d.nl.coilFailC > AMBIENT_C ? d.nl.coilFailC - AMBIENT_C : Infinity))
+    this.dead = new Float64Array(nd)
+    this.protT0 = Float64Array.from(spec.drivers, (d, i) => {
+      const rated = Number.isFinite(d.nl.coilRatedC) ? d.nl.coilRatedC - AMBIENT_C : Infinity
+      return Math.min(rated, 0.8 * this.failRise[i])
+    })
+    this.protTlim = Float64Array.from(spec.drivers, (_d, i) => this.protT0[i] + PROTECT_THERMAL_SPAN * (this.failRise[i] - this.protT0[i]))
+    this.protX = Float64Array.from(spec.drivers, (d) => (Number.isFinite(d.nl.xmech) && d.nl.xmech > 0 ? PROTECT_X * d.nl.xmech : Infinity))
+    this.gX = new Float64Array(nd).fill(1)
+    this.gTh = new Float64Array(nd).fill(1)
+    this.protGain = new Float64Array(nu).fill(1)
+    this.protAttack = 1 - Math.exp(-1 / (PROTECT_ATTACK_S * opts.fs))
+    this.protRelease = 1 - Math.exp(-1 / (PROTECT_RELEASE_S * opts.fs))
+    if (spec.feed) this.setFeed(spec.feed)
 
     // 도플러: 기본 지연 = 최대 변위 (벽 넘침 여유 1.5·xmech) 에서의 지연 변화 + 보간 여유 2
     const doppler = opts.doppler ?? true
@@ -312,12 +372,133 @@ export class NonlinearEngine {
     this.motionK = Float64Array.from(spec.outputs.map((o) => (doppler && o.motion ? o.motion.samplesPerMetre : 0)))
   }
 
-  /** 모든 상태 0 (온도 포함) */
+  /** 모든 상태 0 (온도·사망·보호 포함 — 새 유닛들) */
   reset(): void {
     this.resetSignal()
     this.tVc.fill(0)
     this.tMag.fill(0)
     this.dRe.fill(0)
+    this.dead.fill(0)
+    this.gX.fill(1)
+    this.gTh.fill(1)
+    this.protGain.fill(1)
+  }
+
+  /** 드라이버가 죽었는지 */
+  isDead(driver: number): boolean {
+    return this.dead[driver] > 0
+  }
+
+  /** 죽은 순간의 코일 상승 [K] (살아 있으면 0) */
+  deathRise(driver: number): number {
+    return this.dead[driver]
+  }
+
+  /** 사망 문턱 코일 상승 [K] (사망 온도 − 주위, 없으면 Infinity) */
+  failureRise(driver: number): number {
+    return this.failRise[driver]
+  }
+
+  /**
+   * 코일을 끊는다 (다음 샘플부터 개방 회로). rise = 기록할 사망 순간 상승 [K] (기본: 지금 코일 상승, 0 이하면 아주 작은 값).
+   * 뉴턴 이력 (외삽·LU) 은 식이 바뀌어 버린다.
+   */
+  kill(driver: number, rise = this.tVc[driver]): void {
+    this.dead[driver] = Math.max(rise, 1e-6)
+    this.luValid = false
+    this.history = 0
+  }
+
+  /** 수리 = 새 유닛으로 교체: 살리고 코일·자석 온도와 보호 상태를 0 으로 */
+  repair(driver: number): void {
+    this.dead[driver] = 0
+    this.tVc[driver] = 0
+    this.tMag[driver] = 0
+    this.dRe[driver] = 0
+    this.gX[driver] = 1
+    this.gTh[driver] = 1
+    this.luValid = false
+    this.history = 0
+  }
+
+  /** 유닛 보호 켬·끔 (처음 켤 때 입력 → 드라이버 연결을 정함). 끄면 게인 1 로 */
+  setProtection(on: boolean): void {
+    if (on && !this.feedMask) this.computeFeed()
+    this.protectOn = on
+    if (!on) {
+      this.gX.fill(1)
+      this.gTh.fill(1)
+      this.protGain.fill(1)
+    }
+  }
+
+  get protection(): boolean {
+    return this.protectOn
+  }
+
+  /** 드라이버 d 에 지금 걸린 보호 게인 (그 드라이버를 먹이는 입력 게인 중 가장 작은 값, 0–1) */
+  appliedGain(driver: number): number {
+    const m = this.feedMask
+    if (!this.protectOn || !m) return 1
+    const nu = this.sys.nu
+    let g = 1
+    for (let k = 0; k < nu; k++) if (m[driver * nu + k] && this.protGain[k] < g) g = this.protGain[k]
+    return g
+  }
+
+  /** 드라이버 d 자신의 보호 요구 게인 [열, 변위] (0–1) */
+  protectionDemand(driver: number): readonly [number, number] {
+    return [this.gTh[driver], this.gX[driver]]
+  }
+
+  /** 입력 → 드라이버 연결 (드라이버마다 입력 번호 목록) */
+  get feed(): readonly (readonly number[])[] | null {
+    const m = this.feedMask
+    if (!m) return null
+    const nu = this.sys.nu
+    return this.spec.drivers.map((_d, d) => Array.from({ length: nu }, (_x, k) => k).filter((k) => m[d * nu + k] === 1))
+  }
+
+  private setFeed(feed: readonly (readonly number[])[]): void {
+    const nu = this.sys.nu
+    const m = new Uint8Array(this.spec.drivers.length * nu)
+    feed.forEach((ks, d) => {
+      for (const k of ks) if (k >= 0 && k < nu) m[d * nu + k] = 1
+    })
+    this.feedMask = m
+  }
+
+  /**
+   * 입력 → 드라이버 연결을 선형 응답으로 정한다: 입력 k 하나만 켰을 때 코일 전류 |I_d,k(f)| 의 최댓값 (20 Hz–20 kHz,
+   * 1/3 옥타브) 이 그 드라이버의 가장 센 입력의 FEED_SHARE 이상이면 먹인다고 본다. 입력이 하나면 (패시브) 계산 없이 전부.
+   */
+  computeFeed(): readonly (readonly number[])[] {
+    const nu = this.sys.nu
+    const nd = this.spec.drivers.length
+    if (nu === 1) {
+      this.setFeed(this.spec.drivers.map(() => [0]))
+      return this.feed!
+    }
+    const freqs = Float64Array.from({ length: 31 }, (_v, i) => 20 * 2 ** (i / 3))
+    const saved = this.gains.slice()
+    const peak: number[][] = Array.from({ length: nd }, () => new Array<number>(nu).fill(0))
+    try {
+      for (let k = 0; k < nu; k++) {
+        for (let j = 0; j < nu; j++) this.gains[j] = j === k ? saved[j] : 0
+        const pr = this.linearResponse(freqs, this.spec.drivers.map(() => 0)).probes
+        this.spec.drivers.forEach((dr, d) => {
+          const p = pr[dr.pI]
+          for (let i = 0; i < freqs.length; i++) peak[d][k] = Math.max(peak[d][k], Math.hypot(p.re[i], p.im[i]))
+        })
+      }
+    } finally {
+      this.gains.set(saved)
+    }
+    this.setFeed(peak.map((row) => {
+      const mx = Math.max(...row)
+      return row.flatMap((v, k) => (mx > 0 && v >= FEED_SHARE * mx ? [k] : []))
+    }))
+    return this.feed!
   }
 
   /** 신호 상태만 0 (회로·필터·지연선), 온도는 그대로 — 조용한 구간을 건너뛸 때 */
@@ -357,7 +538,7 @@ export class NonlinearEngine {
   }
 
   private stateArrays(): Float64Array[] {
-    return [this.h, this.q, this.q1, this.q2, this.psiPrev, this.tVc, this.tMag, this.dRe, this.lu]
+    return [this.h, this.q, this.q1, this.q2, this.psiPrev, this.tVc, this.tMag, this.dRe, this.lu, this.dead, this.gX, this.gTh, this.protGain]
   }
 
   /** 지금 상태의 사본 (신호·열·뉴턴 이력) — loadState 로 되돌리면 그 뒤 출력이 비트 단위로 같다 */
@@ -367,7 +548,7 @@ export class NonlinearEngine {
       piv: this.piv.slice(),
       chains: this.chains.map((c) => c.saveState()),
       delay: this.delayBuf.map((b) => b.slice()),
-      scalars: [this.history, this.luValid ? 1 : 0, this.theta, this.sinceVerify, this.delayPos],
+      scalars: [this.history, this.luValid ? 1 : 0, this.theta, this.sinceVerify, this.delayPos, this.protectOn ? 1 : 0],
     }
   }
 
@@ -376,12 +557,14 @@ export class NonlinearEngine {
     this.piv.set(s.piv)
     this.chains.forEach((c, i) => c.loadState(s.chains[i]))
     this.delayBuf.forEach((b, i) => b.set(s.delay[i]))
-    const [history, luValid, theta, sinceVerify, delayPos] = s.scalars
+    const [history, luValid, theta, sinceVerify, delayPos, protect] = s.scalars
     this.history = history
     this.luValid = luValid === 1
     this.theta = theta
     this.sinceVerify = sinceVerify
     this.delayPos = delayPos
+    if (protect === 1 && !this.feedMask) this.computeFeed()
+    this.protectOn = protect === 1
   }
 
   /** 드라이버 자석 온도 상승 [K] */
@@ -400,6 +583,7 @@ export class NonlinearEngine {
       springs: s.springs.map((x) => ({ ...x, kms: x.kms.params })),
       outputs: s.outputs,
       options: this.opts,
+      ...(this.feed ? { feed: this.feed } : {}),
     }
   }
 
@@ -412,6 +596,7 @@ export class NonlinearEngine {
       ports: bp.ports,
       springs: bp.springs.map((x) => ({ ...x, kms: Curve.from(x.kms) })),
       outputs: bp.outputs,
+      ...(bp.feed ? { feed: bp.feed } : {}),
     }
     return new NonlinearEngine(spec, { ...bp.options, ...opts, fs: bp.sys.fs }, bp.sys)
   }
@@ -461,6 +646,7 @@ export class NonlinearEngine {
       } else this.itCap = this.maxIt
       const x = input[t]
       for (let k = 0; k < nu; k++) u[k] = this.gains[k] * this.chains[k].tick(x)
+      if (this.protectOn) for (let k = 0; k < nu; k++) u[k] *= this.protGain[k]
       // y₀ = Ph·h + Pu·u (모든 프로브)
       for (let p = 0; p < np; p++) {
         let s = 0
@@ -526,10 +712,13 @@ export class NonlinearEngine {
           this.tVc[d] = st.f11 * tv + st.f12 * tm + st.g1 * P
           this.tMag[d] = st.f21 * tv + st.f22 * tm + st.g2 * P
           this.dRe[d] = dr.Re * ALPHA_CU * this.tVc[d]
+          // 사망 문턱 (다음 샘플부터 개방 회로)
+          if (this.tVc[d] >= this.failRise[d] && this.dead[d] === 0) this.kill(d)
         }
         out.excursion[d][t] = xd
         out.coilTemp[d][t] = this.tVc[d]
       }
+      if (this.protectOn) this.updateProtection(y)
       if (taps && tapP) for (let k = 0; k < taps.length; k++) taps[k][t] = y[tapP[k]]
       // 상태 갱신 h' = A·h + B·u + Cq·q
       for (let s = 0; s < ns; s++) {
@@ -544,6 +733,40 @@ export class NonlinearEngine {
       }
       h.set(hNew)
       this.stats.samples++
+    }
+  }
+
+  /** 보호 게인 갱신 (이번 샘플 상태 → 다음 샘플 입력 게인, 머리 주석 PROTECT_*) */
+  private updateProtection(y: Float64Array): void {
+    const drivers = this.spec.drivers
+    const nd = drivers.length
+    const nu = this.sys.nu
+    const g = this.protGain
+    g.fill(1)
+    const m = this.feedMask
+    for (let d = 0; d < nd; d++) {
+      if (this.dead[d] > 0) continue
+      // 열
+      const T = this.tVc[d]
+      const T0 = this.protT0[d]
+      let gt = 1
+      if (T > T0) {
+        gt = (this.protTlim[d] - T) / (this.protTlim[d] - T0)
+        if (!(gt > 0)) gt = 0
+        else if (gt > 1) gt = 1
+      }
+      this.gTh[d] = gt
+      // 변위
+      const X = this.protX[d]
+      let gx = this.gX[d]
+      if (X < Infinity) {
+        const ax = Math.abs(y[drivers[d].pX])
+        if (ax > X) gx *= 1 - this.protAttack * (1 - X / ax)
+        else gx += (1 - gx) * this.protRelease
+        this.gX[d] = gx
+      }
+      const gd = gt < gx ? gt : gx
+      if (m) for (let k = 0; k < nu; k++) if (m[d * nu + k] && gd < g[k]) g[k] = gd
     }
   }
 
@@ -599,18 +822,31 @@ export class NonlinearEngine {
       const Bl0 = dr.Bl
       const Le0 = dr.Le
       const dRe = this.dRe[d]
-      const psi = Le0 * (l - 1) * i
-      const fe = dRe * i + Bl0 * (b - 1) * v + (psi - this.psiPrev[d]) / T
       const fm = -Bl0 * (b - 1) * i + dr.Kms * (k - 1) * x + w[0] - 0.5 * i * i * Le0 * l1
-      r[dr.qe] = q[dr.qe] - fe
+      const open = this.dead[d] > 0
+      if (open) {
+        // 끊긴 코일: q_e 는 전류를 0 으로 만드는 전압 (잔차 Re₀·i — 전압 단위로 맞춤)
+        r[dr.qe] = dr.Re * i
+        this.termScale[dr.qe] = 0
+      } else {
+        const psi = Le0 * (l - 1) * i
+        const fe = dRe * i + Bl0 * (b - 1) * v + (psi - this.psiPrev[d]) / T
+        r[dr.qe] = q[dr.qe] - fe
+        // 항 크기 (반올림 기준): ψ/T 와 ψ₋₁/T 는 크고 서로 거의 상쇄된다
+        this.termScale[dr.qe] = Math.abs(dRe * i) + Math.abs(Bl0 * (b - 1) * v) + (Math.abs(psi) + Math.abs(this.psiPrev[d])) / T
+      }
       r[dr.qm] = q[dr.qm] - fm
-      // 항 크기 (반올림 기준): ψ/T 와 ψ₋₁/T 는 크고 서로 거의 상쇄된다
-      this.termScale[dr.qe] = Math.abs(dRe * i) + Math.abs(Bl0 * (b - 1) * v) + (Math.abs(psi) + Math.abs(this.psiPrev[d])) / T
       this.termScale[dr.qm] = Math.abs(Bl0 * (b - 1) * i) + Math.abs(dr.Kms * (k - 1) * x) + Math.abs(w[0]) + Math.abs(0.5 * i * i * Le0 * l1)
       if (!jac) continue
-      sub(dr.qe, dr.pI, dRe + (Le0 * (l - 1)) / T)
-      sub(dr.qe, dr.pU, Bl0 * (b - 1))
-      sub(dr.qe, dr.pX, Bl0 * b1 * v + (Le0 * l1 * i) / T)
+      if (open) {
+        // ∂r_e/∂q = Re₀·Pq[i,:] (항등 몫 없음)
+        this.J[dr.qe * this.sys.nq + dr.qe] = 0
+        sub(dr.qe, dr.pI, -dr.Re)
+      } else {
+        sub(dr.qe, dr.pI, dRe + (Le0 * (l - 1)) / T)
+        sub(dr.qe, dr.pU, Bl0 * (b - 1))
+        sub(dr.qe, dr.pX, Bl0 * b1 * v + (Le0 * l1 * i) / T)
+      }
       sub(dr.qm, dr.pI, -Bl0 * (b - 1) - i * Le0 * l1)
       sub(dr.qm, dr.pX, -Bl0 * b1 * i + dr.Kms * (k - 1 + k1 * x) + w[1] - 0.5 * i * i * Le0 * l2)
     }
@@ -811,7 +1047,7 @@ export class NonlinearEngine {
 
   /**
    * 정지 상태 (x = 0) 에서 선형화한 전달 함수 (입력 1 V 당): 모든 프로브와 출력 (출력은 도플러 기본 지연 z^{−D₀} 포함).
-   * coilRise 를 주면 그 코일 온도 상승 [K] 의 ΔRe 로 (열 출력 눌림), 없으면 지금 엔진 온도.
+   * coilRise 를 주면 그 코일 온도 상승 [K] 의 ΔRe 로 (열 출력 눌림), 없으면 지금 엔진 온도. 죽은 코일은 개방 회로.
    * Le 변화의 후진 오일러 항은 (1 − z⁻¹)/T 로 정확히 선형화한다.
    */
   linearResponse(freqs: ArrayLike<number>, coilRise?: readonly number[]): { probes: Spectrum[]; outputs: Spectrum[] } {
@@ -880,8 +1116,14 @@ export class NonlinearEngine {
         const k0 = restValue(dr.nl.kms)
         const l0 = dr.Le > 0 ? restValue(dr.nl.le) : 1
         const le = (dr.Le * (l0 - 1)) / T
-        stamp(dr.qe, dr.pI, dRe[d] + le * omr, le * omi)
-        stamp(dr.qe, dr.pU, dr.Bl * (b0 - 1), 0)
+        if (this.dead[d] > 0) {
+          // 끊긴 코일: 행 = "코일 전류 0" (항등 몫을 지우고 y_i = 0)
+          aRe[(ns + dr.qe) * n + ns + dr.qe] = 0
+          stamp(dr.qe, dr.pI, -1, 0)
+        } else {
+          stamp(dr.qe, dr.pI, dRe[d] + le * omr, le * omi)
+          stamp(dr.qe, dr.pU, dr.Bl * (b0 - 1), 0)
+        }
         stamp(dr.qm, dr.pI, -dr.Bl * (b0 - 1), 0)
         stamp(dr.qm, dr.pX, dr.Kms * (k0 - 1), 0)
       })
