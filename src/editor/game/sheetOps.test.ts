@@ -93,7 +93,7 @@ describe('스펙표 편집 (순수)', () => {
   })
 
   it('주장 추가·삭제: 같은 주장 두 번은 거부', () => {
-    const s = resetHonest(honest)
+    const s = removeClaim(resetHonest(honest), honest.claims.findIndex((c) => c.kind === 'weight'))
     const add = addableClaims(s, honest, measured, scene)
     expect(add.length).toBeGreaterThan(0)
     const s2 = addClaim(s, add[0].claim)
