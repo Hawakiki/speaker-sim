@@ -1,93 +1,111 @@
 /**
  * 출시 → 리뷰 API (계약 — 함수 이름·인자·반환 모양은 그대로 둔다).
+ * measureProduct·judgeRelease 는 스피노라마·클리펠 측정을 돌려 무겁다 (예제 장면 1–2 초) → 화면은 작업 스레드에서 부른다.
  *
- * ⚠ 임시 구현 (코디네이터 뼈대): 화면 워커가 먼저 돌 수 있게 자리만 채운 것. 핵심 워커가 원가 표·측정·판정·점수·리뷰 글을 제대로 바꾼다.
- * measureProduct·judgeRelease 는 스피노라마·클리펠 측정을 돌려 무겁다 (수 초) → 화면은 작업 스레드에서 부른다.
+ * 나눔: 측정 measure.ts · 부품·무게 parts.ts · 원가 cost.ts · 주장 판정 verdicts.ts · 광고 판정 adJudge.ts ·
+ *   점수 scores.ts · 리뷰 글 review.ts · 회사 company.ts. 정의·근거는 각 파일 머리 주석.
  */
 import type { SpeakerScene } from '../scene/types'
-import type { CompanyState, CostBreakdown, MeasuredSheet, ProductDraft, ProductRelease, ReleaseReport, SpecSheet } from './types'
+import { judgeAd } from './adJudge'
+import { costBreakdown } from './cost'
+import { MEASURE_STEPS, measureScene, type Measurement, type MeasureDetail, type ProgressFn } from './measure'
+import { driverInfos } from './parts'
+import { writeReview } from './review'
+import { fairPrice, ironLawScore, overallScore, priceScore, realismScore, specParts, specScore } from './scores'
+import { hiddenGraphs, hiddenPenalty, judgeClaim } from './verdicts'
+import type { ClaimVerdict, CostBreakdown, MeasuredSheet, ProductDraft, ReleaseReport, Scores, SpecClaim, SpecSheet } from './types'
+
+export { addRelease, COMPANY_STORAGE_KEY, exportCompany, importCompany, loadCompany, newCompany, saveCompany, type KeyValueStore } from './company'
 
 /** 측정 리뷰어가 잰 정직한 스펙표 */
-export function measureProduct(scene: SpeakerScene): MeasuredSheet {
-  void scene
-  return {
-    range3dB: [60, 20000],
-    f6: 50,
-    sensitivity2V83: 85,
-    impedanceNominal: 8,
-    impedanceMin: 4,
-    powerRms: 50,
-    maxSpl: 100,
-    thdAt90: 1,
-    weightKg: 5,
-    crossoverHz: [],
-    listeningWindowSd: 2,
-  }
+export function measureProduct(scene: SpeakerScene, options: { readonly detail?: MeasureDetail } = {}): MeasuredSheet {
+  return measureScene(scene, options).sheet
+}
+
+const floorTo = (x: number, step: number) => Math.floor(x / step + 1e-9) * step
+/** 유효숫자 2 개로 내림 (정격 W) */
+const floor2 = (x: number) => {
+  if (!(x > 0) || !Number.isFinite(x)) return 0
+  const p = 10 ** (Math.floor(Math.log10(x)) - 1)
+  return Math.floor(x / p) * p
+}
+/** 유효숫자 2 개로 올림 (THD %) */
+const ceil2 = (x: number) => {
+  if (!(x > 0) || !Number.isFinite(x)) return x
+  const p = 10 ** (Math.floor(Math.log10(x)) - 1)
+  return Math.ceil(x / p - 1e-9) * p
 }
 
 /** 정직하게 자동 채운 스펙표 (출시 창의 시작값 — 플레이어가 여기서 구라를 친다) */
 export function autoSheet(scene: SpeakerScene, measured: MeasuredSheet = measureProduct(scene)): SpecSheet {
-  return {
-    claims: [
-      { kind: 'frequencyRange', low: measured.range3dB[0], high: measured.range3dB[1], toleranceDb: 3 },
-      { kind: 'sensitivity', db: measured.sensitivity2V83, drive: '2.83V', distance: 1, space: 'half' },
-      { kind: 'impedance', nominal: measured.impedanceNominal, minimum: measured.impedanceMin },
-      { kind: 'power', watts: measured.powerRms, rating: 'rms' },
-      { kind: 'weight', kg: measured.weightKg },
-    ],
-    graphs: { response: true, impedance: true, distortion: true, directivity: true },
-    ads: [],
+  const m = measured
+  const claims: SpecClaim[] = []
+  claims.push({ kind: 'frequencyRange', low: Math.ceil(m.range3dB[0]), high: Math.floor(m.range3dB[1]), toleranceDb: m.rangeToleranceDb ?? 3 })
+  claims.push({ kind: 'sensitivity', db: floorTo(m.sensitivity2V83, 0.5), drive: '2.83V', distance: 1, space: 'half' })
+  if (!m.active) claims.push({ kind: 'impedance', nominal: m.impedanceNominal, minimum: floorTo(m.impedanceMin, 0.1) })
+  if (m.powerRms > 0) claims.push({ kind: 'power', watts: floor2(m.powerRms), rating: 'rms' })
+  if (Number.isFinite(m.maxSpl)) claims.push({ kind: 'maxSpl', db: Math.floor(m.maxSpl), distance: 1, peak: false })
+  if (Number.isFinite(m.thdAt90) && m.thdLevelWatts !== undefined)
+    claims.push({ kind: 'thd', percent: ceil2(m.thdAt90), watts: m.thdLevelWatts, freq: null })
+  for (const d of driverInfos(scene)) {
+    claims.push({ kind: 'driverSize', connectorId: d.connectorId, inches: d.frameInches, basis: 'frame' })
+    if (d.material !== null) claims.push({ kind: 'material', connectorId: d.connectorId, material: d.material, coatingOnly: false })
   }
+  claims.push({ kind: 'weight', kg: floorTo(m.weightKg, 0.1) })
+  if (m.crossoverHz.length) claims.push({ kind: 'crossover', hz: m.crossoverHz.map((f) => Math.round(f / 10) * 10) })
+  return { claims, graphs: { response: true, impedance: true, distortion: true, directivity: true }, ads: [] }
 }
 
 /** 원가 (한 짝) */
 export function estimateCost(scene: SpeakerScene): CostBreakdown {
-  void scene
-  return { drivers: 0, crossover: 0, cabinet: 0, electronics: 0, labor: 0, total: 0, lines: [] }
+  return costBreakdown(scene)
+}
+
+export interface JudgeOptions {
+  readonly detail?: MeasureDetail
+  /** 진행률 (화면 단계 표시) */
+  readonly onProgress?: ProgressFn
+  /** 이미 잰 측정을 다시 쓰기 (같은 장면일 때만) */
+  readonly measurement?: Measurement
+}
+
+/** judgeRelease 진행률 전체 단계 수 */
+export const JUDGE_STEPS = MEASURE_STEPS + 3
+
+/** 주장·광고 판정 전체 */
+export function judgeSheet(m: Measurement, sheet: SpecSheet): ClaimVerdict[] {
+  const out: ClaimVerdict[] = []
+  for (const c of sheet.claims) out.push({ claim: c, ...judgeClaim(m, c) })
+  for (const a of sheet.ads) out.push({ claim: a, ...judgeAd({ m, sheet }, a.id, a.value) })
+  return out
 }
 
 /** 출시 판정 전체 (원가·측정·주장 판정·점수·리뷰) */
-export function judgeRelease(scene: SpeakerScene, draft: ProductDraft): ReleaseReport {
-  void draft
-  return {
-    cost: estimateCost(scene),
-    measured: measureProduct(scene),
-    verdicts: [],
-    scores: { spec: 50, ironLaw: 50, realism: 50, honesty: 100, price: 50 },
-    review: { headline: '(임시) 리뷰가 아직 없습니다', paragraphs: ['핵심 워커가 리뷰 글을 채웁니다.'], stars: 2.5 },
+export function judgeRelease(scene: SpeakerScene, draft: ProductDraft, options: JudgeOptions = {}): ReleaseReport {
+  const progress = options.onProgress
+  const m = options.measurement ?? measureScene(scene, { detail: options.detail, onProgress: progress, extraSteps: 3 })
+  let done = MEASURE_STEPS
+  const step = (stage: string) => progress?.(done++, JUDGE_STEPS, stage)
+  step('원가 계산')
+  const cost = costBreakdown(scene, m.drivers)
+  step('주장 판정')
+  const verdicts = judgeSheet(m, draft.sheet)
+  step('점수·리뷰')
+  const parts = specParts(m)
+  const spec = specScore(m, parts)
+  const iron = ironLawScore(m)
+  const fair = fairPrice(cost, draft.units, spec)
+  const penalty = verdicts.reduce((a, v) => a + v.penalty, 0) + hiddenPenalty(m, draft.sheet.graphs, draft.sheet.claims)
+  const scores: Scores = {
+    spec,
+    ironLaw: iron.score,
+    realism: realismScore(m.scene),
+    honesty: Math.max(0, Math.min(100, 100 - penalty)),
+    price: priceScore(draft.price, fair),
   }
-}
-
-/** 빈 회사 */
-export function newCompany(name: string): CompanyState {
-  return { version: 1, name, releases: [], reputation: 50 }
-}
-
-/** 출시 기록 추가 (평판 갱신 포함) */
-export function addRelease(company: CompanyState, release: ProductRelease): CompanyState {
-  return { ...company, releases: [...company.releases, release] }
-}
-
-/** 저장소 (localStorage 같은 것 — 시험에서 주입) */
-export interface KeyValueStore {
-  getItem(key: string): string | null
-  setItem(key: string, value: string): void
-}
-
-export const COMPANY_STORAGE_KEY = 'speaker-sim.company.v1'
-
-/** 회사 불러오기 (없거나 깨졌으면 null) */
-export function loadCompany(store: KeyValueStore): CompanyState | null {
-  const raw = store.getItem(COMPANY_STORAGE_KEY)
-  if (!raw) return null
-  try {
-    const c = JSON.parse(raw) as CompanyState
-    return c.version === 1 ? c : null
-  } catch {
-    return null
-  }
-}
-
-export function saveCompany(store: KeyValueStore, company: CompanyState): void {
-  store.setItem(COMPANY_STORAGE_KEY, JSON.stringify(company))
+  const overall = overallScore(scores)
+  const hidden = hiddenGraphs(m, draft.sheet.graphs)
+  const review = writeReview({ draft, m, cost, verdicts, scores, overall, parts, hidden, fair, ironRatio: iron.ratio })
+  progress?.(JUDGE_STEPS, JUDGE_STEPS, '끝')
+  return { cost, measured: m.sheet, verdicts, scores, review, overall, hiddenGraphs: hidden, specParts: parts, fairPrice: fair }
 }
