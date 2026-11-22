@@ -18,7 +18,9 @@
  * 출처 (패턴): music-player/src/lib/player/audio-nodes.ts smoothParam — 예약을 끝까지 정리해 노드가 쉬게 한다.
  */
 import { PATHS, type PathId } from './levels'
+import type { AheadCommand, AheadSource, AheadStatus } from './nlAhead'
 import type { NlMeterFrame, RendererConfig } from './nlRenderer'
+import { TRANSPORT_FADE_S, type TransportEvent } from './player'
 
 /** 경로 선택 교차 페이드 [s] (짧게: 비교 기억이 끊기지 않게, 길게: 딸깍 없음) */
 export const SELECT_FADE_S = 0.03
@@ -272,10 +274,29 @@ export interface NonlinearPathData {
   readonly irs: readonly IrData[]
 }
 
-/** 비선형 워크릿 메시지 */
+/**
+ * 비선형 워크릿 메시지. meter.ahead = 미리 계산 모드 (loadMs 는 작업 스레드 계산 시간, lead = 앞서 받아 둔 양 [s],
+ * underrun = 그 덩어리 동안 모자라 0 을 낸 길이 [s]). kind 'ahead' = 작업 스레드 상태.
+ */
 export type NonlinearMessage =
-  | { readonly kind: 'meter'; readonly frame: NlMeterFrame; readonly loadMs: number; readonly audioMs: number }
+  | {
+      readonly kind: 'meter'
+      readonly frame: NlMeterFrame
+      readonly loadMs: number
+      readonly audioMs: number
+      readonly ahead?: { readonly lead: number; readonly underrun: number }
+    }
   | ({ readonly kind: 'motion' } & MotionBatch)
+  | AheadStatus
+
+/** 미리 계산 모드 재료 (nlAhead) */
+export interface NonlinearAhead {
+  /** 재생기와 같은 음원 PCM (복사해서 작업 스레드로) */
+  readonly source: AheadSource
+  readonly makeWorker: () => Worker
+  /** 지금 재생 중이면 새 경로가 이어 받을 시작 (그 시각부터 소리 — 옛 경로와 교차 페이드도 그때), 아니면 null */
+  readonly resume: () => Extract<TransportEvent, { kind: 'start' }> | null
+}
 
 /** 비선형 경로: 워크릿 → 묶음별 컨볼버 (FIR 그대로) → 합 (페이드) → '지금 설계' 경로 이득 */
 class NonlinearPath {
@@ -283,6 +304,9 @@ class NonlinearPath {
   readonly out: GainNode
   private readonly convs: ConvolverNode[]
   private readonly input: AudioNode
+  private readonly worker: Worker | null
+  private readonly fs: number
+  private gen = 0
 
   constructor(
     ctx: BaseAudioContext,
@@ -292,8 +316,10 @@ class NonlinearPath {
     motionDelay: number,
     opts: { kv: number; chuff: boolean },
     onMessage: (m: NonlinearMessage) => void,
+    ahead: NonlinearAhead | null = null,
   ) {
     this.input = input
+    this.fs = ctx.sampleRate
     const groups = data.config.groups.length
     this.node = new AudioWorkletNode(ctx, 'listen-nonlinear', {
       numberOfInputs: 1,
@@ -316,11 +342,62 @@ class NonlinearPath {
       return c
     })
     this.out.connect(dest)
-    input.connect(this.node)
+    if (ahead) {
+      // 미리 계산: 작업 스레드 ↔ 워크릿을 포트로 바로 잇는다 (입력은 잇지 않음 — 워크릿은 받은 덩어리만 냄)
+      const w = ahead.makeWorker()
+      this.worker = w
+      const ch = new MessageChannel()
+      this.node.port.postMessage({ aheadPort: ch.port2, aheadFade: Math.round(TRANSPORT_FADE_S * this.fs) }, [ch.port2])
+      const init: AheadCommand = { kind: 'init', config: data.config, port: ch.port1 }
+      w.postMessage(init, [ch.port1])
+      const L = ahead.source.L.slice()
+      const R = ahead.source.R ? ahead.source.R.slice() : null
+      const src: AheadCommand = { kind: 'source', L, R }
+      w.postMessage(src, R ? [L.buffer, R.buffer] : [L.buffer])
+      w.onmessage = (e: MessageEvent<AheadStatus>) => onMessage(e.data)
+    } else {
+      this.worker = null
+      input.connect(this.node)
+    }
+  }
+
+  get ahead(): boolean {
+    return this.worker !== null
+  }
+
+  /** 미리 계산: 재생기 이벤트 → 작업 스레드 (새 위치부터 계산) · 워크릿 (그 프레임부터 재생 / 내림) */
+  transport(e: TransportEvent, opts: { kv: number; chuff: boolean }): void {
+    const w = this.worker
+    if (!w) return
+    const fs = this.fs
+    if (e.kind === 'start') {
+      const gen = ++this.gen
+      const cmd: AheadCommand = {
+        kind: 'start',
+        gen,
+        at: Math.round(e.at * fs),
+        loop: e.loop ? { start: Math.round(e.loop.start * fs), end: Math.round(e.loop.end * fs) } : null,
+        fade: Math.round(TRANSPORT_FADE_S * fs),
+        kv: opts.kv,
+        chuff: opts.chuff,
+      }
+      w.postMessage(cmd)
+      this.node.port.postMessage({ aheadPlay: { gen, frame: Math.round(e.when * fs) } })
+    } else {
+      this.node.port.postMessage({ aheadStop: { frame: Math.round(e.when * fs) } })
+      const cmd: AheadCommand = { kind: 'stop' }
+      w.postMessage(cmd)
+    }
+  }
+
+  /** 미리 계산: 음량·바람 소리 바꿈 → 작업 스레드가 재생 위치 조금 뒤부터 다시 계산 */
+  aheadCommand(cmd: AheadCommand): void {
+    this.worker?.postMessage(cmd)
   }
 
   dispose(): void {
-    this.input.disconnect(this.node)
+    if (this.worker) this.worker.terminate()
+    else this.input.disconnect(this.node)
     this.node.port.close()
     this.node.disconnect()
     for (const c of this.convs) c.disconnect()
@@ -541,12 +618,12 @@ export class ListenGraph {
    * 끄면 비선형 경로만 내린다 — 선형 IR 은 부르는 쪽이 setIr('current', …) 로 다시 넣는다.
    * 반환: 켜졌는지 (워크릿을 못 쓰면 false — 그때 선형 경로는 그대로)
    */
-  async setNonlinear(data: NonlinearPathData | null): Promise<boolean> {
+  async setNonlinear(data: NonlinearPathData | null, ahead: NonlinearAhead | null = null): Promise<boolean> {
     const seq = ++this.nonlinearSeq
     const old = this.nonlinear
-    const fadeOut = (p: NonlinearPath, fade: number) => {
-      rampParam(p.out.gain, 0, this.ctx.currentTime, fade)
-      window.setTimeout(() => p.dispose(), (fade + 0.1) * 1000)
+    const fadeOut = (p: NonlinearPath, fade: number, at = this.ctx.currentTime) => {
+      rampParam(p.out.gain, 0, at, fade)
+      window.setTimeout(() => p.dispose(), (at - this.ctx.currentTime + fade + 0.1) * 1000)
     }
     if (!data) {
       this.nonlinear = null
@@ -560,14 +637,30 @@ export class ListenGraph {
     const cal = await measureLimiter(this.ctx.sampleRate)
     if (seq !== this.nonlinearSeq) return false
     const ctx = this.ctx
-    const p: NonlinearPath = new NonlinearPath(ctx, this.input, this.paths.current.out, data, cal.delay, this.nonlinearOpts, (m) => {
-      if (m.kind === 'motion') {
-        if (p === this.nonlinear) this.onNonlinearMotion?.(m)
-      } else if (p === this.nonlinear) this.onNonlinear?.(m)
-    })
+    const p: NonlinearPath = new NonlinearPath(
+      ctx,
+      this.input,
+      this.paths.current.out,
+      data,
+      cal.delay,
+      this.nonlinearOpts,
+      (m) => {
+        if (m.kind === 'motion') {
+          if (p === this.nonlinear) this.onNonlinearMotion?.(m)
+        } else if (p === this.nonlinear) this.onNonlinear?.(m)
+      },
+      ahead,
+    )
     const fade = swapFade(Math.max(1, ...data.irs.map(irLength)) / ctx.sampleRate)
-    rampParam(p.out.gain, 1, ctx.currentTime, fade)
-    if (old) fadeOut(old, fade)
+    // 미리 계산으로 재생 중 이어 받기: 새 경로는 resume 시각부터 소리 → 교차 페이드도 그때 (그 전엔 옛 경로가 들림)
+    let at = ctx.currentTime
+    const r = ahead?.resume() ?? null
+    if (r) {
+      p.transport(r, this.nonlinearOpts)
+      at = Math.max(at, r.when)
+    }
+    rampParam(p.out.gain, 1, at, fade)
+    if (old) fadeOut(old, fade, at)
     else {
       this.paths.current.clear(fade)
       this.setLimiter(cal, fade)
@@ -624,15 +717,29 @@ export class ListenGraph {
 
   /** 비선형 경로의 앰프 배율 k_v [V/FS] (지금 설계 기준 — 선택한 경로와 무관하게 엔진은 같은 전압으로 돈다) */
   setNonlinearKv(kv: number): void {
+    if (kv === this.nonlinearOpts.kv) return
     this.nonlinearOpts = { ...this.nonlinearOpts, kv }
     const prm = this.nonlinear?.node.parameters.get('kv')
     if (prm) rampParam(prm, kv, this.ctx.currentTime, 0.02)
+    this.nonlinear?.aheadCommand({ kind: 'kv', kv })
   }
 
   /** 포트 바람 소리 켬/끔 */
   setNonlinearChuff(on: boolean): void {
+    if (on === this.nonlinearOpts.chuff) return
     this.nonlinearOpts = { ...this.nonlinearOpts, chuff: on }
     this.nonlinear?.node.port.postMessage({ chuff: on })
+    this.nonlinear?.aheadCommand({ kind: 'chuff', on })
+  }
+
+  /** 비선형 경로가 미리 계산 모드인지 */
+  get nonlinearAhead(): boolean {
+    return this.nonlinear?.ahead ?? false
+  }
+
+  /** 재생기 이벤트 (미리 계산 모드일 때만 쓰임 — 실시간 경로는 입력을 그대로 받음) */
+  nonlinearTransport(e: TransportEvent): void {
+    this.nonlinear?.transport(e, this.nonlinearOpts)
   }
 
   /** 비선형 계기 메시지 받는 곳 */

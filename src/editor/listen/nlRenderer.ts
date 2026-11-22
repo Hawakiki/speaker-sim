@@ -20,7 +20,7 @@
  * 조용한 구간: 입력이 QUIET_SECONDS 넘게 0 이면 엔진을 멈추고 (신호 상태 0, 코일은 열 회로대로 식힘) 0 을 낸다.
  * 품질: 엔진 블록 뉴턴 예산 (engine blockBudget) 을 넘긴 샘플 수·수렴 실패를 계기로 알린다.
  */
-import { NonlinearEngine, type EngineBuffers } from '../../sim/nonlinear/engine'
+import { NonlinearEngine, type EngineBuffers, type EngineState } from '../../sim/nonlinear/engine'
 import type { NlMotionSource, NonlinearSet } from './nlCompute'
 
 /** 포트 바람 소리 문턱 [m/s] (ui/design PORT_NOISE_VELOCITY 와 같음 — 워크릿은 다른 모듈을 덜 끌어오게 값으로) */
@@ -63,6 +63,17 @@ export interface NlMeterFrame {
   /** 모은 샘플 수, 엔진이 쉰 샘플 수 */
   readonly samples: number
   readonly idle: number
+}
+
+/** 렌더러 상태 사본 (NonlinearRenderer.saveState) */
+export interface RendererState {
+  readonly engines: readonly [EngineState, EngineState]
+  /** [왼쪽 포트 x, 왼쪽 포트 v, 오른쪽 포트 x, 오른쪽 포트 v] */
+  readonly port: readonly Float64Array[]
+  readonly noise: Uint32Array
+  readonly lp: Float64Array
+  /** [k_v 지금, k_v 목표, 조용한 샘플, 스테레오, 바람 소리] */
+  readonly scalars: readonly number[]
 }
 
 /** xorshift32 → [−1, 1) */
@@ -153,6 +164,44 @@ export class NonlinearRenderer {
     this.mPort = new Float32Array(np)
     this.mChuff = new Float32Array(np)
     this.motion = new Float32Array(cfg.motion.sources.length * 3)
+  }
+
+  /** 상태 사본 (엔진 둘·잡음·포트 적분·k_v·쉼) — 계기 누적은 넣지 않는다 (미리 계산 재생의 되감기) */
+  saveState(): RendererState {
+    return {
+      engines: [this.ch[0].engine.saveState(), this.ch[1].engine.saveState()],
+      port: this.ch.flatMap((c) => [c.portX.slice(), c.portV.slice()]),
+      noise: this.nState.slice(),
+      lp: this.nLp.slice(),
+      scalars: [this.kvNow, this.kvTarget, this.quiet, this.stereoLast ? 1 : 0, this.chuff ? 1 : 0],
+    }
+  }
+
+  loadState(s: RendererState): void {
+    this.ch.forEach((c, i) => {
+      c.engine.loadState(s.engines[i])
+      c.portX.set(s.port[2 * i])
+      c.portV.set(s.port[2 * i + 1])
+    })
+    this.nState.set(s.noise)
+    this.nLp.set(s.lp)
+    const [kvNow, kvTarget, quiet, stereoLast, chuff] = s.scalars
+    this.kvNow = kvNow
+    this.kvTarget = kvTarget
+    this.quiet = quiet
+    this.stereoLast = stereoLast === 1
+    this.chuff = chuff === 1
+  }
+
+  /** 신호 상태만 0 (엔진 둘·포트 적분, 온도는 그대로) — 미리 계산 재생에서 새 위치부터 다시 시작할 때 */
+  resetSignal(): void {
+    for (const c of this.ch) {
+      c.engine.resetSignal()
+      c.portX.fill(0)
+      c.portV.fill(0)
+    }
+    this.nLp.fill(0)
+    this.quiet = 0
   }
 
   /** 앰프 배율 k_v [V/FS] (다음 블록에서 선형으로 따라감) */

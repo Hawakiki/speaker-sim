@@ -147,6 +147,17 @@ export interface EngineBlueprint {
   readonly options: EngineOptions
 }
 
+/** 엔진 상태 사본 (saveState/loadState — 구조적 복제 가능). 통계는 넣지 않는다 */
+export interface EngineState {
+  /** 배열 상태: h, q, 외삽 q₋₁·q₋₂, ψ₋₁, 코일·자석 온도, ΔRe, LU */
+  readonly arrays: readonly Float64Array[]
+  readonly piv: Int32Array
+  readonly chains: readonly Float64Array[]
+  readonly delay: readonly Float64Array[]
+  /** [외삽 이력 수, LU 유효, θ, 지름길 수, 지연선 위치] */
+  readonly scalars: readonly number[]
+}
+
 /** 복소 스펙트럼 */
 export interface Spectrum {
   readonly re: Float64Array
@@ -343,6 +354,34 @@ export class NonlinearEngine {
       this.tMag[d] = tm
       this.dRe[d] = drivers[d].Re * ALPHA_CU * tv
     }
+  }
+
+  private stateArrays(): Float64Array[] {
+    return [this.h, this.q, this.q1, this.q2, this.psiPrev, this.tVc, this.tMag, this.dRe, this.lu]
+  }
+
+  /** 지금 상태의 사본 (신호·열·뉴턴 이력) — loadState 로 되돌리면 그 뒤 출력이 비트 단위로 같다 */
+  saveState(): EngineState {
+    return {
+      arrays: this.stateArrays().map((a) => a.slice()),
+      piv: this.piv.slice(),
+      chains: this.chains.map((c) => c.saveState()),
+      delay: this.delayBuf.map((b) => b.slice()),
+      scalars: [this.history, this.luValid ? 1 : 0, this.theta, this.sinceVerify, this.delayPos],
+    }
+  }
+
+  loadState(s: EngineState): void {
+    this.stateArrays().forEach((a, i) => a.set(s.arrays[i]))
+    this.piv.set(s.piv)
+    this.chains.forEach((c, i) => c.loadState(s.chains[i]))
+    this.delayBuf.forEach((b, i) => b.set(s.delay[i]))
+    const [history, luValid, theta, sinceVerify, delayPos] = s.scalars
+    this.history = history
+    this.luValid = luValid === 1
+    this.theta = theta
+    this.sinceVerify = sinceVerify
+    this.delayPos = delayPos
   }
 
   /** 드라이버 자석 온도 상승 [K] */

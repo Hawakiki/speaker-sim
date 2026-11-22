@@ -50,6 +50,7 @@ import { COIL_TEMP_LIMIT, COPPER_MELT_C, type NonlinearSet } from './nlCompute'
 import { coilRows, engineMeterValues, maxFrame, nonlinearPathData, reduceFrames, rememberTemps, type TempMemory } from './nlMeters'
 import type { NlMeterFrame } from './nlRenderer'
 import { useNonlinear } from './useNonlinear'
+import { AHEAD_SWITCH_LOAD, aheadLead } from './nlAhead'
 import meterWorkletUrl from './meter.worklet.ts?worker&url'
 import nonlinearWorkletUrl from './nonlinear.worklet.ts?worker&url'
 
@@ -173,10 +174,30 @@ export function ListenWindow(p: Props) {
     if (cur.dry) audio.graph.setIr('dry', scaled(cur.dry.ir))
     else audio.graph.clearIr('dry')
   }, [audio, cur, flat, nlRunning])
+  // 미리 계산 모드 (nlAhead): 실시간 부하가 AHEAD_SWITCH_LOAD 를 넘으면 켜고, 비선형을 끌 때까지 유지
+  const [nlAhead, setNlAhead] = useState(false)
+  const aheadLoad = useRef<number | null>(null)
+  const aheadSource = nlAhead ? source : null
   useEffect(() => {
     if (!audio || !nlSet) return
     let alive = true
-    void audio.graph.setNonlinear(nonlinearPathData(nlSet, temps.current)).then((ok) => {
+    const player = audio.player
+    const buf = player.audioBuffer
+    // 미리 계산은 음원 PCM 이 있어야 (없으면 실시간 — 재생할 것도 없음)
+    const ahead =
+      nlAhead && buf
+        ? {
+            source: { L: buf.getChannelData(0), R: buf.numberOfChannels >= 2 ? buf.getChannelData(1) : null },
+            makeWorker: makeAheadWorker,
+            resume: () => {
+              if (!player.playing) return null
+              const when = audio.ctx.currentTime + aheadLead(aheadLoad.current)
+              return { kind: 'start' as const, when, at: player.positionAt(when), loop: player.loop }
+            },
+          }
+        : null
+    player.setLead(ahead ? aheadLead(aheadLoad.current) : 0)
+    void audio.graph.setNonlinear(nonlinearPathData(nlSet, temps.current), ahead).then((ok) => {
       if (!alive) return
       setNlRunning(ok)
       setNlFailed(!ok)
@@ -184,13 +205,21 @@ export function ListenWindow(p: Props) {
     return () => {
       alive = false
     }
-  }, [audio, nlSet])
+    // aheadSource: 미리 계산 중 새 음원이면 작업 스레드에 새 PCM (실시간이면 음원이 바뀌어도 경로 그대로)
+  }, [audio, nlSet, nlAhead, aheadSource])
+  useEffect(() => {
+    if (!audio) return
+    audio.player.setOnTransport((e) => audio.graph.nonlinearTransport(e))
+    return () => audio.player.setOnTransport(null)
+  }, [audio])
   const toggleNonlinear = (on: boolean) => {
     setNlOn(on)
     if (!on) {
       void audio?.graph.setNonlinear(null)
       setNlRunning(false)
       setNlFailed(false)
+      setNlAhead(false)
+      audio?.player.setLead(0)
     }
   }
   useEffect(() => {
@@ -251,19 +280,36 @@ export function ListenWindow(p: Props) {
   const nlFrames = useRef<NlMeterFrame[]>([])
   const nlMax = useRef<NlMeterFrame | null>(null)
   const nlLoad = useRef<{ busy: number; audio: number }>({ busy: 0, audio: 0 })
-  const [nlView, setNlView] = useState<{
-    set: NonlinearSet | null
-    hold: NlMeterFrame | null
-    max: NlMeterFrame | null
-    load: number | null
-    limiterDb: number
-  }>({ set: null, hold: null, max: null, load: null, limiterDb: 0 })
+  /** 미리 계산 상태: 앞선 양 [s], 작업 스레드 부하, 모자라 끊긴 길이 누적 [s] */
+  const nlAheadView = useRef<AheadView | null>(null)
+  const [nlView, setNlView] = useState<NlView>({ set: null, hold: null, max: null, load: null, limiterDb: 0, ahead: null })
   useEffect(() => {
     if (!audio || !nlSet || !nlRunning) return
     nlFrames.current = []
     nlLoad.current = { busy: 0, audio: 0 }
+    nlAheadView.current = null
+    let realtimeMs = 0
     audio.graph.setNonlinearListener((m) => {
+      if (m.kind === 'ahead') {
+        // 작업 스레드 상태: 다음 시작 지연을 계산 속도에 맞춘다
+        aheadLoad.current = m.load
+        audio.player.setLead(aheadLead(m.load))
+        nlAheadView.current = { ...(nlAheadView.current ?? { underrun: 0 }), lead: m.lead, load: m.load }
+        return
+      }
       if (m.kind !== 'meter') return
+      if (m.ahead) {
+        const a = nlAheadView.current
+        nlAheadView.current = { lead: m.ahead.lead, load: a?.load ?? null, underrun: (a?.underrun ?? 0) + m.ahead.underrun }
+      } else {
+        // 실시간: 1 초 넘게 잰 부하가 한도를 넘으면 미리 계산으로
+        realtimeMs += m.audioMs
+        const l = nlLoad.current
+        if (realtimeMs > 1000 && l.audio > 0 && (0.95 * l.busy + 0.05 * m.loadMs) / (0.95 * l.audio + 0.05 * m.audioMs) > AHEAD_SWITCH_LOAD) {
+          aheadLoad.current = (0.95 * l.busy + 0.05 * m.loadMs) / (0.95 * l.audio + 0.05 * m.audioMs)
+          setNlAhead(true)
+        }
+      }
       const f = nlFrames.current
       f.push(m.frame)
       if (f.length > HOLD_FRAMES) f.shift()
@@ -283,6 +329,7 @@ export function ListenWindow(p: Props) {
         max: nlMax.current,
         load: l.audio > 0 ? l.busy / l.audio : null,
         limiterDb: audio.graph.limiterReduction(),
+        ahead: audio.graph.nonlinearAhead ? (nlAheadView.current ?? { lead: 0, load: aheadLoad.current, underrun: 0 }) : null,
       })
     }, METER_UI_MS)
     return () => {
@@ -1012,6 +1059,26 @@ function Meters(p: {
   )
 }
 
+/** 미리 계산 상태 (화면) */
+interface AheadView {
+  readonly lead: number
+  readonly load: number | null
+  readonly underrun: number
+}
+
+/** 비선형 계기 화면 값 */
+interface NlView {
+  readonly set: NonlinearSet | null
+  readonly hold: NlMeterFrame | null
+  readonly max: NlMeterFrame | null
+  readonly load: number | null
+  readonly limiterDb: number
+  /** 미리 계산 모드면 그 상태, 실시간이면 null */
+  readonly ahead: AheadView | null
+}
+
+const makeAheadWorker = () => new Worker(new URL('./nlAhead.worker.ts', import.meta.url), { type: 'module' })
+
 /** 품질 경고 기준: 블록 예산을 넘겨 반복을 줄인 샘플 비율 · 엔진 부하 (실시간 대비 — 다른 오디오 처리 몫을 남김) */
 const DEGRADED_WARN = 0.001
 const LOAD_WARN = 0.7
@@ -1023,7 +1090,7 @@ function NonlinearStatus(p: {
   set: NonlinearSet | null
   running: boolean
   failed: boolean
-  view: { hold: NlMeterFrame | null; max: NlMeterFrame | null; load: number | null; limiterDb: number }
+  view: NlView
   volts: number | null
   virtualSpl: number
   selected: PathId
@@ -1042,7 +1109,8 @@ function NonlinearStatus(p: {
           `${s.grouped ? ' (같은 신호끼리 묶음)' : ''}.${st.busy ? ' 바뀐 설계를 다시 계산 중…' : ''}${p.running ? '' : ' 켜는 중…'}`
   const hold = p.view.hold
   const quality = hold && (hold.degraded > DEGRADED_WARN || hold.failures > 0)
-  const heavy = p.running && p.view.load !== null && p.view.load > LOAD_WARN
+  const ahead = p.view.ahead
+  const heavy = p.running && !ahead && p.view.load !== null && p.view.load > LOAD_WARN
   const outside = s?.ports.some((x) => x.output >= 0) ?? false
   return (
     <>
@@ -1086,6 +1154,24 @@ function NonlinearStatus(p: {
             </p>
           )}
         </Help>
+      )}
+      {p.running && ahead && (
+        <Help topic="listenNonlinearAhead">
+          {(h) => (
+            <p className="ed-hint" role="status">
+              미리 계산 모드: 소리를 {ahead.lead.toFixed(1)} 초 앞서 계산해 두고 들려줍니다
+              {ahead.load !== null ? ` (계산 속도 실시간의 ${(1 / Math.max(ahead.load, 1e-3)).toFixed(1)} 배)` : ''}. 재생·탐색은{' '}
+              {aheadLead(ahead.load).toFixed(2)} 초 늦게 시작하고, 음량·바람 소리 바꿈은 약 0.1 초 뒤에 들립니다.
+              {h}
+            </p>
+          )}
+        </Help>
+      )}
+      {p.running && ahead && ahead.underrun > 0.01 && (
+        <p className="ed-listen-warn" role="alert">
+          계산이 재생을 못 따라가 {ahead.underrun.toFixed(1)} 초 동안 소리가 비었습니다. 멈췄다 다시 재생하면 더 앞서 계산한 뒤
+          시작합니다.
+        </p>
       )}
       {quality && hold && (
         <p className="ed-listen-warn" role="alert">

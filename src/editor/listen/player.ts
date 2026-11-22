@@ -6,12 +6,20 @@
 import { rampParam } from './graph'
 
 /** 탐색·정지 페이드 [s] */
-const TRANSPORT_FADE_S = 0.012
+export const TRANSPORT_FADE_S = 0.012
 
 export interface LoopRange {
   readonly start: number
   readonly end: number
 }
+
+/**
+ * 재생 이벤트 (비선형 미리 계산이 재생기를 따라가게): start = 문맥 시각 when 에 음원 위치 at [s] 부터 (반복 구간 loop),
+ * 입력은 when 부터 TRANSPORT_FADE_S 동안 올림. stop = when 부터 내림.
+ */
+export type TransportEvent =
+  | { readonly kind: 'start'; readonly when: number; readonly at: number; readonly loop: LoopRange | null }
+  | { readonly kind: 'stop'; readonly when: number }
 
 /** 초 → "1:23.4" */
 export function formatTime(s: number): string {
@@ -41,6 +49,29 @@ export class ListenPlayer {
   private loopRange: LoopRange | null = null
   playing = false
   private onEnded: (() => void) | null = null
+  private onTransport: ((e: TransportEvent) => void) | null = null
+  /** 재생·탐색 시작 지연 [s] (기본 0 — 비선형 미리 계산이 첫 덩어리를 계산할 틈. 모든 경로가 같이 늦음) */
+  private lead = 0
+
+  setLead(seconds: number): void {
+    this.lead = Number.isFinite(seconds) && seconds > 0 ? seconds : 0
+  }
+
+  /** 재생 이벤트 받는 곳 */
+  setOnTransport(fn: ((e: TransportEvent) => void) | null): void {
+    this.onTransport = fn
+  }
+
+  /** 지금 반복 구간 (없으면 null) */
+  get loop(): LoopRange | null {
+    return this.loopRange
+  }
+
+  /** 문맥 시각 t 의 재생 위치 [s] (재생 중일 때 — 반복 접기 포함) */
+  positionAt(t: number): number {
+    if (!this.playing) return this.offset
+    return playPosition(this.offset, t - this.startedAt, this.duration, this.loopRange)
+  }
 
   /** dest: 그래프 입력 (이득 노드 — 페이드에 씀) */
   constructor(ctx: BaseAudioContext, dest: GainNode) {
@@ -107,6 +138,7 @@ export class ListenPlayer {
     if (!s) return
     s.onended = null
     const now = this.ctx.currentTime
+    this.onTransport?.({ kind: 'stop', when: now })
     if (fade > 0) {
       rampParam(this.dest.gain, 0, now, fade)
       s.stop(now + fade)
@@ -119,12 +151,14 @@ export class ListenPlayer {
     const fade = this.src ? TRANSPORT_FADE_S : 0
     this.stopSource(fade)
     const now = this.ctx.currentTime
-    const when = now + fade
+    const when = now + Math.max(fade, this.lead)
     // 내림 (옛 소스) → 올림 (새 소스) 을 한 번에 예약 (따로 rampParam 하면 뒤 예약이 앞 끝점을 지움)
     const g = this.dest.gain
     g.cancelScheduledValues(now)
     g.setValueAtTime(fade > 0 ? g.value : 0, now)
-    if (fade > 0) g.linearRampToValueAtTime(0, when)
+    if (fade > 0) g.linearRampToValueAtTime(0, now + fade)
+    // 시작 지연 (lead) 동안 0 을 지키다 올림 (lead = 0 이면 예전과 같은 예약)
+    if (when > now + fade) g.setValueAtTime(0, when)
     g.linearRampToValueAtTime(1, when + TRANSPORT_FADE_S)
     const s = this.ctx.createBufferSource()
     s.buffer = this.buffer
@@ -147,6 +181,12 @@ export class ListenPlayer {
     this.offset = at
     this.startedAt = when
     this.playing = true
+    this.onTransport?.({ kind: 'start', when, at, loop })
+  }
+
+  /** 지금 버퍼 (미리 계산이 같은 PCM 을 쓴다) */
+  get audioBuffer(): AudioBuffer | null {
+    return this.buffer
   }
 
   dispose(): void {

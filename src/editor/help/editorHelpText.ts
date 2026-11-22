@@ -1679,7 +1679,14 @@ export const EDITOR_HELP = {
     full: '엔진 계산 시간과 리미터 (Engine load and limiter)',
     plain: '소리 1초를 만드는 데 걸린 시간의 비율입니다. 100 % 를 넘으면 소리가 끊깁니다.',
     effect: '리미터는 너무 큰 소리를 부드럽게 줄여 귀를 지킵니다. 잘라 내지 않습니다.',
-    typical: '보통 실시간의 10~40 % 입니다. 벽에 세게 부딪히면 계산이 늘어 무거워집니다.',
+    typical: '보통 실시간의 10~40 % 입니다. 70 % 를 넘으면 미리 계산 모드로 바뀝니다.',
+  },
+  listenNonlinearAhead: {
+    term: '미리 계산 모드',
+    full: '소리를 앞서 계산해 두고 듣기 (Render-ahead playback)',
+    plain: '엔진이 무거우면 소리를 조금 앞서 계산해 둡니다. 계산이 앞서 있으면 끊기지 않습니다.',
+    effect: '실시간 계산이 70 % 를 넘으면 저절로 켜집니다. 비선형을 끌 때까지 이 모드로 듣습니다.',
+    typical: '재생·탐색은 0.25초쯤 늦게 시작합니다. 음량을 바꾸면 0.1초쯤 뒤에 들립니다.',
   },
   listenMeterCoil: {
     term: '코일 온도',
@@ -2048,6 +2055,7 @@ export const GRAPH_KEYS = [
   'listenMeterCoil',
   'listenNonlinearStatus',
   'listenEngineLoad',
+  'listenNonlinearAhead',
   'listenSensitivity',
   'motionStatus',
   'motionTrail',
