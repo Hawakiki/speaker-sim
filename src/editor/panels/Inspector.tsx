@@ -42,6 +42,7 @@ import {
 } from '../diaphragm'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { GrilleInspector } from '../grille/GrilleInspector'
+import { DriverHornSection, HornPassageFields } from '../horn/HornFields'
 import { addGrille } from '../grille/ops'
 import { connectorRealism } from '../realism'
 import { DIAPHRAGM_MATERIALS } from '../../sim/materials'
@@ -332,7 +333,7 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
   const id = c.id
   const ap = p.apply
   const targets = allTargets(p.scene)
-  const kindName = c.kind === 'driver' ? '드라이버' : c.kind === 'port' ? '포트' : '패시브 라디에이터'
+  const kindName = c.kind === 'driver' ? '드라이버' : c.kind === 'port' ? '포트' : c.kind === 'horn' ? '혼 통로' : '패시브 라디에이터'
   return (
     <>
       <h3>
@@ -391,6 +392,7 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
             onChange={() => ap((s) => flipConnector(s, id), c.reversed ? '바로 장착으로 돌렸습니다' : '뒤집어 장착했습니다')}
           />
           <DriverModelInfo scene={p.scene} connector={c} />
+          <DriverHornSection scene={p.scene} connector={c} apply={ap} />
           <DiaphragmFields scene={p.scene} apply={ap} modelId={c.modelId} way="lf" />
           {p.scene.driverModels.find((m) => m.id === c.modelId)?.coaxial && (
             <DiaphragmFields scene={p.scene} apply={ap} modelId={c.modelId} way="hf" />
@@ -408,6 +410,7 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
 
       {c.kind === 'port' && <PortFields {...p} connector={c} />}
       {c.kind === 'pr' && <PrFields {...p} connector={c} />}
+      {c.kind === 'horn' && <HornPassageFields connector={c} apply={ap} />}
 
       <ConnectorRealism scene={p.scene} connector={c} />
 

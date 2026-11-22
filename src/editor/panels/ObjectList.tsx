@@ -2,7 +2,7 @@
  * 객체 목록 (캔버스 밖): 스크린리더·키보드로 상자·칸막이·챔버·부품·그릴을 고른다.
  */
 import { GRILLE_MATERIALS } from '../../scene/grille'
-import type { SpeakerScene } from '../../scene/types'
+import type { Connector, SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { Selection } from '../model'
 import { volumeText } from './text'
@@ -17,6 +17,13 @@ const same = (a: Selection, b: Selection) =>
   !!a && !!b && a.kind === b.kind && a.id === b.id && (a.kind !== 'divider' || (b.kind === 'divider' && a.enclosureId === b.enclosureId))
 
 const KIND = { driver: ['◉', '드라이버'], port: ['○', '포트'], pr: ['◎', 'PR'], horn: ['◁', '혼 통로'] } as const
+
+/** 부품 종류 글자 (혼을 단 드라이버는 "드라이버 · 혼", 접은 혼 통로는 "· 접힘") */
+function objectDetail(c: Connector): string {
+  if (c.kind === 'driver' && c.horn) return `${KIND.driver[1]} · 혼`
+  if (c.kind === 'horn' && c.spec.folded) return `${KIND.horn[1]} · 접힘`
+  return KIND[c.kind][1]
+}
 
 export function ObjectList(p: ObjectListProps) {
   const item = (key: string, sel: Selection, icon: string, label: string, detail: string, depth: number) => (
@@ -52,7 +59,7 @@ export function ObjectList(p: ObjectListProps) {
           {e.dividers.map((d) => item(d.id, { kind: 'divider', enclosureId: e.id, id: d.id }, '▤', d.id, `칸막이 ${d.axis} 축`, 1))}
           {p.scene.connectors
             .filter((c) => c.mount.enclosureId === e.id)
-            .map((c) => item(c.id, { kind: 'connector', id: c.id }, KIND[c.kind][0], c.name, KIND[c.kind][1], 1))}
+            .map((c) => item(c.id, { kind: 'connector', id: c.id }, KIND[c.kind][0], c.name, objectDetail(c), 1))}
           {(p.scene.grilles ?? [])
             .filter((g) => g.enclosureId === e.id)
             .map((g) =>
