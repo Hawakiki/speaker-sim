@@ -341,9 +341,13 @@ const ConnectorMesh = memo(function ConnectorMesh(p: ConnectorMeshProps) {
     body = <PortBody connector={c} colors={p.colors} glow={sel} />
     if (c.crossSection.shape === 'round') outline = c.crossSection.diameter / 2
     else rectOutline = [c.crossSection.width / 2 + 0.008, c.crossSection.height / 2 + 0.008]
-  } else {
+  } else if (c.kind === 'pr') {
     body = <PrBody id={c.id} Sd={c.Sd} frameDiameter={c.frameDiameter} colors={p.colors} glow={sel} />
     outline = c.frameDiameter / 2
+  } else {
+    // TODO(혼 에디터 작업): 혼 통로 3D (입 윤곽만 임시로)
+    if (c.spec.mouthWidth === c.spec.mouthHeight) outline = c.spec.mouthWidth / 2
+    else rectOutline = [c.spec.mouthWidth / 2, c.spec.mouthHeight / 2]
   }
   return (
     <group

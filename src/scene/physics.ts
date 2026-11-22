@@ -314,6 +314,9 @@ function acousticLoad(scene: SpeakerScene, c: Connector, air: Air): { Ma: number
       const d = sceneDriver(scene, c, air)
       return { Ma: d.Mms / (d.Sd * d.Sd), Ca: d.Cms * d.Sd * d.Sd }
     }
+    case 'horn':
+      // TODO(혼 물리 작업): 혼 통로의 저주파 음향 질량 (∫ρ/S(x) dx + 끝단 보정)
+      throw new Error(`${c.id}: 혼 통로는 아직 계산하지 않습니다`)
   }
 }
 
@@ -611,6 +614,9 @@ export function buildSceneCircuit(
         }
         break
       }
+      case 'horn':
+        // TODO(혼 물리 작업): 혼 통로 = 목 (B면 챔버) ─ 혼 2포트 (src/sim/horn) ─ 입 (A면, 방사 또는 챔버)
+        throw new Error(`${con.id}: 혼 통로는 아직 계산하지 않습니다`)
     }
   }
 

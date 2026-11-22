@@ -55,6 +55,13 @@ export function connectorHole(c: Connector, models: readonly DriverModel[]): Pla
     const rF = c.frameDiameter / 2
     return { kind: 'circle', u, v, r: Math.min(Math.max(rF * 0.9, prConeRadius(c.Sd, c.frameDiameter) * 1.02), rF), lining: true }
   }
+  if (c.kind === 'horn') {
+    // 혼 통로: 입 크기 구멍 (둥근 입 = 원)
+    const s = c.spec
+    return s.mouthWidth === s.mouthHeight
+      ? { kind: 'circle', u, v, r: s.mouthWidth / 2, lining: false }
+      : { kind: 'rect', u, v, hu: s.mouthWidth / 2, hv: s.mouthHeight / 2, lining: false }
+  }
   const x = c.crossSection
   if (x.shape === 'round') return { kind: 'circle', u, v, r: x.diameter / 2 + PORT_GAP, lining: false }
   const d = RECT_PORT_WALL + PORT_GAP

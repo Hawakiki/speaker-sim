@@ -935,6 +935,8 @@ export function updateConnector(scene: SpeakerScene, id: string, patch: Connecto
     }
     positive(patch.length, '포트 길이')
     if (patch.length !== undefined && patch.length !== nc.length) nc = { ...nc, length: patch.length }
+  } else if (nc.kind === 'horn') {
+    // TODO(혼 에디터 작업): 혼 통로 편집 op (형상·목·입·길이·접음)
   } else {
     const keys = ['Sd', 'Mmd', 'Cms', 'Qms', 'Xmax', 'frameDiameter'] as const
     for (const k of keys) {

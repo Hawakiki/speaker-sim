@@ -71,7 +71,11 @@ export function arrayCenter(scene: SpeakerScene): { readonly center: Vec3; reado
       push(wayCenter(scene, { connectorId: k.id, way: 'lf' }), normal, m.ts.Sd)
       if (m.coaxial) push(wayCenter(scene, { connectorId: k.id, way: 'hf' }), normal, m.coaxial.ts.Sd)
     } else if (k.kind === 'pr') push(mountPose(scene, k).position, normal, k.Sd)
-    else {
+    else if (k.kind === 'horn') {
+      // 혼 통로: 입 면적 (둥근 입 = 가로 지름 원, 아니면 사각)
+      const s = k.spec
+      push(mountPose(scene, k).position, normal, s.mouthWidth === s.mouthHeight ? (Math.PI * s.mouthWidth ** 2) / 4 : s.mouthWidth * s.mouthHeight)
+    } else {
       const x = k.crossSection
       push(mountPose(scene, k).position, normal, x.shape === 'round' ? (Math.PI * x.diameter ** 2) / 4 : x.width * x.height)
     }

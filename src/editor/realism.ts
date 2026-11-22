@@ -105,6 +105,9 @@ export function connectorRealism(scene: SpeakerScene, c: Connector): RealismItem
       const input: RealismInput = { port: { ...c.crossSection, length: c.length, count: 1 }, box: safeBox(scene, c) }
       return [{ key: c.id, connectorId: c.id, label: c.name, report: evaluateRealismWithDiaphragm(input) }]
     }
+    case 'horn':
+      // TODO(혼 물리 작업): 혼 통로 현실성 (입 크기 대비 차단 주파수, 길이·접음)
+      return []
   }
 }
 

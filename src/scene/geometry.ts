@@ -241,6 +241,9 @@ export type Footprint =
 export function footprint(scene: SpeakerScene, c: Connector): Footprint {
   if (c.kind === 'port' && c.crossSection.shape === 'rect')
     return { kind: 'rect', hu: c.crossSection.width / 2, hv: c.crossSection.height / 2 }
+  // 혼 통로: 입이 둥글면 (가로 = 세로) 원, 아니면 사각
+  if (c.kind === 'horn' && c.spec.mouthWidth !== c.spec.mouthHeight)
+    return { kind: 'rect', hu: c.spec.mouthWidth / 2, hv: c.spec.mouthHeight / 2 }
   return { kind: 'circle', r: footprintRadius(scene, c) }
 }
 
@@ -279,6 +282,8 @@ export function footprintRadius(scene: SpeakerScene, c: Connector): number {
       return c.crossSection.shape === 'round'
         ? c.crossSection.diameter / 2
         : Math.hypot(c.crossSection.width, c.crossSection.height) / 2
+    case 'horn':
+      return c.spec.mouthWidth === c.spec.mouthHeight ? c.spec.mouthWidth / 2 : Math.hypot(c.spec.mouthWidth, c.spec.mouthHeight) / 2
   }
 }
 
@@ -309,6 +314,9 @@ export function bodyDisplacement(
       return { volume: area * Math.max(0, c.length - wallT), side: 'B' }
     }
     case 'pr':
+      return null
+    case 'horn':
+      // TODO(혼 물리 작업): 혼 몸통 부피 (단면 S(x) 적분, 벽 두께 무시) 를 B면 챔버에서 뺀다
       return null
   }
 }

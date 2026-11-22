@@ -16,7 +16,7 @@ export interface ObjectListProps {
 const same = (a: Selection, b: Selection) =>
   !!a && !!b && a.kind === b.kind && a.id === b.id && (a.kind !== 'divider' || (b.kind === 'divider' && a.enclosureId === b.enclosureId))
 
-const KIND = { driver: ['◉', '드라이버'], port: ['○', '포트'], pr: ['◎', 'PR'] } as const
+const KIND = { driver: ['◉', '드라이버'], port: ['○', '포트'], pr: ['◎', 'PR'], horn: ['◁', '혼 통로'] } as const
 
 export function ObjectList(p: ObjectListProps) {
   const item = (key: string, sel: Selection, icon: string, label: string, detail: string, depth: number) => (
