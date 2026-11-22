@@ -492,15 +492,17 @@
 
 .ed-field-input {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
 }
 
+/* 입력칸은 숫자가 보일 만큼은 남긴다 — 단위 옆 환산 (hint) 이 길면 다음 줄로 */
 .ed-field-input > input,
 .ed-field-input > select {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 4.5em;
+  min-width: 4.5em;
   padding: 2px 6px;
 }
 
