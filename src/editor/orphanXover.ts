@@ -268,6 +268,40 @@ export interface DeletePlan {
   readonly channels: readonly AmpChannel[]
 }
 
+/** 유령 가지 정리 후보: 유령 가지 소자 전부 + 그 소자만 물고 있던 채널 (지운 뒤 드라이버 단자도 소자도 없는 채널 노드) */
+export interface OrphanCleanup {
+  readonly parts: readonly CrossoverPart[]
+  readonly channels: readonly AmpChannel[]
+}
+
+/**
+ * 장면의 유령 가지를 지울 계획 (없으면 null). 액티브 자동 설계가 드라이버를 새 채널로 옮기면 예전 패시브 망이
+ * 첫 채널 ("앰프 1") 에 드라이버 없이 남는다 → 그 소자와 채널을 같이 지울지 묻는 데 쓴다. 마지막 채널은 남긴다.
+ */
+export function orphanCleanup(scene: SpeakerScene): OrphanCleanup | null {
+  const parts = orphanGroups(scene).flatMap((g) => g.parts)
+  if (parts.length === 0) return null
+  const gone = new Set(parts.map((p) => p.id))
+  const terms = terminalNodes(scene)
+  const all = scene.network.channels ?? []
+  const touched = new Set(parts.flatMap((p) => [p.a, p.b]))
+  const dead = all.filter(
+    (ch) => touched.has(ch.node) && !terms.has(ch.node) && !scene.network.parts.some((p) => !gone.has(p.id) && (p.a === ch.node || p.b === ch.node)),
+  )
+  const channels = dead.length >= all.length ? dead.slice(0, all.length - 1) : dead
+  return { parts, channels }
+}
+
+/** orphanCleanup 계획대로 소자·채널을 지운다 (히스토리 1건) */
+export function applyOrphanCleanup(scene: SpeakerScene, plan: OrphanCleanup): SpeakerScene {
+  let next = deleteParts(
+    scene,
+    plan.parts.map((p) => p.id),
+  )
+  for (const ch of plan.channels) next = deleteChannel(next, ch.id)
+  return next
+}
+
 export function deletePlan(scene: SpeakerScene, id: string): DeletePlan | null {
   const c = scene.connectors.find((x) => x.id === id)
   if (!c || c.kind !== 'driver') return null

@@ -798,6 +798,19 @@
   border-top: 1px solid var(--border);
 }
 
+/* 액티브 설계 뒤 "예전 패시브 소자 지울까요?" */
+.ed-orphan-ask {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--status-warning);
+  border-radius: 4px;
+}
+
+.ed-orphan-ask p {
+  margin: 0 0 6px;
+}
+
 /* ---- 응답: 강조형 차트 · 범례 조작 · 자세히 창 ---- */
 .ed-resp-head {
   display: flex;

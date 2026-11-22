@@ -35,6 +35,7 @@ import {
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { EDITOR_HELP, type EditorHelpKey } from '../help/editorHelpText'
 import { addPart, deletePart, invertPolarity, networkNodes, setTerminals, uniqueId, updatePart, type DriverWay } from '../ops'
+import { applyOrphanCleanup, orphanCleanup } from '../orphanXover'
 import { CrossoverCharts } from '../response/CrossoverCharts'
 import type { ResponseStore } from '../response/responseStore'
 import { applyCard, PASSIVE_LEVEL_RANGE, wayCards, type CardSettings, type WayCard } from '../wayCards'
@@ -718,6 +719,10 @@ function ActiveDesignForm(p: { scene: SpeakerScene; apply: Apply }) {
   const [order, setOrder] = useState(4)
   const key = (w: WayRef) => `${w.connectorId}:${w.way}`
   const ordered = [...all].sort((a, b) => a.rank - b.rank)
+  // 설계 뒤 드라이버 없이 남은 예전 패시브 소자를 지울지 묻기 (되돌리기 등으로 사라지면 물음도 사라짐)
+  const [ask, setAsk] = useState(false)
+  const cleanup = ask ? orphanCleanup(p.scene) : null
+  const askId = useId()
   return (
     <EditorHelpTip topic="activeDesign">
       {(h) => (
@@ -782,12 +787,41 @@ function ActiveDesignForm(p: { scene: SpeakerScene; apply: Apply }) {
                     .filter((x) => x.length > 0)
                     .map(Number)
                   p.apply((s) => designActive(s, { ways, crossovers, alignment, order }), `액티브 설계: 웨이 ${ways.length}개, 교차 ${crossovers.join(' / ')} Hz`)
+                  setAsk(true)
                 })
               }
             >
               채널·필터 만들기
             </button>
           </div>
+          {cleanup && (
+            <div className="ed-orphan-ask" role="group" aria-labelledby={askId}>
+              <p id={askId} role="status">
+                예전 패시브 소자 {cleanup.parts.length}개
+                {cleanup.channels.length > 0 && <> 와 채널 {cleanup.channels.map((c) => `"${c.name}"`).join(', ')}</>} 이(가) 이제 어떤 유닛에도
+                이어지지 않습니다. 소리는 안 내고 앰프 전류만 씁니다. 지울까요?
+              </p>
+              <div className="ed-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    act(() =>
+                      p.apply((s) => {
+                        const plan = orphanCleanup(s)
+                        return plan ? applyOrphanCleanup(s, plan) : s
+                      }, `예전 패시브 소자 ${cleanup.parts.length}개${cleanup.channels.length > 0 ? `와 채널 ${cleanup.channels.length}개` : ''}를 지웠습니다`),
+                    )
+                    setAsk(false)
+                  }}
+                >
+                  지우기
+                </button>
+                <button type="button" onClick={() => setAsk(false)}>
+                  남겨 두기
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
     </EditorHelpTip>
