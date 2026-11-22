@@ -290,6 +290,37 @@ export interface HornSpec {
   readonly coverage?: readonly [number, number]
   /** 접음: 경로는 length 그대로, 외형만 상자 안에 접어 넣음 (접힘 모서리의 고역 반사는 모델 밖) */
   readonly folded?: boolean
+  /**
+   * 여러 구간을 이어 붙인 혼 (목 → 입 순서). 있으면 profile·hyperbolicT 대신 이 구간들이 단면 S(x) 를 정한다.
+   * 일관성 규칙 (persist·ops 가 맞춰 줌): length = Σ 구간 length, 입 (mouthWidth·mouthHeight) = 마지막 구간 끝 크기,
+   * 첫 구간 시작 = throatDiameter (원). profile 은 대표 형상 (화면 표시·지향성 기본값) 으로 남긴다.
+   */
+  readonly sections?: readonly HornSection[]
+}
+
+/**
+ * 혼 구간 모양.
+ *   straight: 곧은 관 (단면 일정 — 시작 크기 = 끝 크기여야 함), conical: 원뿔,
+ *   exponential: 지수, hyperbolic: 쌍곡 (hyperbolicT)
+ */
+export type HornSectionProfile = 'straight' | 'conical' | 'exponential' | 'hyperbolic'
+
+/** 혼 한 구간. 단면은 가로 × 세로 (둥글면 같게) */
+export interface HornSection {
+  readonly profile: HornSectionProfile
+  /** 구간 길이 [m] */
+  readonly length: number
+  /** 구간 끝 가로·세로 [m] */
+  readonly endWidth: number
+  readonly endHeight: number
+  /**
+   * 구간 시작 가로·세로 [m]. 없으면 앞 구간의 끝 (첫 구간은 목 지름).
+   * 앞 구간 끝과 다르면 그 자리에서 단면이 갑자기 바뀐다 (턱·확장실 — 압력·체적속도 연속으로 계산)
+   */
+  readonly startWidth?: number
+  readonly startHeight?: number
+  /** hyperbolic 의 T (기본 0.7) */
+  readonly hyperbolicT?: number
 }
 
 /**
