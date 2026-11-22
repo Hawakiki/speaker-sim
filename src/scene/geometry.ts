@@ -5,8 +5,11 @@
  *   - 면 좌표계: u × v = 바깥 법선 (types.ts Mount 주석과 동일).
  *   - 장착면 위 차지 영역: 사각 포트는 축 정렬 사각형 (u 방향 = crossSection.width, v 방향 = height),
  *     나머지 (원형 포트·드라이버·PR) 는 원. 면 범위·칸막이 걸침·겹침 검사가 이 모양을 그대로 쓴다.
+ *     혼 통로는 입, 드라이버 앞 혼은 max(프레임, 장착면 자리 혼 단면 — 매립이면 입) (사각 입이면 사각형).
  */
-import type { Connector, Divider, Enclosure, FaceId, SpeakerScene, Vec3 } from './types'
+import { hornPathLength } from '../sim/horn'
+import { driverHornBodyVolume, hornHoleHalfSpan, hornInsideLength, passageBodyVolume } from './hornAcoustics'
+import type { Connector, Divider, DriverModel, Enclosure, FaceId, SpeakerScene, Vec3 } from './types'
 
 type Axis = 0 | 1 | 2
 const AXIS_INDEX: Readonly<Record<'x' | 'y' | 'z', Axis>> = { x: 0, y: 1, z: 2 }
@@ -244,7 +247,26 @@ export function footprint(scene: SpeakerScene, c: Connector): Footprint {
   // 혼 통로: 입이 둥글면 (가로 = 세로) 원, 아니면 사각
   if (c.kind === 'horn' && c.spec.mouthWidth !== c.spec.mouthHeight)
     return { kind: 'rect', hu: c.spec.mouthWidth / 2, hv: c.spec.mouthHeight / 2 }
+  // 드라이버 + 사각 단면 혼: 프레임 원과 장착면 자리 혼 단면 (매립이면 입) 을 함께 덮는 사각형
+  if (c.kind === 'driver' && c.horn && c.horn.spec.mouthWidth !== c.horn.spec.mouthHeight) {
+    const r = modelOf(scene, c).geometry.frameDiameter / 2
+    const [hu, hv] = hornHoleHalfSpan(c.horn)
+    return { kind: 'rect', hu: Math.max(r, hu), hv: Math.max(r, hv) }
+  }
   return { kind: 'circle', r: footprintRadius(scene, c) }
+}
+
+function modelOf(scene: SpeakerScene, c: Extract<Connector, { kind: 'driver' }>): DriverModel {
+  const m = scene.driverModels.find((x) => x.id === c.modelId)
+  if (!m) throw new Error(`${c.id}: 드라이버 모델 ${c.modelId} 없음`)
+  return m
+}
+
+/** 연결체가 붙은 면 (또는 칸막이) 의 두께 [m] */
+function mountThickness(scene: SpeakerScene, c: Connector): number {
+  const m = c.mount
+  const e = enclosureOf(scene, m.enclosureId)
+  return m.kind === 'face' ? e.wall : (e.dividers.find((d) => d.id === m.dividerId)?.thickness ?? 0)
 }
 
 /** 차지 영역의 u, v 방향 반폭 [m] (원이면 둘 다 r) */
@@ -272,9 +294,13 @@ export function footprintsOverlap(a: Footprint, b: Footprint, du: number, dv: nu
 export function footprintRadius(scene: SpeakerScene, c: Connector): number {
   switch (c.kind) {
     case 'driver': {
-      const m = scene.driverModels.find((x) => x.id === c.modelId)
-      if (!m) throw new Error(`${c.id}: 드라이버 모델 ${c.modelId} 없음`)
-      return m.geometry.frameDiameter / 2
+      const r = modelOf(scene, c).geometry.frameDiameter / 2
+      if (!c.horn) return r
+      // 드라이버 + 혼: max(프레임, 장착면 자리 혼 단면) — 매립 혼은 입, 돌출 혼은 면을 지나는 단면 (면 앞에 뜬 입은
+      // 면을 차지하지 않는다 — 떠 있는 입끼리·다른 부품과의 겹침은 에디터 hornProblems 가 따로 본다). 사각은 외접원
+      const [hu, hv] = hornHoleHalfSpan(c.horn)
+      const s = c.horn.spec
+      return s.mouthWidth === s.mouthHeight ? Math.max(r, hu) : Math.hypot(Math.max(r, hu), Math.max(r, hv))
     }
     case 'pr':
       return c.frameDiameter / 2
@@ -292,6 +318,8 @@ export function footprintRadius(scene: SpeakerScene, c: Connector): number {
  *   드라이버: 자석·바스켓 = 진동판 뒤 → reversed 가 아니면 B면 쪽, reversed 면 A면 쪽
  *   포트: 관이 벽(또는 칸막이) 두께를 지나 B면 쪽으로 들어감. 관 벽 두께는 무시 (공기 단면 × 안쪽 길이)
  *   PR: 무시 (자석 없음)
+ *   드라이버 앞 혼: 상자 안에 든 몸통 (벽 두께 뒤 x ∈ [0, length − protrusion − 벽]) 의 ∫S dx 를 드라이버 몸통에 더함
+ *   혼 통로: 벽 두께 뒤 혼 전체의 ∫S dx (접은 혼도 같음 — 경로 모양은 자유). 혼 벽 두께는 무시
  */
 export function bodyDisplacement(
   scene: SpeakerScene,
@@ -299,9 +327,9 @@ export function bodyDisplacement(
 ): { readonly volume: number; readonly side: 'A' | 'B' } | null {
   switch (c.kind) {
     case 'driver': {
-      const m = scene.driverModels.find((x) => x.id === c.modelId)
-      if (!m) throw new Error(`${c.id}: 드라이버 모델 ${c.modelId} 없음`)
-      return { volume: m.geometry.displacement, side: c.reversed ? 'A' : 'B' }
+      const m = modelOf(scene, c)
+      const horn = c.horn ? driverHornBodyVolume(c.horn, mountThickness(scene, c)) : 0
+      return { volume: m.geometry.displacement + horn, side: c.reversed ? 'A' : 'B' }
     }
     case 'port': {
       const m = c.mount
@@ -316,8 +344,7 @@ export function bodyDisplacement(
     case 'pr':
       return null
     case 'horn':
-      // TODO(혼 물리 작업): 혼 몸통 부피 (단면 S(x) 적분, 벽 두께 무시) 를 B면 챔버에서 뺀다
-      return null
+      return { volume: passageBodyVolume(c.spec, mountThickness(scene, c)), side: 'B' }
   }
 }
 
@@ -418,12 +445,16 @@ export function geometryIssues(scene: SpeakerScene): string[] {
   return issues
 }
 
-/** 배플을 뚫는 구멍 반경 [m]: 드라이버 컷아웃, 포트 차지 반경, PR 은 프레임의 90 % 로 근사 */
+/**
+ * 배플을 뚫는 구멍 반경 [m]: 드라이버 컷아웃, 포트 차지 반경, PR 은 프레임의 90 % 로 근사.
+ * 드라이버 + 혼: max(컷아웃, 장착면 자리 혼 단면 — 매립 입이면 입, 사각은 외접원)
+ */
 export function holeRadius(scene: SpeakerScene, c: Connector): number {
   if (c.kind === 'driver') {
-    const m = scene.driverModels.find((x) => x.id === c.modelId)
-    if (!m) throw new Error(`${c.id}: 드라이버 모델 ${c.modelId} 없음`)
-    return m.geometry.cutoutDiameter / 2
+    const r = modelOf(scene, c).geometry.cutoutDiameter / 2
+    if (!c.horn) return r
+    const [hu, hv] = hornHoleHalfSpan(c.horn)
+    return Math.max(r, hu === hv ? hu : Math.hypot(hu, hv))
   }
   if (c.kind === 'pr') return (c.frameDiameter / 2) * 0.9
   return footprintRadius(scene, c)
@@ -432,16 +463,15 @@ export function holeRadius(scene: SpeakerScene, c: Connector): number {
 /** 장착면에서 상자 안쪽으로 들어가는 몸통 깊이 [m] 와 그 쪽 (A/B). 없으면 null */
 function bodyDepth(scene: SpeakerScene, c: Connector): { readonly depth: number; readonly side: 'A' | 'B' } | null {
   if (c.kind === 'driver') {
-    const m = scene.driverModels.find((x) => x.id === c.modelId)
-    if (!m) throw new Error(`${c.id}: 드라이버 모델 ${c.modelId} 없음`)
-    return { depth: m.geometry.depth, side: c.reversed ? 'A' : 'B' }
+    const m = modelOf(scene, c)
+    // 앞 혼: 드라이버는 목 뒤 → 벽 뒤 혼 길이 (length − protrusion − 벽) 만큼 더 깊이 들어감
+    const horn = c.horn ? Math.max(0, hornInsideLength(c.horn) - mountThickness(scene, c)) : 0
+    return { depth: m.geometry.depth + horn, side: c.reversed ? 'A' : 'B' }
   }
-  if (c.kind === 'port') {
-    const m = c.mount
-    const e = enclosureOf(scene, m.enclosureId)
-    const wallT = m.kind === 'face' ? e.wall : (e.dividers.find((d) => d.id === m.dividerId)?.thickness ?? 0)
-    return { depth: Math.max(0, c.length - wallT), side: 'B' }
-  }
+  if (c.kind === 'port') return { depth: Math.max(0, c.length - mountThickness(scene, c)), side: 'B' }
+  // 접히지 않은 혼 통로는 곧게 안으로 뻗음. 접은 혼은 경로가 자유라 깊이 검사 안 함 (몸통 부피만 뺌)
+  if (c.kind === 'horn' && !c.spec.folded)
+    return { depth: Math.max(0, hornPathLength(c.spec) - mountThickness(scene, c)), side: 'B' }
   return null
 }
 

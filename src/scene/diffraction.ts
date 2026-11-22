@@ -29,9 +29,11 @@
  * 피스톤 지향성 (piston 인자, directivity.ts): 직접음 × D(θ), 가장자리 요소의 입사 세기 × D(θ_edge)
  *   θ_edge = 축과 음원 → 요소 중심 방향 사이 각 (평면 배플이면 ≈ 90°, 음향 중심이 들어가 있으면 조금 작음).
  *   고역에서 피스톤이 좁아질수록 가장자리로 가는 소리가 줄어 회절도 약해진다. 요소 안에서 D 는 중심값으로 고정.
+ *   혼·웨이브가이드 입 (aperture.horn) 도 같은 규칙 (aperturePattern): 패턴 유지 하한 위에서 θ_edge ≈ 90° 의 빔
+ *   세기가 작아 배플 회절이 저절로 줄어든다 (웨이브가이드가 회절 리플을 줄이는 이유).
  *   - 상자 몸체에 의한 직접음 그림자는 장착면 평면으로만 판정
  */
-import { pistonFactors, pistonPattern, type PistonSource } from './directivity'
+import { aperturePattern, pistonFactors, type PistonSource } from './directivity'
 import type { Frame } from './geometry'
 import type { Vec3 } from './types'
 
@@ -149,7 +151,6 @@ export function baffleEdgePaths(
   const totalWeight = Math.abs(W.reduce((a, b) => a + b, 0))
   const inv2pi = 1 / (2 * Math.PI)
   const F = Float64Array.from(factors)
-  const kind = piston?.aperture.kind ?? 'circle'
   // 직접음 방향 인자 (그림자 쪽이면 직접음이 없어 안 씀)
   const [d1, d2] = piston ? pistonFactors(piston, sub(listener, source)) : [0, 0]
 
@@ -168,14 +169,14 @@ export function baffleEdgePaths(
       const side = visible ? 1 : -1
       if (visible) {
         const ph = -k * (direct - dRef)
-        const D = piston ? pistonPattern(kind, d1, d2, k) : 1
+        const D = piston ? aperturePattern(piston.aperture, d1, d2, k) : 1
         re += (D * Math.cos(ph) * inv2pi) / direct
         im += (D * Math.sin(ph) * inv2pi) / direct
       }
       for (let j = 0; j < W.length; j++) {
         const x = 0.5 * k * S[j]
         const sinc = Math.abs(x) < 1e-6 ? 1 : Math.sin(x) / x
-        const D = piston ? pistonPattern(kind, F[2 * j], F[2 * j + 1], k) : 1
+        const D = piston ? aperturePattern(piston.aperture, F[2 * j], F[2 * j + 1], k) : 1
         const a = (side * W[j] * sinc * D * inv2pi) / L[j]
         const ph = -k * (P[j] - dRef)
         re += a * Math.cos(ph)
