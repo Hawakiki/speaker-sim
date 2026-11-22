@@ -1,8 +1,9 @@
 /**
  * 리뷰의 "지난 제품과 비교" 문장 (순수 함수, 결정적).
  *
- * 비교 대상: 회사 기록의 가장 최근 출시. 그 설계 (장면) 가 지금과 똑같으면 (이름만 빼고 JSON 이 같음) "같은 설계를 다시 냈다" 를
- *   말하고, 설계가 다른 가장 최근 출시와 한 번 더 견준다 (스펙표만 고쳐 다시 낸 뒤에도 진짜 전작과 비교되게).
+ * 비교 대상: 회사 기록 중 지금 설계와 가장 닮은 제품 (designSimilarity — 유닛 구성·상자·정렬·액티브) = 같은 계열 전작.
+ *   그 설계가 똑같으면 (이름만 빼고 JSON 이 같음) "같은 설계를 다시 냈다" 를 말하고, 설계가 다른 같은 계열 전작과 한 번 더 견준다.
+ *   닮은 기록이 없으면 직전 출시를 "계열이 다른 직전 출시작" 으로 숫자만 견준다.
  * 이름은 출시 이름 (draft.name). 예전 기록에 장면·원가가 없으면 그 몫만 건너뛴다.
  *
  * "의미 있는 차이" 문턱 (이보다 작으면 같은 값으로 본다 — 측정 격자 1/12 옥타브·클리펠 톤 간격보다 넉넉히):
@@ -156,16 +157,62 @@ function compareWith(p: PastRelease, x: CompareNow, seed: number, who: string): 
   return s.join(' ')
 }
 
-/** 지난 출시와 비교 한 문단 몫 (기록이 없으면 null) */
+/** 같은 계열로 보는 닮음 문턱 (designSimilarity) */
+export const LINEAGE_SIMILARITY = 0.5
+
+/**
+ * 두 설계가 얼마나 닮았나 (0–1): 0.5·유닛 모델 구성 (중복 포함 자카드) + 0.2·상자 순부피 (같으면 1, 두 배 차이면 0.5)
+ *   + 0.15·정렬 (밀폐 ↔ 포트·PR 같음) + 0.15·패시브/액티브 같음. 이름은 보지 않는다.
+ * 예: 같은 유닛으로 슬롯 포트만 없앤 2세대 ≈ 0.8, 유닛이 다 다른 제품 ≈ 0.3–0.4.
+ */
+export function designSimilarity(a: SpeakerScene, b: SpeakerScene): number {
+  const count = (s: SpeakerScene) => {
+    const m = new Map<string, number>()
+    for (const c of drivers(s)) if (c.kind === 'driver') m.set(c.modelId, (m.get(c.modelId) ?? 0) + 1)
+    return m
+  }
+  const ma = count(a)
+  const mb = count(b)
+  let inter = 0
+  let union = 0
+  for (const k of new Set([...ma.keys(), ...mb.keys()])) {
+    inter += Math.min(ma.get(k) ?? 0, mb.get(k) ?? 0)
+    union += Math.max(ma.get(k) ?? 0, mb.get(k) ?? 0)
+  }
+  const models = union > 0 ? inter / union : 0
+  const Va = netVolume(a)
+  const Vb = netVolume(b)
+  const volume = Va > 0 && Vb > 0 ? Math.exp(-Math.abs(Math.log(Vb / Va)) / Math.log(2)) : 0
+  const vented = (s: SpeakerScene) => s.connectors.some((c) => c.kind !== 'driver')
+  return 0.5 * models + 0.2 * volume + 0.15 * (vented(a) === vented(b) ? 1 : 0) + 0.15 * (isActive(a) === isActive(b) ? 1 : 0)
+}
+
+/**
+ * 지난 출시와 비교 한 문단 몫 (기록이 없으면 null).
+ * 비교 대상 = 기록 중 지금 설계와 가장 닮은 제품 (닮음 ≥ LINEAGE_SIMILARITY, 같으면 최근 것) — 같은 계열의 전작.
+ *   그런 게 없으면 직전 출시를 "계열이 다른 직전 출시작" 으로 숫자만 견준다 (설계를 바꿨다는 말은 안 함 —
+ *   드비알레 개짭 다음에 동축 모니터를 내도 후속작처럼 말하던 문제).
+ * 가장 닮은 기록이 설계까지 똑같으면 "다시 냈다" 를 말하고, 설계가 다른 가장 닮은 기록과 한 번 더 견준다.
+ */
 export function compareLine(history: readonly PastRelease[] | undefined, x: CompareNow, seed: number): string | null {
   if (!history?.length) return null
-  const p = history[history.length - 1]
-  const who = (r: PastRelease, prefix = '지난번 제품') => (r.name === x.name ? `같은 이름의 전작 「${r.name}」` : `${prefix} 「${r.name}」`)
+  const who = (r: PastRelease, prefix = '같은 계열 전작') => (r.name === x.name ? `같은 이름의 전작 「${r.name}」` : `${prefix} 「${r.name}」`)
+  /** 닮음 높은 순, 같으면 최근 순 */
+  const ranked = history
+    .map((r, i) => ({ r, i, sim: r.scene ? designSimilarity(r.scene, x.scene) : 0 }))
+    .filter((e) => e.sim >= LINEAGE_SIMILARITY)
+    .sort((u, v) => v.sim - u.sim || v.i - u.i)
+  if (!ranked.length) {
+    const last = history[history.length - 1]
+    // 설계 기록이 없으면 계열을 알 수 없으니 중립으로 ("직전 출시작"), 있으면 닮지 않은 것이 확실
+    return compareWith({ ...last, scene: undefined }, x, seed, `${last.scene ? '계열이 다른 ' : ''}직전 출시작 「${last.name}」`)
+  }
+  const p = ranked[0].r
   if (p.scene && sameDesign(p.scene, x.scene)) {
-    const prev = [...history].reverse().find((r) => r.scene && !sameDesign(r.scene, x.scene))
+    const prev = ranked.find((e) => e.r.scene && !sameDesign(e.r.scene, x.scene))?.r
     const price = metricDeltas(p, x).find((d) => d.kind === 'price')
-    const re = `${josa(who(p), '과', '와')} 설계가 똑같습니다 — ${p.name === x.name ? '스펙표' : '이름·스펙표'}${price ? '·가격' : ''}만 바꿔 다시 냈군요${price ? ` (${price.text})` : ''}.`
-    return prev ? `${re} ${compareWith(prev, x, seed, who(prev, '설계가 다른 그 전 제품'))}` : re
+    const re = `${josa(who(p, '지난번 제품'), '과', '와')} 설계가 똑같습니다 — ${p.name === x.name ? '스펙표' : '이름·스펙표'}${price ? '·가격' : ''}만 바꿔 다시 냈군요${price ? ` (${price.text})` : ''}.`
+    return prev ? `${re} ${compareWith(prev, x, seed, who(prev, '설계가 다른 같은 계열 전작'))}` : re
   }
   return compareWith(p, x, seed, who(p))
 }
