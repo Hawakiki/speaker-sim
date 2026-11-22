@@ -43,6 +43,24 @@ export interface BreakupParams {
   readonly rings: readonly BreakupRing[]
   /** 서스펜션 (1/Cms, Rms) 중 마지막 링에 걸리는 몫 0~1 (콘의 서라운드). 없으면 0 = 모두 코일 링 */
   readonly outerSuspensionShare?: number
+  /** 서라운드 자체 진동 마디 (없으면 서라운드는 위 강성 몫뿐 — 예전 결과 그대로) */
+  readonly surround?: SurroundNode
+}
+
+/**
+ * 서라운드 마디: 질량 m·방사 면적 S 가 굽힘 스프링 k(1 + jη)/(jω) 하나로 붙음 마디에 매달린 동흡진기 꼴.
+ *   붙음 마디 = 콘이면 마지막 링 (콘 끝), 돔이면 링 0 (코일 테두리 — 돔 서라운드는 코일 쪽 끝에 붙음).
+ * 저주파에서는 붙음 마디와 같이 움직여 m 은 Mmd 에, S 는 Sd 에 이미 들어 있다 (링 0 이 그만큼 덜 가짐).
+ * 서라운드의 정적 강성 (Kms 몫) 은 여기 없고 outerSuspensionShare·코일 쪽 서스펜션에 그대로 있다.
+ * 자체 공진 √(k/m)/2π 위로 마디가 붙음 마디와 반대 위상 → 체적속도 상쇄 = 서라운드 딥.
+ */
+export interface SurroundNode {
+  readonly m: number
+  readonly S: number
+  readonly k: number
+  readonly eta: number
+  /** true = 링 0 (코일) 에 붙음 (돔), false = 마지막 링 (콘 끝) */
+  readonly atCoil: boolean
 }
 
 export interface BreakupRing {

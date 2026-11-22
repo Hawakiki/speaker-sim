@@ -63,6 +63,7 @@ import type {
   PortConnector,
   Side,
   SpeakerScene,
+  SurroundSim,
   Vec3,
 } from './types'
 
@@ -265,15 +266,16 @@ function driverWithMaterial(
   shape: DriverModel['geometry']['diaphragm'],
   spec: DiaphragmSpec | undefined,
   air: Air,
+  surround?: SurroundSim,
 ): Driver {
   const d = driverFromTS({ name, ...ts }, air)
-  return spec ? withBreakup(d, { material: spec.material, thickness: spec.thickness, shape }, air) : d
+  return spec ? withBreakup(d, { material: spec.material, thickness: spec.thickness, shape }, air, undefined, surround) : d
 }
 
 /** 장면 드라이버 → sim Driver (T/S 그대로, material 이 있으면 브레이크업 포함) */
 export function sceneDriver(scene: SpeakerScene, c: DriverConnector, air: Air): Driver {
   const m = modelOf(scene, c)
-  return driverWithMaterial(`${c.id}(${m.id})`, m.ts, m.geometry.diaphragm, m.material, air)
+  return driverWithMaterial(`${c.id}(${m.id})`, m.ts, m.geometry.diaphragm, m.material, air, m.surround)
 }
 
 /** 동축 유닛 HF → sim Driver (동축이 아니면 null, coaxial.material 이 있으면 브레이크업 포함) */

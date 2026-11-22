@@ -1,7 +1,7 @@
 import type { Air } from '../air'
 import { Complex, ZERO } from '../complex'
 import { movingMassWithoutAir, suspensionResistance, type Driver } from '../driver'
-import { driverRingChain, solveRingChain } from '../materials'
+import { driverRingChain, solveRingChain, surroundAttachment } from '../materials'
 import { GND, type Branch, type Circuit, type Solution } from '../mna'
 
 export interface DriverPorts {
@@ -38,6 +38,8 @@ export interface DriverPorts {
  *   기계: ┌ Rms·(1 − s) ─ Cms/(1 − s) ─[π]─ T(Sd) ┐,  서라운드 몫 s = outerSuspensionShare 는 Z_s = s·Rms + s/(jωCms)
  *   로 마지막 링 (Z 안). 저주파에서 링이 같이 움직이면 합 = Rms, 1/Cms (강체와 같음).
  *   coneVelocity = u₀ (코일 속도 → 편심), ringVelocities(sol, ω) = [u₀ … u_{N−1}] (풀이 뒤 복원).
+ *   breakup.surround (서라운드 마디) 가 있으면 붙음 마디에 슈어 보수 요소 (materials.surroundAttachment) 를 더하고
+ *   a·b·c 에 마디 몫을 넣는다 (c 에 S_n²/D 추가). ringVelocities 끝에 서라운드 마디 속도를 덧붙인다. 없으면 예전과 같은 계산.
  */
 export function addDriver(
   c: Circuit,
@@ -91,9 +93,12 @@ export function addDriver(
   let a = ZERO
   let b = ZERO
   let cc = ZERO
+  const sur = bu.surround
+  if (sur && !(sur.m > 0 && sur.S > 0 && sur.k > 0 && sur.eta >= 0)) throw new Error(`${d.name}: 서라운드 마디 값이 물리적이지 않음`)
   const update = (w: number) => {
     if (w === lastW) return
-    const { yRe, yIm, wRe, wIm } = solveRingChain(chain, w, ground(w), true)
+    const at = sur ? surroundAttachment(sur, chain.m.length, w) : undefined
+    const { yRe, yIm, wRe, wIm } = solveRingChain(chain, w, ground(w), true, at)
     let syRe = 0
     let syIm = 0
     let swRe = 0
@@ -103,6 +108,16 @@ export function addDriver(
       syIm += chain.S[i] * yIm[i]
       swRe += chain.S[i] * wRe![i]
       swIm += chain.S[i] * wIm![i]
+    }
+    if (at) {
+      // 서라운드 마디 면적 몫 s (복소) 와 마디 자체의 압력 응답 S_n²/D (체적속도 = S_effᵀu − S_n²/D·Δp)
+      const j = at.node
+      const sy = at.s.mul(new Complex(yRe[j], yIm[j]))
+      const sw = at.s.mul(new Complex(wRe![j], wIm![j])).add(new Complex(sur!.S * sur!.S, 0).div(at.D))
+      syRe += sy.re
+      syIm += sy.im
+      swRe += sw.re
+      swIm += sw.im
     }
     a = new Complex(yRe[0], yIm[0])
     b = new Complex(syRe / Sd, syIm / Sd)
@@ -144,12 +159,14 @@ export function addDriver(
 
   // u = y·F₀ − w·Δp (F₀ = 포트 1 힘 = V(p), Δp = 앞 − 뒤 압력)
   const ringVelocities = (sol: Solution, w: number): Complex[] => {
-    const { yRe, yIm, wRe, wIm } = solveRingChain(chain, w, ground(w), true)
+    const at = sur ? surroundAttachment(sur, chain.m.length, w) : undefined
+    const { yRe, yIm, wRe, wIm } = solveRingChain(chain, w, ground(w), true, at)
     const F = sol.voltage(n('p'))
     const dp = sol.voltage(ports.front).sub(sol.voltage(ports.rear))
-    return Array.from(yRe, (_, i) =>
-      new Complex(yRe[i], yIm[i]).mul(F).sub(new Complex(wRe![i], wIm![i]).mul(dp)),
-    )
+    const u = Array.from(yRe, (_, i) => new Complex(yRe[i], yIm[i]).mul(F).sub(new Complex(wRe![i], wIm![i]).mul(dp)))
+    // 서라운드 마디 속도 u_n = (Zk·u_j − S_n·Δp)/D (마지막 원소로 덧붙임)
+    if (at) u.push(at.Zk.mul(u[at.node]).sub(dp.mul(sur!.S)).div(at.D))
+    return u
   }
   return { coneVelocity: coil, ringVelocities }
 }

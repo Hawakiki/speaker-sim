@@ -1,6 +1,6 @@
 import type { Air } from './air'
 import { Complex } from './complex'
-import { movingMassWithoutAir, type BreakupParams, type Driver } from './driver'
+import { movingMassWithoutAir, type BreakupParams, type Driver, type SurroundNode } from './driver'
 
 /**
  * 진동판 재질 표와 분할 진동(브레이크업) 모델 설계: 2질량 (보정·기준) → 동심 N 링 사다리 (회로에 쓰는 것).
@@ -499,6 +499,32 @@ export function ringModeFrequencies(c: RingChain, count: number): number[] {
   return out
 }
 
+/**
+ * 사다리 한 마디에 덧붙는 요소 (서라운드 마디를 슈어 보수로 지운 것): 대각 += z, 그 마디의 압력 면적 += s (복소).
+ */
+export interface RingAttachment {
+  readonly node: number
+  readonly z: Complex
+  readonly s: Complex
+}
+
+/**
+ * 서라운드 마디 (SurroundNode) 를 지운 붙음 마디 요소. 마디 식 (jωm + Zk)·u_n − Zk·u_j = −S_n·Δp 에서
+ *   u_n = (Zk·u_j − S_n·Δp)/D,  D = jωm + Zk,  Zk = k(1 + jη)/(jω)
+ * → 붙음 마디 대각 += Zk·jωm/D, 압력 면적 += Zk·S_n/D, 체적속도에 u_n·S_n (= 같은 면적 × u_j − S_n²/D·Δp).
+ * 저주파 (Zk → ∞) 에서 z → jωm, s → S_n (같이 움직이는 질량·면적), 자체 공진 위에서 s 의 부호가 바뀜 (반대 위상).
+ */
+export function surroundAttachment(
+  sur: SurroundNode,
+  rings: number,
+  omega: number,
+): RingAttachment & { readonly Zk: Complex; readonly D: Complex } {
+  const Zk = new Complex((sur.k * sur.eta) / omega, -sur.k / omega)
+  const jwm = new Complex(0, omega * sur.m)
+  const D = jwm.add(Zk)
+  return { node: sur.atCoil ? 0 : rings - 1, z: Zk.mul(jwm).div(D), s: Zk.mul(sur.S).div(D), Zk, D }
+}
+
 /** 링 사다리 기본 해 (실수·허수 따로): y = Z⁻¹·e₀, w = Z⁻¹·S (w 는 요청했을 때만) */
 export interface RingSolution {
   readonly yRe: Float64Array
@@ -513,7 +539,13 @@ export interface RingSolution {
  * 대칭 삼중대각 Thomas (피벗 없음). Re Z = 손실 라플라시안 (η > 0) 이라 앞쪽 부분행렬은 접지 스프링으로 실수부가
  * 양정치 → 피벗이 0 이 되지 않는다. 전체 행렬은 강체 모드 jω·M (+ ground) 로 정칙 (ω > 0).
  */
-export function solveRingChain(c: RingChain, omega: number, ground?: Complex, withArea = false): RingSolution {
+export function solveRingChain(
+  c: RingChain,
+  omega: number,
+  ground?: Complex,
+  withArea = false,
+  attach?: RingAttachment,
+): RingSolution {
   const N = c.m.length
   const iw = 1 / omega
   const cRe = new Float64Array(N)
@@ -534,10 +566,15 @@ export function solveRingChain(c: RingChain, omega: number, ground?: Complex, wi
       dRe += ground.re
       dIm += ground.im
     }
+    const at = attach !== undefined && i === attach.node
+    if (at) {
+      dRe += attach.z.re
+      dIm += attach.z.im
+    }
     let rRe = i === 0 ? 1 : 0
     let rIm = 0
-    let sRe = c.S[i]
-    let sIm = 0
+    let sRe = at ? c.S[i] + attach.s.re : c.S[i]
+    let sIm = at ? attach.s.im : 0
     if (i > 0) {
       // d −= o_{i−1}·c'_{i−1},  r −= o_{i−1}·r'_{i−1}
       dRe -= pRe * cRe[i - 1] - pIm * cIm[i - 1]
@@ -660,8 +697,9 @@ export function driverRingChain(d: Driver, air: Air): RingChain | null {
   const bu = d.breakup
   if (!bu) return null
   const r = bu.rings
-  const mo = r.reduce((a, x) => a + x.m, 0)
-  const So = r.reduce((a, x) => a + x.S, 0)
+  // 서라운드 마디가 있으면 그 질량·면적도 링 0 에서 뺀다 (저주파에서 같이 움직여 Mmd·Sd 에 들어 있음)
+  const mo = r.reduce((a, x) => a + x.m, 0) + (bu.surround?.m ?? 0)
+  const So = r.reduce((a, x) => a + x.S, 0) + (bu.surround?.S ?? 0)
   return {
     m: [movingMassWithoutAir(d, air) - mo, ...r.map((x) => x.m)],
     S: [d.Sd - So, ...r.map((x) => x.S)],
@@ -674,13 +712,37 @@ export function driverRingChain(d: Driver, air: Air): RingChain | null {
  * 드라이버에 진동판 재질을 입힌다 (T/S 는 그대로 — 이 재질로 만든 상태의 측정값으로 본다).
  * 리본이면 그대로 반환 (강체). N = 링 개수 (코일 링 포함, 기본 BREAKUP_RING_COUNT).
  */
-export function withBreakup(d: Driver, design: DiaphragmDesign, air: Air, N = BREAKUP_RING_COUNT): Driver {
+export function withBreakup(
+  d: Driver,
+  design: DiaphragmDesign,
+  air: Air,
+  N = BREAKUP_RING_COUNT,
+  surround?: SurroundInput,
+): Driver {
   const { shape } = design
   if (shape === 'ribbon') return d
   const c = buildRingChain({ ...design, shape }, d.Sd, movingMassWithoutAir(d, air), N, ringCoefficients(shape, N), d.name)
-  const rings = c.k.map((k, i) => ({ m: c.m[i + 1], S: c.S[i + 1], k, eta: c.eta[i] }))
   const share = SURROUND_SUSPENSION_SHARE[shape]
-  const breakup: BreakupParams = share > 0 ? { rings, outerSuspensionShare: share } : { rings }
+  if (!surround) {
+    const rings = c.k.map((k, i) => ({ m: c.m[i + 1], S: c.S[i + 1], k, eta: c.eta[i] }))
+    const breakup: BreakupParams = share > 0 ? { rings, outerSuspensionShare: share } : { rings }
+    return { ...d, breakup }
+  }
+  // 서라운드 마디가 Sd 의 S_n 을 가져가므로 진동판 링 면적을 (Sd − S_n)/Sd 로 줄인다 (링 0 이 음수가 되지 않게)
+  const { mass, area, stiffness, loss } = surround
+  if (!(mass > 0 && area > 0 && area < d.Sd && stiffness > 0 && loss >= 0)) throw new Error(`${d.name}: 서라운드 마디 값이 물리적이지 않음`)
+  const scale = (d.Sd - area) / d.Sd
+  const rings = c.k.map((k, i) => ({ m: c.m[i + 1], S: c.S[i + 1] * scale, k, eta: c.eta[i] }))
+  const node: SurroundNode = { m: mass, S: area, k: stiffness, eta: loss, atCoil: shape === 'dome' }
+  const breakup: BreakupParams = share > 0 ? { rings, outerSuspensionShare: share, surround: node } : { rings, surround: node }
   return { ...d, breakup }
+}
+
+/** 장면 DriverModel.surround 와 같은 모양 (sim 은 scene 을 import 하지 않음) */
+export interface SurroundInput {
+  readonly mass: number
+  readonly area: number
+  readonly stiffness: number
+  readonly loss: number
 }
 
