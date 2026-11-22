@@ -40,3 +40,50 @@ export function parseNumber(text: string): number | null {
   const v = Number(t)
   return Number.isFinite(v) ? v : null
 }
+
+/** 1 인치 [mm] */
+export const INCH_MM = 25.4
+
+/** 길이 칸 (mm) 에서 받는 다른 단위 뒤붙이 → mm 배수. 인치: 6.5" · 6.5″ · 6.5in · 6.5inch · 6.5인치 */
+const LENGTH_SUFFIX: readonly (readonly [RegExp, number])[] = [
+  [/^(.*?)\s*(?:"|″|''|in|inch|inches|인치)$/i, INCH_MM],
+  [/^(.*?)\s*(?:cm|센티)$/i, 10],
+  [/^(.*?)\s*(?:mm|밀리)$/i, 1],
+]
+
+/**
+ * 입력칸 글자 → 화면 단위 값. 화면 단위가 mm 이면 인치·cm 를 뒤에 붙여 적어도 mm 로 바꾼다
+ * ("6.5\"" → 165.1). 그 밖의 단위는 parseNumber 와 같다. 실패하면 null.
+ */
+export function parseUnitInput(text: string, unit: Unit): number | null {
+  if (unit.label === 'mm') {
+    for (const [re, k] of LENGTH_SUFFIX) {
+      const m = re.exec(text.trim())
+      if (m) {
+        const v = parseNumber(m[1])
+        return v === null ? null : v * k
+      }
+    }
+  }
+  return parseNumber(text)
+}
+
+/** 길이 [m] → 인치 글자 ("5.12″") */
+export function inchText(m: number, digits = 2): string {
+  return `${formatNumber(m / (INCH_MM / 1000), digits)}″`
+}
+
+/** 시판 크기 표기 (인치). 콘·우퍼는 프레임 바깥 지름, 돔은 돔 (= 코일) 지름으로 부른다 */
+export const NOMINAL_INCHES: Readonly<Record<'cone' | 'dome', readonly number[]>> = {
+  cone: [2, 2.5, 3, 3.5, 4, 5, 5.25, 6.5, 8, 10, 12, 15, 18, 21],
+  dome: [0.75, 1, 1.1, 1.5, 2, 3],
+}
+
+/**
+ * 시판 표기 등급: 기준 지름 (콘 = 프레임, 돔 = 돔·코일) 을 인치로 바꿔 로그 거리가 가장 가까운 표기.
+ * 예: 프레임 160 mm 콘 → 6.5, 코일 25.4 mm 돔 → 1.
+ */
+export function nominalInches(shape: 'cone' | 'dome', basisDiameter: number): number {
+  const inch = basisDiameter / (INCH_MM / 1000)
+  return NOMINAL_INCHES[shape].reduce((b, x) => (Math.abs(Math.log(x / inch)) < Math.abs(Math.log(b / inch)) ? x : b))
+}

@@ -510,6 +510,13 @@
   font-size: 12px;
 }
 
+/* 단위 옆 환산 (≈ 5.12″) */
+.ed-unit-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .ed-readout {
   display: block;
   color: var(--text-primary);

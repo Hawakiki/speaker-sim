@@ -11,6 +11,7 @@ import type { DesignDerived } from '../../design'
 import type { DriverDesign } from '../../scene/types'
 import { DIAPHRAGM_MATERIALS } from '../../sim/materials'
 import { MATERIAL_SHORT } from '../diaphragm'
+import { inchText } from '../panels/units'
 import { FORMER_LABEL, MAGNET_LABEL, SURROUND_LABEL, SURROUND_PROFILE_LABEL, WIRE_LABEL } from './options'
 import { motionState, niceScaleLength, type Box, type SectionLayout } from './sectionLayout'
 
@@ -415,8 +416,8 @@ export function CrossSection(p: CrossSectionProps) {
         </g>
 
         {/* 치수 */}
-        <Dim x1={cx - l.effectiveRadius * s} y1={oy - 12} x2={cx + l.effectiveRadius * s} y2={oy - 12} label={`유효 ⌀${mm(l.effectiveRadius * 2, 0)}`} marker={`${uid}a`} accent />
-        <Dim x1={left} y1={bottomY + 22} x2={right} y2={bottomY + 22} label={`프레임 ⌀${mm(R * 2, 0)} mm`} marker={`${uid}a`} />
+        <Dim x1={cx - l.effectiveRadius * s} y1={oy - 12} x2={cx + l.effectiveRadius * s} y2={oy - 12} label={`유효 ⌀${mm(l.effectiveRadius * 2, 0)} (${inchText(l.effectiveRadius * 2)})`} marker={`${uid}a`} accent />
+        <Dim x1={left} y1={bottomY + 22} x2={right} y2={bottomY + 22} label={`프레임 ⌀${mm(R * 2, 0)} mm (${inchText(R * 2, 1)})`} marker={`${uid}a`} />
         <Dim x1={left - 34} y1={map(0, 0)[1]} x2={left - 34} y2={map(l.depth, 0)[1]} label={`깊이 ${mm(l.depth, 0)}`} vertical marker={`${uid}a`} />
 
         {/* 축척 막대 */}

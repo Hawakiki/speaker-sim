@@ -16,7 +16,7 @@ import { MATERIAL_IDS } from '../diaphragm'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import { CheckField, NumberField, SelectField, TextField } from '../panels/fields'
 import { RealismSection } from '../panels/realismView'
-import { GRAM, LITER, MICRON, MM, NONE, type Unit } from '../panels/units'
+import { formatNumber, GRAM, inchText, LITER, MICRON, MM, nominalInches, NONE, type Unit } from '../panels/units'
 import { driverRealismInput } from '../realism'
 import { EditorChart } from '../response/EditorChart'
 import { CrossSection } from './CrossSection'
@@ -283,7 +283,7 @@ function DesignBody(p: BodyProps) {
       </div>
 
       <div className="ds-cols">
-        <Inputs d={d} upd={upd} byField={byField} />
+        <Inputs d={d} upd={upd} byField={byField} frameDiameter={model.geometry.frameDiameter} />
 
         <div className="ds-center">
           <EditorHelpTip topic="designSection">
@@ -309,8 +309,21 @@ function DesignBody(p: BodyProps) {
 // 왼쪽 입력
 // ---------------------------------------------------------------------------
 
-function Inputs({ d, upd, byField }: { d: DriverDesign; upd: BodyProps['upd']; byField: ReadonlyMap<DesignField, DesignIssue[]> }) {
+function Inputs({
+  d,
+  upd,
+  byField,
+  frameDiameter,
+}: {
+  d: DriverDesign
+  upd: BodyProps['upd']
+  byField: ReadonlyMap<DesignField, DesignIssue[]>
+  frameDiameter: number
+}) {
   const note = (f: DesignField) => (byField.get(f)?.length ? <IssueNote list={byField.get(f)} /> : undefined)
+  // 시판 표기: 콘은 프레임 바깥 지름, 돔은 돔 (= 코일) 지름으로 부른다
+  const shape = d.diaphragm.shape
+  const nominal = nominalInches(shape, shape === 'cone' ? frameDiameter : d.coil.diameter)
   const dia = (patch: Partial<DriverDesign['diaphragm']>) => upd((x) => ({ ...x, diaphragm: { ...x.diaphragm, ...patch } }))
   const sus = (patch: Partial<DriverDesign['suspension']>) => upd((x) => ({ ...x, suspension: { ...x.suspension, ...patch } }))
   const coil = (patch: Partial<DriverDesign['coil']>) => upd((x) => ({ ...x, coil: { ...x.coil, ...patch } }))
@@ -329,7 +342,13 @@ function Inputs({ d, upd, byField }: { d: DriverDesign; upd: BodyProps['upd']; b
           {...rng('diaphragm.effectiveDiameter', MM)}
           step={1}
           digits={1}
-          note={note('diaphragm.effectiveDiameter')}
+          hint={`≈ ${inchText(d.diaphragm.effectiveDiameter)}`}
+          note={
+            <>
+              시판 표기 <strong>{nominal}″급</strong> ({shape === 'cone' ? `프레임 ⌀${Math.round(frameDiameter * 1000)} mm = ${inchText(frameDiameter, 1)}` : `돔·코일 ⌀${formatNumber(d.coil.diameter * 1000, 1)} mm`} 기준)
+              {note('diaphragm.effectiveDiameter')}
+            </>
+          }
           onCommit={(v) => dia({ effectiveDiameter: v })}
         />
         <SelectField
@@ -418,6 +437,7 @@ function Inputs({ d, upd, byField }: { d: DriverDesign; upd: BodyProps['upd']; b
           {...rng('coil.diameter', MM)}
           step={0.5}
           digits={1}
+          hint={`≈ ${inchText(d.coil.diameter)}`}
           note={note('coil.diameter')}
           onCommit={(v) => coil({ diameter: v })}
         />
