@@ -148,9 +148,14 @@ export function ReleaseWindow(p: Props) {
               <p>
                 {job.state.running === 'judge' ? '리뷰어가 제품을 사서 재는 중…' : '정직한 스펙표를 재는 중…'} {job.state.elapsed.toFixed(1)} 초
                 {job.state.worker ? '' : ' (메인 스레드)'}
+                {job.state.progress && ` · ${job.state.progress.stage} (${Math.min(job.state.progress.done + 1, job.state.progress.total)}/${job.state.progress.total})`}
                 {h.button}
               </p>
-              <progress aria-label="측정 진행" />
+              {job.state.progress ? (
+                <progress aria-label="측정 진행" max={job.state.progress.total} value={job.state.progress.done} />
+              ) : (
+                <progress aria-label="측정 진행" />
+              )}
               {h.panel}
               <HelpButton
                 help="releaseCancel"

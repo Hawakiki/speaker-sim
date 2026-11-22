@@ -9,19 +9,31 @@ export type ReleaseRequest =
   | { readonly id: number; readonly kind: 'measure'; readonly scene: SpeakerScene }
   | { readonly id: number; readonly kind: 'judge'; readonly scene: SpeakerScene; readonly draft: ProductDraft }
 
+/** 출시 판정 진행률 (judgeRelease 의 onProgress — 단계마다 한 번, 마지막 답보다 먼저 온다) */
+export interface ReleaseProgress {
+  readonly id: number
+  readonly kind: 'progress'
+  readonly done: number
+  readonly total: number
+  readonly stage: string
+}
+
 export type ReleaseReply =
   | { readonly id: number; readonly kind: 'measure'; readonly measured: MeasuredSheet; readonly sheet: SpecSheet; readonly ms: number }
   | { readonly id: number; readonly kind: 'judge'; readonly report: ReleaseReport; readonly ms: number }
   | { readonly id: number; readonly kind: 'error'; readonly message: string }
 
-export function runReleaseJob(req: ReleaseRequest): ReleaseReply {
+export function runReleaseJob(req: ReleaseRequest, onProgress?: (p: ReleaseProgress) => void): ReleaseReply {
   const t0 = performance.now()
   try {
     if (req.kind === 'measure') {
       const measured = measureProduct(req.scene)
       return { id: req.id, kind: 'measure', measured, sheet: autoSheet(req.scene, measured), ms: performance.now() - t0 }
     }
-    return { id: req.id, kind: 'judge', report: judgeRelease(req.scene, req.draft), ms: performance.now() - t0 }
+    const report = judgeRelease(req.scene, req.draft, {
+      onProgress: (done, total, stage) => onProgress?.({ id: req.id, kind: 'progress', done, total, stage }),
+    })
+    return { id: req.id, kind: 'judge', report, ms: performance.now() - t0 }
   } catch (e) {
     return { id: req.id, kind: 'error', message: e instanceof Error ? e.message : String(e) }
   }
