@@ -191,20 +191,30 @@ export function makeHornBeam(
 }
 
 /**
- * 한 면의 혼 지향 (정규화 전): (1 − α)·D_피스톤 + α·G(θ)
+ * 한 면의 혼 지향 (정규화 전): (1 − α)·D_피스톤 + α·G(θ/θ_h)
  *   α = 1/(1 + (k_l/k)⁴)   — 패턴 유지 하한 근처 약 ±½ 옥타브에서 부드럽게 넘어감
- *   G(θ) = exp(−ln2·(θ/θ_h)²), θ_h = (덮는 각/2)/(1 + (k/k_u)⁴)^¼  — θ_h 에서 −6 dB (½), 상한 위로 ∝ 1/f
+ *   θ_h = (덮는 각/2)/(1 + (k/k_u)⁴)^¼  — G(1) = ½ (−6 dB), 상한 위로 ∝ 1/f
  *   (상한 반 옥타브 아래까지는 설계 각 그대로 — 0.5·f_u 에서 1.5 % 좁아짐)
- * 빔 모양 (가우스) 은 가정: 덮는 각 정의 (−6 dB 전폭) 만 맞추고, 실제 혼의 허리 좁아짐 (mid-band narrowing)·
- * 곁엽은 없다. 덮는 각 밖은 매끈하게 줄어 90° 에서 (90° 혼) −24 dB.
+ *   G(t) = 2^{−E(t)}, E = t⁴ (t ≤ 1), 1 + 4(t − 1) (t > 1) — hornBeamShape
+ * 빔 모양 (가정): 정지향성 혼은 덮는 각 안을 고르게 덮도록 설계한다 (Keele 1975 CD 혼) → 꼭대기가 평평하고 (½ 덮는 각
+ * 에서 −0.4 dB) 덮는 각 밖은 θ_h 의 ¼ 마다 −6 dB 로 떨어지는 지수 꼬리 (t = 1 에서 기울기 연속, 90° 혼이면 90° 에서 −30 dB).
+ * 근거: 같은 −6 dB 폭에서 DI 가 Molloy 의 닫힌식 Q = 180°/asin(sin(θ_u/2)·sin(θ_v/2)) (덮는 각 안 균일·밖 0 인 빔)
+ * 쪽으로 온다 — 가우스 빔 (G = 2^{−t²}) 은 꼭대기가 뾰족해 덮는 각과 무관하게 +2.5 dB, 이 모양은 +1.4 dB.
+ * 남는 차이는 정의 차 (−6 dB 에서 매끈하게 줄어드는 빔은 벽돌 빔보다 DI 가 늘 높다). 허리 좁아짐·곁엽은 없다.
  * (구현은 hornState 가 파수마다 α·θ_h 를 미리 계산하고 hornRaw 가 점마다 합친다)
  */
-/** 한 파수에서 면마다 정해지는 값 (점마다 다시 계산하지 않음): α_i, G 지수 계수 −ln2/θ_h², 정규화 g */
+export function hornBeamShape(t: number): number {
+  const a = Math.abs(t)
+  const e = a <= 1 ? a * a * a * a : 1 + 4 * (a - 1)
+  return Math.exp(-LN2 * e)
+}
+
+/** 한 파수에서 면마다 정해지는 값 (점마다 다시 계산하지 않음): α_i, 1/θ_h, 정규화 g */
 interface HornState {
   readonly a0: number
   readonly a1: number
-  readonly c0: number
-  readonly c1: number
+  readonly h0: number
+  readonly h1: number
   g: number
 }
 
@@ -215,31 +225,28 @@ function hornState(a: Aperture, beam: HornBeam, k: number): HornState {
   const lo = avg(beam.lowerK)
   const up = avg(beam.upperK)
   const alpha = (i: 0 | 1) => 1 / (1 + (lo[i] / k) ** 4)
-  const coef = (i: 0 | 1) => {
-    const half = cov[i] / 2 / (1 + (k / up[i]) ** 4) ** 0.25
-    return -LN2 / (half * half)
-  }
-  return { a0: alpha(0), a1: alpha(1), c0: coef(0), c1: coef(1), g: 1 }
+  const inv = (i: 0 | 1) => (1 + (k / up[i]) ** 4) ** 0.25 / (cov[i] / 2)
+  return { a0: alpha(0), a1: alpha(1), h0: inv(0), h1: inv(1), g: 1 }
 }
 
 /**
  * 정규화 전 혼 지향. 방향은 개구 좌표 성분 (x = d̂·u, y = d̂·v, 앞쪽 z = √(1 − x² − y²) ≥ 0).
  *   사각: 면마다 따로 (θ_u = atan2(x, z), θ_v = atan2(y, z)) 곱 — 피스톤 부분은 sinc(k·w/2·x)·sinc(k·h/2·y) 와 같다
  *   원: 축 대칭, 덮는 각 = 두 값 평균
- * 면 하나: (1 − α)·D_피스톤 + α·exp(c·θ²) (위 "한 면의 혼 지향" 설명)
+ * 면 하나: (1 − α)·D_피스톤 + α·G(θ/θ_h) (위 "한 면의 혼 지향" 설명)
  */
 function hornRaw(a: Aperture, st: HornState, x: number, y: number, k: number): number {
   if (a.kind === 'circle') {
     const s = Math.min(1, Math.hypot(x, y))
     const theta = Math.asin(s)
     const pist = circularPistonDirectivity(k * a.radius * s)
-    return (1 - st.a0) * pist + st.a0 * Math.exp(st.c0 * theta * theta)
+    return (1 - st.a0) * pist + st.a0 * hornBeamShape(theta * st.h0)
   }
   const z = Math.sqrt(Math.max(0, 1 - x * x - y * y))
   const tu = Math.atan2(Math.abs(x), z)
   const tv = Math.atan2(Math.abs(y), z)
-  const du = (1 - st.a0) * sinc((k * a.width * x) / 2) + st.a0 * Math.exp(st.c0 * tu * tu)
-  const dv = (1 - st.a1) * sinc((k * a.height * y) / 2) + st.a1 * Math.exp(st.c1 * tv * tv)
+  const du = (1 - st.a0) * sinc((k * a.width * x) / 2) + st.a0 * hornBeamShape(tu * st.h0)
+  const dv = (1 - st.a1) * sinc((k * a.height * y) / 2) + st.a1 * hornBeamShape(tv * st.h1)
   return du * dv
 }
 
