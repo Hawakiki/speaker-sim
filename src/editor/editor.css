@@ -1294,6 +1294,28 @@
   flex: 1;
 }
 
+/* ---- 장면 정보 (계산을 막지 않음) — 색이 아니라 ⓘ 글자·"정보" 제목으로 구분 ---- */
+.ed-notes h3 {
+  margin-top: 6px;
+}
+
+.editor .ed-note {
+  padding: 2px 0;
+  border-left: 3px solid var(--text-secondary);
+}
+
+.editor .ed-note .ed-issue {
+  color: var(--text-primary);
+}
+
+.editor .ed-note button.ed-issue:hover {
+  border-color: var(--text-secondary);
+}
+
+.editor .ed-note .ed-muted {
+  padding: 0 8px;
+}
+
 /* ---- 확인창 ---- */
 .editor .ed-dialog {
   max-width: min(480px, 92vw);

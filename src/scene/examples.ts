@@ -671,26 +671,28 @@ function hornPreset(id: string): DriverHorn {
  * 구조: 바깥 0.5 × 0.8 × 0.45 m 벤트 (순부피 ≈ 138 L, 100 mm 포트, fb 35 Hz — portLengthForTuning),
  *   WF-380 15" 아래, CD-175 + 정지향성 혼 (cdHorn 프리셋: 입 320 × 180 mm, 90° × 50°, 매립) 위.
  * DSP (아날로그 원형, 1/12 oct 격자에서 100 Hz–15 kHz 폭 + RMS 를 패턴 탐색으로 줄인 뒤 반올림):
- *   우퍼: LR4 LP 1.25 kHz + 1.3 kHz +6.5 dB Q 0.72 (15" 의 교차 아래 처짐: Le·브레이크업·혼 축에서 21° 벗어남 보정),
+ *   우퍼: LR4 LP 1.25 kHz + 1.3 kHz +6.25 dB Q 0.72 (15" 의 교차 아래 처짐: Le·브레이크업·혼 축에서 21° 벗어남 보정),
  *     지연 0.34 ms (진동판 → 혼 목 → 입 경로 ≈ 0.2 m 만큼 HF 가 늦어 우퍼를 늦춤)
- *   HF: LR4 HP 1.25 kHz + 고역 셸프 7 kHz +8.5 dB (압축 드라이버 질량 롤오프 보정 — "CD 보정") + 2.3 kHz −2.5 dB Q 1.5, −14 dB
- *     (압축 드라이버 + 혼 감도 ≈ 112 dB 를 우퍼 ≈ 95 dB 에 맞춤)
- * 결과 (halfSpace, 혼 축 1 m, scene/horn.test 가 고정): 100 Hz–15 kHz 최대−최소 ≈ 1.5 dB.
+ *   HF: LR4 HP 1.25 kHz + 고역 셸프 7 kHz +10 dB (압축 드라이버 질량 롤오프 보정 — "CD 보정") + 2.2 kHz −2.75 dB Q 1.5
+ *     + 9.5 kHz −1 dB Q 2, −13.25 dB (압축 드라이버 + 혼 감도 ≈ 112 dB 를 우퍼 ≈ 95 dB 에 맞춤).
+ *     혼 빔을 평평한 꼭대기로 바꾼 뒤 (directivity.hornBeamShape, 혼 DI ≈ 1 dB ↓) 같은 탐색으로 다시 맞춘 값
+ * 결과 (halfSpace, 혼 축 1 m, scene/horn.test 가 고정): 100 Hz–15 kHz 최대−최소 ≈ 1.42 dB.
  */
 export const HORN_MONITOR_DESIGN = {
   portDiameter: 0.1,
   fb: 35,
   woofer: [
     { kind: 'lowpass', alignment: 'linkwitz-riley', order: 4, freq: 1250 },
-    { kind: 'peak', freq: 1300, gainDb: 6.5, q: 0.72 },
+    { kind: 'peak', freq: 1300, gainDb: 6.25, q: 0.72 },
   ],
   wooferDelay: 0.34e-3,
   hf: [
     { kind: 'highpass', alignment: 'linkwitz-riley', order: 4, freq: 1250 },
-    { kind: 'highshelf', freq: 7000, gainDb: 8.5, q: 0.7 },
-    { kind: 'peak', freq: 2300, gainDb: -2.5, q: 1.5 },
+    { kind: 'highshelf', freq: 7000, gainDb: 10, q: 0.7 },
+    { kind: 'peak', freq: 2200, gainDb: -2.75, q: 1.5 },
+    { kind: 'peak', freq: 9500, gainDb: -1, q: 2 },
   ],
-  hfGainDb: -14,
+  hfGainDb: -13.25,
 } as const
 
 const HM_BOX = { width: 0.5, height: 0.8, depth: 0.45 } as const

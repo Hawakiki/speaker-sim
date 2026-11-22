@@ -12,6 +12,21 @@ import { computeIr, LISTEN_PRE_DELAY, listenSpace, listenTransfer, representativ
 import { flatPath, meterLevel, METER_WARN, pathGains, VIRTUAL_SPL_DEFAULT, voltageScale } from './levels'
 import { swapFade, SWAP_FADE_S } from './graph'
 import { formatTime, playPosition } from './player'
+import { motionFilters } from '../motion/filters'
+import { MOTION_VENTED } from '../motion/testScenes'
+import { solveScene } from '../../scene/physics'
+
+/** 사인 톤 정상 상태 계기 값 = 자른 IR 의 이산 시간 푸리에 변환 크기 |Σ h[i]·e^{−jωi/fs}| */
+function toneGain(ir: ArrayLike<number>, f: number): number {
+  let re = 0
+  let im = 0
+  for (let i = 0; i < ir.length; i++) {
+    const ph = (-2 * Math.PI * f * i) / FS
+    re += ir[i] * Math.cos(ph)
+    im += ir[i] * Math.sin(ph)
+  }
+  return Math.hypot(re, im)
+}
 
 const FS = 48000
 const LIVING = applyRoomPreset(TWO_WAY_SEALED, ROOM_PRESETS.find((p) => p.id === 'apartment')!)
@@ -31,7 +46,9 @@ describe('방 듣기 (아파트 거실 + 2웨이)', () => {
     const an = sceneImpulse(LIVING, { fs: FS, space: 'freeSpaceDiffraction', preDelay: s.preDelay })
     expect(s.dry!.ir).toEqual(Float32Array.from(an.ir))
     expect(s.meters.map((m) => m.id)).toEqual(an.meters.map((m) => m.id))
-    expect(s.meters[0].ir).toEqual(Float32Array.from(an.meters[0].ir))
+    // 편심 계기는 움직임 필터 (같은 앞 지연·같은 시작 N) — 방과 무관
+    const mf = motionFilters(LIVING, { fs: FS, n: an.n, preDelay: an.preDelay })
+    expect(s.meters[0].ir).toEqual(Float32Array.from(mf.irs[0]))
     // 실내 IR 은 무향보다 훨씬 길다 (거실 RT60 ≈ 0.8 s)
     expect(s.ir.length / FS).toBeGreaterThan(0.6)
     expect(s.ir.length).toBeGreaterThan(5 * s.dry!.ir.length)
@@ -121,6 +138,30 @@ describe('듣기 계산 (작업 스레드 경로)', () => {
     expect(20 * Math.log10(Math.sqrt(ms) / P_REF)).toBeCloseTo(VIRTUAL_SPL_DEFAULT, 6)
     // 10 dB 올리면 전압 √10 배
     expect(voltageScale(psd, r.set.power, VIRTUAL_SPL_DEFAULT + 10) / kv).toBeCloseTo(Math.sqrt(10), 9)
+  })
+})
+
+describe('듣기 계기 편심 (벤트 fb 의 콘 변위 골)', () => {
+  it('계기 편심 = SceneResponse 편심 (fb 와 그 둘레, ±1 %)', () => {
+    const r = computeIr({ kind: 'ir', id: 9, scene: MOTION_VENTED, space: 'halfSpace', fs: FS })
+    if (!r.ok) throw new Error(r.problems.join('; '))
+    const vg = MOTION_VENTED.drive.voltage
+    const cone = r.set.meters.find((m) => m.id === 'w')!
+    // 예전 계기 (크기 배열 + 최소 위상, 듣기 IR 의 N) — 보고용
+    const old = sceneImpulse(MOTION_VENTED, { fs: FS, space: 'halfSpace', preDelay: LISTEN_PRE_DELAY }).meters.find((m) => m.id === 'w')!
+    const freqs = [20, 28, 33.44, 40, 60, 100]
+    const sol = solveScene(MOTION_VENTED, Float64Array.from(freqs))
+    freqs.forEach((f, i) => {
+      // SceneResponse 규약: excursionPeak = 앰프 Vg (RMS) 사인의 변위 진폭 → 1 V 진폭당 = excursionPeak/(√2·Vg)
+      const want = sol.drivers.w.excursionPeak[i] / (Math.SQRT2 * vg)
+      // 허용오차 1 %: Float32 반올림 (1e-7) 과 −50 dB 꼬리 기준 (진폭 0.3 %) 의 원형 겹침, 4 kHz 상한 창 (저역 영향 ≪ 0.1 %)
+      expect(toneGain(cone.ir, f) / want).toBeGreaterThan(0.99)
+      expect(toneGain(cone.ir, f) / want).toBeLessThan(1.01)
+      if (f === 33.44) {
+        const mm = (g: number) => (g * Math.SQRT2 * vg * 1000).toFixed(3)
+        console.log(`[계기 편심] 벤트 fb ${f} Hz @ ${vg} V: 정확 ${mm(want)} mm, 예전 계기 ${mm(toneGain(old.ir, f))} mm, 지금 계기 ${mm(toneGain(cone.ir, f))} mm`)
+      }
+    })
   })
 })
 

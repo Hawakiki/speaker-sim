@@ -7,6 +7,8 @@ import { validateSceneRefs } from '../scene/validate'
 import { insideRoom } from '../room/geometry'
 import { footprintOf, hornBlockReason, ROOM_SIZE_RANGE } from './ops'
 import { orphanGroups, orphanMessage } from './orphanXover'
+import { STANDARD_AIR } from '../sim/air'
+import { wayCards } from './wayCards'
 
 /**
  * 두 검사의 문제 (형상 검사가 던지면 그 메시지) + 방 배치 문제.
@@ -198,4 +200,110 @@ export function networkWarnings(scene: SpeakerScene): NetworkWarning[] {
     message: orphanMessage(scene, g),
     partIds: g.parts.map((p) => p.id),
   }))
+}
+
+// ---------------------------------------------------------------------------
+// 정보 (계산을 막지 않음, 모델 밖인 것을 알림)
+// ---------------------------------------------------------------------------
+
+/** 정보 한 줄. message 는 "상자 id: …" 로 시작 (누르면 그 상자) */
+export interface SceneNote {
+  readonly id: string
+  /** 설명창 주제 */
+  readonly topic: 'floorBelow' | 'internalStandingWave'
+  readonly enclosureId: string
+  readonly message: string
+}
+
+/** 장면 정보: 방 없이 바닥 아래로 내려간 상자, 우퍼 대역 안의 내부 정재파 */
+export function sceneNotes(scene: SpeakerScene): SceneNote[] {
+  if (validateSceneRefs(scene).length > 0) return []
+  return [...floorNotes(scene), ...standingWaveNotes(scene)]
+}
+
+/**
+ * 방이 없을 때 상자 모서리 (8개, yaw 포함) 가 바닥 y = 0 아래면 정보.
+ * 방이 없으면 바닥은 계산에 없다 (반공간·자유 공간) → 결과는 그대로지만 방을 넣으면 바닥을 뚫는다 (roomProblems).
+ */
+export function floorNotes(scene: SpeakerScene): SceneNote[] {
+  if (scene.room) return []
+  const out: SceneNote[] = []
+  for (const e of scene.enclosures) {
+    let lowest = Infinity
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1])
+        for (const sz of [-1, 1])
+          lowest = Math.min(lowest, localToWorld(e, [(sx * e.size[0]) / 2, (sy * e.size[1]) / 2, (sz * e.size[2]) / 2])[1])
+    if (lowest < -1e-9)
+      out.push({
+        id: `floor:${e.id}`,
+        topic: 'floorBelow',
+        enclosureId: e.id,
+        message: `${e.id}: 상자 아래가 바닥보다 ${mm(-lowest)} mm 낮습니다 (방이 없어 계산은 그대로, 방을 넣으면 바닥을 뚫음)`,
+      })
+  }
+  return out
+}
+
+/** 웨이 대역 [Hz] (카드 필터): 없음 = 전 대역, 로우패스 (0, fc], 밴드패스 [fc, fcHigh], 하이패스 [fc, ∞) */
+function wayBands(scene: SpeakerScene): Map<string, readonly [number, number]> {
+  const out = new Map<string, readonly [number, number]>()
+  let cards
+  try {
+    cards = wayCards(scene)
+  } catch {
+    return out
+  }
+  for (const card of cards) {
+    const s = card.settings
+    const band: readonly [number, number] =
+      s.filter === 'lowpass' ? [0, s.fc] : s.filter === 'bandpass' ? [s.fc, s.fcHigh] : s.filter === 'highpass' ? [s.fc, Infinity] : [0, Infinity]
+    for (const w of card.ways) if (w.way === 'lf') out.set(w.connectorId, band)
+  }
+  return out
+}
+
+/**
+ * 정재파 안내 상한 [Hz]: 첫 축 모드가 이 아래일 때만 (L ≳ c/(2·300) ≈ 0.57 m).
+ * 근거: 다공질 흡음재는 두께가 λ/4 쯤 되어야 잘 듣는다 (입자 속도 최대가 강체 벽에서 λ/4). 300 Hz 의 λ/4 ≈ 0.29 m 는
+ * 보통 붙이는 25–50 mm 흡음재 (λ/4 = 1.7–3.4 kHz) 보다 훨씬 두꺼워 흡음재로 잘 안 줄어든다. 그 위 (일반 북쉘프의
+ * 0.3 m → 570 Hz 등) 는 흡음재로 흔히 다스리는 범위라 알리지 않는다 (잡음).
+ */
+export const STANDING_WAVE_NOTE_HZ = 300
+
+/**
+ * 내부 정재파 안내: 상자 안쪽 가장 긴 치수 L 의 첫 축 모드 f₁ = c/(2L) (양 끝 강체 벽 사이 반파장) 가 STANDING_WAVE_NOTE_HZ
+ * 아래이고, 그 상자에 뒤가 열린 드라이버 (LF 웨이, 뒤 밀폐 아님) 의 대역 안이면 정보. 챔버는 집중 정수 (부피 컴플라이언스)
+ * 라 이 공진은 계산에 없다. 대역은 웨이 카드 필터 (로우패스 위 끝, 밴드패스 = 미드 대역) — 필터가 없으면 전 대역.
+ */
+export function standingWaveNotes(scene: SpeakerScene): SceneNote[] {
+  const bands = wayBands(scene)
+  const c = STANDARD_AIR.c
+  const out: SceneNote[] = []
+  for (const e of scene.enclosures) {
+    const L = Math.max(...e.size.map((x) => x - 2 * e.wall))
+    if (!(L > 0)) continue
+    const f1 = c / (2 * L)
+    if (f1 >= STANDING_WAVE_NOTE_HZ) continue
+    const hit = scene.connectors.find((con) => {
+      if (con.kind !== 'driver' || con.mount.enclosureId !== e.id) return false
+      const model = scene.driverModels.find((m) => m.id === con.modelId)
+      if (!model || model.sealedRear) return false
+      const insideThis = [con.sideA, con.sideB].some(
+        (sd) => sd.kind === 'chamber' && scene.chambers.some((ch) => ch.id === sd.chamberId && ch.enclosureId === e.id),
+      )
+      const band = bands.get(con.id)
+      return insideThis && band !== undefined && f1 >= band[0] && f1 <= band[1]
+    })
+    if (!hit) continue
+    const band = bands.get(hit.id)!
+    const range = band[1] === Infinity ? '전 대역' : band[0] > 0 ? `${band[0].toFixed(0)}–${band[1].toFixed(0)} Hz` : `${band[1].toFixed(0)} Hz 까지`
+    out.push({
+      id: `standing:${e.id}`,
+      topic: 'internalStandingWave',
+      enclosureId: e.id,
+      message: `${e.id}: 안쪽 가장 긴 치수 ${mm(L)} mm 의 반파장 ${f1.toFixed(0)} Hz 가 ${hit.name} 대역 (${range}) 안입니다 — 내부 정재파는 계산하지 않음. 얇은 흡음재 안감으로는 잘 안 줄어 흡음재를 두껍게 채우거나 칸막이로 긴 치수를 나누는 게 보통`,
+    })
+  }
+  return out
 }
