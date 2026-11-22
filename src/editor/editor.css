@@ -1034,6 +1034,46 @@
   position: relative;
 }
 
+/* ---- 왜곡 창 ---- */
+.ed-dist-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+  border: 0;
+  margin: 4px 0 6px;
+  padding: 0;
+}
+
+.ed-dist-levels > legend {
+  float: left;
+  margin-right: 8px;
+  color: var(--ed-text-muted);
+}
+
+.ed-dist-levels label {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.ed-dist-imd-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.ed-dist-imd-controls select {
+  margin-left: 2px;
+}
+
+.ed-dist-hot {
+  color: var(--ed-error);
+  font-weight: 600;
+}
+
 .ed-dirmap-box svg {
   position: absolute;
   inset: 0;
