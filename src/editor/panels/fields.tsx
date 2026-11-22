@@ -5,7 +5,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
-import { formatNumber, parseNumber, type Unit } from './units'
+import { formatNumber, parseUnitInput, type Unit } from './units'
 
 /** 고르기·체크 변경: 실패 이유는 편집기 상태 줄이 알림 */
 function safe(f: () => void) {
@@ -30,6 +30,8 @@ interface NumberFieldProps {
   readonly disabled?: boolean
   /** 칸 아래 덧붙임 (예: 설계 문제). 입력의 aria-describedby 로 이어진다 */
   readonly note?: ReactNode
+  /** 단위 옆 짧은 환산 (예: "≈ 5.12″"). 입력의 aria-describedby 로 이어진다 */
+  readonly hint?: string
   /** SI 값으로 반영. Error 를 던지면 메시지를 칸 아래에 보여 준다 */
   readonly onCommit: (si: number) => void
 }
@@ -49,8 +51,8 @@ export function NumberField(p: NumberFieldProps) {
 
   const commit = () => {
     if (text === shown) return
-    const v = parseNumber(text)
-    if (v === null) return setError('숫자를 적어 주세요')
+    const v = parseUnitInput(text, p.unit)
+    if (v === null) return setError(p.unit.label === 'mm' ? '숫자를 적어 주세요 (인치는 6.5" 처럼)' : '숫자를 적어 주세요')
     if (p.min !== undefined && v < p.min) return setError(`${p.min} ${p.unit.label} 이상이어야 합니다`)
     if (p.max !== undefined && v > p.max) return setError(`${p.max} ${p.unit.label} 이하여야 합니다`)
     try {
@@ -75,7 +77,7 @@ export function NumberField(p: NumberFieldProps) {
           value={text}
           disabled={p.disabled}
           aria-invalid={error ? true : undefined}
-          aria-describedby={[error ? `${id}err` : '', p.note ? `${id}note` : ''].filter(Boolean).join(' ') || undefined}
+          aria-describedby={[p.hint ? `${id}hint` : '', error ? `${id}err` : '', p.note ? `${id}note` : ''].filter(Boolean).join(' ') || undefined}
           onChange={(e) => setText(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => {
@@ -86,7 +88,7 @@ export function NumberField(p: NumberFieldProps) {
             } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
               // 위/아래 화살표: step 만큼 바로 반영
               e.preventDefault()
-              const base = parseNumber(text) ?? p.value * p.unit.factor
+              const base = parseUnitInput(text, p.unit) ?? p.value * p.unit.factor
               const k = (e.shiftKey ? 10 : 1) * (p.step ?? 1) * (e.key === 'ArrowUp' ? 1 : -1)
               const v = Math.min(p.max ?? Infinity, Math.max(p.min ?? -Infinity, base + k))
               try {
@@ -101,6 +103,11 @@ export function NumberField(p: NumberFieldProps) {
         <span className="ed-unit" aria-hidden={p.unit.label === '' ? true : undefined}>
           {p.unit.label}
         </span>
+        {p.hint && (
+          <span id={`${id}hint`} className="ed-unit-hint">
+            {p.hint}
+          </span>
+        )}
       </span>
       {error && (
         <span id={`${id}err`} className="ed-field-error" role="alert">
