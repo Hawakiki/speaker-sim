@@ -56,18 +56,29 @@ import { DesignWindow, type DesignWindowInit } from './design/DesignWindow'
 import { ROLE_LABEL } from './design/options'
 import { deleteUserUnit, loadUserUnits, renameUserUnit, saveUserUnits, upsertUserUnit, userUnitModel, type UserUnit } from './design/userUnits'
 import { USER_UNIT_DRAG_PREFIX } from './panels/LibraryPanel'
+import type { CompanyState, ProductRelease } from '../game'
+import { browserStore, findRelease, foundCompany, readCompany, recordRelease, writeCompany } from './game/companyOps'
+import { CompanyWindow } from './game/CompanyWindow'
+import { ReleaseWindow } from './game/ReleaseWindow'
+import { ReviewView } from './game/ReviewView'
+import './game/game.css'
 
 type Status = { readonly text: string; readonly error: boolean } | null
 
 interface DetailWindow {
   readonly id: number
-  readonly kind: 'response' | 'crossover' | 'directivity' | 'room' | 'listen' | 'distortion' | 'design'
+  readonly kind: 'response' | 'crossover' | 'directivity' | 'room' | 'listen' | 'distortion' | 'design' | 'release' | 'company' | 'review'
   readonly opener: HTMLElement | null
   readonly z: number
   readonly rect: Rect
   /** 유닛 설계 창의 처음 값 */
   readonly design?: DesignWindowInit
+  /** 리뷰 창: 출시 기록 id */
+  readonly releaseId?: string
 }
+
+/** 하나만 여는 창 (이미 있으면 앞으로) */
+const SINGLE_WINDOWS: readonly DetailWindow['kind'][] = ['listen', 'release', 'company']
 
 const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
   response: '응답 자세히',
@@ -77,6 +88,9 @@ const WINDOW_TITLE: Readonly<Record<DetailWindow['kind'], string>> = {
   listen: '듣기',
   distortion: '왜곡 (큰 신호)',
   design: '유닛 설계',
+  release: '출시',
+  company: '회사',
+  review: '리뷰',
 }
 
 function initialUnits(): { units: readonly UserUnit[]; warnings: readonly string[] } {
@@ -154,19 +168,28 @@ export default function Editor() {
   // 떠 있는 '자세히' 창들 (연 버튼으로 포커스 복귀)
   const [windows, setWindows] = useState<readonly DetailWindow[]>([])
   const winSeq = useRef(0)
-  const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement, design?: DesignWindowInit) => {
-    // 듣기 창은 하나만 (오디오 문맥·재생 상태가 창에 있음) → 이미 있으면 앞으로
-    const open = kind === 'listen' ? windows.find((w) => w.kind === 'listen') : undefined
+  const openWindow = (kind: DetailWindow['kind'], opener: HTMLElement, design?: DesignWindowInit, releaseId?: string) => {
+    // 듣기 창은 하나만 (오디오 문맥·재생 상태가 창에 있음), 출시·회사 창도 하나만 → 이미 있으면 앞으로
+    const open = SINGLE_WINDOWS.includes(kind) ? windows.find((w) => w.kind === kind) : releaseId ? windows.find((w) => w.releaseId === releaseId) : undefined
     if (open) return raiseWindow(open.id)
     const id = ++winSeq.current
     const { vw, vh } = { vw: window.innerWidth, vh: window.innerHeight }
-    const base = presetRect(kind === 'design' ? 'max' : kind === 'response' || kind === 'room' || kind === 'listen' ? 'right' : 'center', vw, vh)
+    const big = kind === 'design' || kind === 'release'
+    const base = presetRect(big ? 'max' : kind === 'response' || kind === 'room' || kind === 'listen' || kind === 'review' ? 'right' : 'center', vw, vh)
     const off = (windows.length % 4) * 28
-    const next: DetailWindow = { id, kind, opener, z: id, rect: kind === 'design' ? { x: base.x + off, y: base.y + off, w: base.w - off, h: base.h - off } : { ...base, x: base.x - off, y: base.y + off }, design }
-    // 창은 최대 4개: 오래된 것부터 닫되 듣기 창은 남긴다 (재생이 끊기지 않게)
+    const next: DetailWindow = {
+      id,
+      kind,
+      opener,
+      z: id,
+      rect: big ? { x: base.x + off, y: base.y + off, w: base.w - off, h: base.h - off } : { ...base, x: base.x - off, y: base.y + off },
+      design,
+      releaseId,
+    }
+    // 창은 최대 4개: 오래된 것부터 닫되 듣기 창 (재생)·출시 창 (편집 중 스펙표) 은 남긴다
     setWindows((ws) => {
       const all = [...ws, next]
-      while (all.length > 4) all.splice(all.findIndex((w) => w.kind !== 'listen'), 1)
+      while (all.length > 4) all.splice(all.findIndex((w) => w.kind !== 'listen' && w.kind !== 'release'), 1)
       return all
     })
   }
@@ -340,6 +363,32 @@ export default function Editor() {
       if (!target) throw new Error('부품을 붙일 상자가 없습니다. 먼저 상자를 추가하세요')
       return addDesignedDriver(scene, userUnitModel(u), target)
     })
+
+  // ---- 게임: 회사 · 출시 ----
+  const [companyStore] = useState(browserStore)
+  const [company, setCompanyState] = useState<CompanyState | null>(() => readCompany(companyStore))
+  const setCompany = (next: CompanyState) => {
+    setCompanyState(next)
+    if (!writeCompany(companyStore, next)) setStatus({ text: '브라우저 저장소에 회사 기록을 저장하지 못했습니다', error: true })
+  }
+  const onFoundCompany = (name: string) => {
+    const c = foundCompany(name)
+    setCompany(c)
+    setStatus({ text: `회사 "${c.name}" 을(를) 세웠습니다`, error: false })
+  }
+  const onReleased = (x: Omit<Parameters<typeof recordRelease>[1], 'now'>): ProductRelease => {
+    if (!company) throw new Error('먼저 회사를 세우세요')
+    const r = recordRelease(company, { ...x, now: new Date() })
+    setCompany(r.company)
+    setStatus({ text: `"${x.draft.name}" 을(를) 출시했습니다 — 별 ${r.release.report.review.stars}개`, error: false })
+    return r.release
+  }
+  const loadReleaseScene = (r: ProductRelease) => {
+    // 저장소에서 온 스냅숏이라 구조를 다시 검사 (형상 문제는 허용 — 그때 설계 그대로)
+    const p = importSceneJson(exportScene(r.scene), false)
+    if (!p.ok) return setStatus({ text: `설계를 불러오지 못했습니다: ${p.errors[0]}`, error: true })
+    loadScene(p.scene, `"${r.draft.name}" 출시 당시 설계를 불러왔습니다. 되돌리기로 이전 장면을 찾을 수 있습니다`)
+  }
 
   const safely = (f: () => void) => {
     try {
@@ -656,6 +705,28 @@ export default function Editor() {
             </span>
           )}
         </EditorHelpTip>
+        <EditorHelpTip topic="releaseOpen">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" className="gm-toolbar-release" onClick={(e) => openWindow('release', e.currentTarget)}>
+                출시
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
+        <EditorHelpTip topic="companyOpen">
+          {(h) => (
+            <span className="ed-tool">
+              <button type="button" onClick={(e) => openWindow('company', e.currentTarget)}>
+                회사
+              </button>
+              {h.button}
+              {h.panel}
+            </span>
+          )}
+        </EditorHelpTip>
         <EditorHelpTip topic="cameraView">
           {(h) => (
             <span className="ed-tool" role="group" aria-label="카메라">
@@ -841,16 +912,30 @@ export default function Editor() {
         />
       )}
 
-      {windows.map((w) => (
+      {windows.map((w) => {
+        const rel = w.releaseId ? findRelease(company, w.releaseId) : undefined
+        const sub = w.design?.name ?? rel?.draft.name
+        return (
         <FloatingWindow
           key={w.id}
-          title={w.design ? `${WINDOW_TITLE[w.kind]} · ${w.design.name}` : WINDOW_TITLE[w.kind]}
+          title={sub ? `${WINDOW_TITLE[w.kind]} · ${sub}` : WINDOW_TITLE[w.kind]}
           initial={w.rect}
           z={100 + w.z}
           onClose={() => closeWindow(w.id)}
           onRaise={() => raiseWindow(w.id)}
         >
-          {w.kind === 'design' && w.design ? (
+          {w.kind === 'release' ? (
+            <ReleaseWindow scene={scene} company={company} onFound={onFoundCompany} onReleased={onReleased} />
+          ) : w.kind === 'company' ? (
+            <CompanyWindow
+              company={company}
+              onFound={onFoundCompany}
+              onOpenReview={(id, el) => openWindow('review', el, undefined, id)}
+              onLoadScene={loadReleaseScene}
+            />
+          ) : w.kind === 'review' ? (
+            rel ? <ReviewView release={rel} companyName={company?.name} /> : <p className="ed-hint">이 출시 기록을 찾을 수 없습니다.</p>
+          ) : w.kind === 'design' && w.design ? (
             <DesignWindow
               init={w.design}
               scene={scene}
@@ -873,7 +958,8 @@ export default function Editor() {
             <CrossoverCharts store={respStore} size="large" />
           )}
         </FloatingWindow>
-      ))}
+        )
+      })}
     </div>
   )
 }
