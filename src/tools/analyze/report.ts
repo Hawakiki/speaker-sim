@@ -11,6 +11,7 @@
  *   room     방 응답 (장면에 방이 있을 때)
  */
 import { spinAxes } from '../../editor/directivity/compute'
+import { orphanGroups, orphanMessage } from '../../editor/orphanXover'
 import { sceneRealism } from '../../editor/realism'
 import { responseFreqs } from '../../editor/response/compute'
 import { crossoverView } from '../../editor/response/crossoverView'
@@ -96,6 +97,8 @@ function summary(scene: SpeakerScene, out: string[]) {
   out.push(`크로스오버: ${ch ? `액티브 ${ch.length}채널` : `패시브 소자 ${scene.network.parts.length}개`}`)
   const issues = [...validateSceneRefs(scene), ...geometryIssues(scene)]
   out.push(`문제: ${issues.length ? issues.join(' / ') : '없음'}`)
+  // 에디터 정보줄의 "유령 가지" 와 같은 판정 (드라이버 없이 앰프·gnd 에 걸린 소자 묶음)
+  for (const g of orphanGroups(scene)) out.push(`유령 가지: ${orphanMessage(scene, g)}`)
   out.push('현실성: ' + sceneRealism(scene).items.map((it) => `${it.label} ${it.report.grade}`).join(' · '))
 }
 
