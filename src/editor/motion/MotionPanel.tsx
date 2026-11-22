@@ -25,6 +25,7 @@ import {
 } from './store'
 import { heardTime } from './clock'
 import { ToneGenerator } from './ToneGenerator'
+import type { MotionElement } from './transfer'
 import { useMotionFilters } from './useMotionFilters'
 
 interface Props {
@@ -38,6 +39,11 @@ interface Props {
   readonly musicPlaying: boolean
   /** 톤을 켜기 전에 음악을 멈춤 */
   readonly onToneStart: () => void
+  /**
+   * 비선형 엔진이 돌 때 (지금 설계를 듣는 중): 요소 목록 (움직임 필터와 같은 순서·부호) — 선형 움직임 필터 대신
+   * 엔진의 실제 변위 (벽에 막혀 멈춤) 를 워크릿에서 받는다. null = 선형 필터.
+   */
+  readonly nonlinear?: { readonly elements: readonly MotionElement[] } | null
 }
 
 const SCALE_LABEL = (s: MotionScale) =>
@@ -48,12 +54,28 @@ export function MotionPanel(p: Props) {
   const settings = useSyncExternalStore(subscribeMotion, getMotionSettings)
   // 방 없이 (dry) = 같은 설계: 방은 드라이버 부하를 바꾸지 않아 (원거리 반사만) 진동판 변위는 지금 설계와 같다
   const want = p.selected === 'current' || p.selected === 'dry' ? p.current : p.selected === 'snapshot' ? p.snapshot : null
-  const motion = useMotionFilters(p.scene, p.current, want, settings.enabled)
+  const nl = p.nonlinear ?? null
+  // 엔진이 움직임을 주면 선형 필터는 계산하지 않음
+  const motion = useMotionFilters(p.scene, p.current, nl ? null : want, settings.enabled)
   const result = motion.result
   const audio = p.audio
   const [wired, setWired] = useState<boolean | null>(null)
 
+  // 비선형: 워크릿 묶음을 그대로 (같은 묶음 형식·같은 앞 지연 시각 규약)
   useEffect(() => {
+    if (!audio || !settings.enabled || !nl) return
+    const ctx = audio.ctx
+    const source: MotionSource = { elements: nl.elements, fs: ctx.sampleRate, heardTime: () => heardTime(ctx) }
+    setMotionSource(source)
+    audio.graph.setNonlinearMotion((b) => pushMotionBatch(source, b))
+    return () => {
+      audio.graph.setNonlinearMotion(null)
+      setMotionSource(null)
+    }
+  }, [audio, settings.enabled, nl])
+
+  useEffect(() => {
+    if (nl) return
     if (!audio || !settings.enabled || !result) {
       setMotionSource(null)
       return
@@ -70,7 +92,7 @@ export function MotionPanel(p: Props) {
       setMotionSource(null)
       void audio.graph.setMotion(null, null)
     }
-  }, [audio, settings.enabled, result])
+  }, [audio, settings.enabled, result, nl])
 
   // 자동 배율·프레임 시간 표시 (2 Hz)
   const [, setTick] = useState(0)
@@ -85,7 +107,9 @@ export function MotionPanel(p: Props) {
     ? '움직임 보기를 껐습니다.'
     : p.selected === 'flat'
       ? '평탄 기준은 이상적 스피커라 움직임이 없습니다. 1 이나 2 를 고르세요.'
-      : motion.error
+      : nl
+        ? `${nl.elements.map((e) => e.label).join(' · ')} 움직임을 비선형 엔진의 실제 값으로 보여 줍니다 (벽에 막히면 멈춤).`
+        : motion.error
         ? `움직임을 계산하지 못했습니다: ${motion.error}`
         : !result
           ? '움직임 계산 중…'
@@ -94,7 +118,7 @@ export function MotionPanel(p: Props) {
             : `${result.elements.map((e) => e.label).join(' · ')} 움직임을 보여 줍니다 (${p.selected === 'snapshot' ? '고정한 설계' : '지금 설계'}).`
   // 자주 바뀌는 숫자는 낭독 영역 밖에
   const stats =
-    settings.enabled && result && p.selected !== 'flat'
+    settings.enabled && result && p.selected !== 'flat' && !nl
       ? `N = ${result.n} · 계산 ${result.ms.toFixed(0)} ms · 화면 ${motionWorkMs().toFixed(3)} ms/프레임` +
         (settings.scale === 'auto' && auto !== null ? ` · 자동 배율 ×${auto.toFixed(0)}` : '') +
         (settings.scale === 'xmax' ? ` · 배율 ×${(xmaxScale(result.elements) ?? 1).toFixed(1)}` : '')

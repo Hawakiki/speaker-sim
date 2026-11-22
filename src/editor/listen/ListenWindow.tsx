@@ -46,7 +46,12 @@ import {
 } from './levels'
 import { formatTime, type LoopRange } from './player'
 import { useListenIr, usePsd } from './useListenIr'
+import { COIL_TEMP_LIMIT, COPPER_MELT_C, type NonlinearSet } from './nlCompute'
+import { coilRows, engineMeterValues, maxFrame, nonlinearPathData, reduceFrames, type TempMemory } from './nlMeters'
+import type { NlMeterFrame } from './nlRenderer'
+import { useNonlinear } from './useNonlinear'
 import meterWorkletUrl from './meter.worklet.ts?worker&url'
+import nonlinearWorkletUrl from './nonlinear.worklet.ts?worker&url'
 
 interface Props {
   readonly scene: SpeakerScene
@@ -127,7 +132,7 @@ interface MeterRow {
 
 export function ListenWindow(p: Props) {
   // 오디오 문맥은 창이 열려 있는 동안만 (사용자 동작 전이면 멈춘 상태 → 재생 때 resume)
-  const [holder] = useState(() => createAudioHolder(meterWorkletUrl))
+  const [holder] = useState(() => createAudioHolder(meterWorkletUrl, nonlinearWorkletUrl))
   const { audio, error: audioError } = useSyncExternalStore(holder.subscribe, holder.get)
   const fs = audio?.ctx.sampleRate ?? null
   const ir = useListenIr(p.scene, p.space, fs)
@@ -150,14 +155,44 @@ export function ListenWindow(p: Props) {
   const sel: PathId = available(selected) ? selected : 'current'
   const inRoom = cur?.space === 'room'
 
+  // ---- 비선형 (실제 한계): 켜면 '지금 설계' 경로가 엔진 워크릿 + 방사체별 FIR (끄면 아무것도 만들지 않음) ----
+  const [nlOn, setNlOn] = useState(false)
+  const [chuffOn, setChuffOn] = useState(true)
+  // 워크릿 경로가 실제로 돌고 있는지 (켜고 계산·모듈 준비가 끝난 뒤 true)
+  const [nlRunning, setNlRunning] = useState(false)
+  const [nlFailed, setNlFailed] = useState(false)
+  const nl = useNonlinear(p.scene, p.space, cur, nlOn)
+  const nlSet = nlOn ? nl.last : null
+  const temps = useRef<TempMemory>(new Map())
+
   // ---- IR 를 그래프에 (바뀐 것만, 쉬는 컨볼버로 교차 페이드) ----
   useEffect(() => {
     if (!audio || !cur || !flat) return
-    audio.graph.setIr('current', setIr(cur))
+    if (!nlRunning) audio.graph.setIr('current', setIr(cur))
     audio.graph.setIr('flat', scaled(flat.ir))
     if (cur.dry) audio.graph.setIr('dry', scaled(cur.dry.ir))
     else audio.graph.clearIr('dry')
-  }, [audio, cur, flat])
+  }, [audio, cur, flat, nlRunning])
+  useEffect(() => {
+    if (!audio || !nlSet) return
+    let alive = true
+    void audio.graph.setNonlinear(nonlinearPathData(nlSet, temps.current)).then((ok) => {
+      if (!alive) return
+      setNlRunning(ok)
+      setNlFailed(!ok)
+    })
+    return () => {
+      alive = false
+    }
+  }, [audio, nlSet])
+  const toggleNonlinear = (on: boolean) => {
+    setNlOn(on)
+    if (!on) {
+      void audio?.graph.setNonlinear(null)
+      setNlRunning(false)
+      setNlFailed(false)
+    }
+  }
   useEffect(() => {
     if (audio && snapshot) audio.graph.setIr('snapshot', setIr(snapshot.set))
   }, [audio, snapshot])
@@ -200,6 +235,65 @@ export function ListenWindow(p: Props) {
   useEffect(() => {
     audio?.graph.setVoltageScale(kv)
   }, [audio, kv])
+  // 비선형 엔진의 앰프 배율: 늘 지금 설계 기준 (다른 경로를 골라도 엔진은 같은 전압으로 돌아 코일 온도가 이어짐)
+  const kvCur = useMemo(
+    () => (cur && effPsd ? voltageScale(effPsd, cur.power, virtualSpl) : 0),
+    [cur, effPsd, virtualSpl],
+  )
+  useEffect(() => {
+    audio?.graph.setNonlinearKv(kvCur)
+  }, [audio, kvCur])
+  useEffect(() => {
+    audio?.graph.setNonlinearChuff(chuffOn)
+  }, [audio, chuffOn])
+
+  // 비선형 계기: 워크릿 묶음 → 최근 1 s 최댓값 + 최대 기록, 부하 (실시간 대비), 리미터
+  const nlFrames = useRef<NlMeterFrame[]>([])
+  const nlMax = useRef<NlMeterFrame | null>(null)
+  const nlLoad = useRef<{ busy: number; audio: number }>({ busy: 0, audio: 0 })
+  const [nlView, setNlView] = useState<{
+    set: NonlinearSet | null
+    hold: NlMeterFrame | null
+    max: NlMeterFrame | null
+    load: number | null
+    limiterDb: number
+  }>({ set: null, hold: null, max: null, load: null, limiterDb: 0 })
+  useEffect(() => {
+    if (!audio || !nlSet || !nlRunning) return
+    nlFrames.current = []
+    nlLoad.current = { busy: 0, audio: 0 }
+    audio.graph.setNonlinearListener((m) => {
+      if (m.kind !== 'meter') return
+      const f = nlFrames.current
+      f.push(m.frame)
+      if (f.length > HOLD_FRAMES) f.shift()
+      nlMax.current = maxFrame(nlMax.current, m.frame)
+      const l = nlLoad.current
+      // 부하: 최근 값 쪽으로 (지수 평균, ≈ 1 s)
+      l.busy = 0.95 * l.busy + 0.05 * m.loadMs
+      l.audio = 0.95 * l.audio + 0.05 * m.audioMs
+      // 설계를 바꿔도 코일 온도를 이어 받게 드라이버 id 로 기억
+      const mem = new Map(temps.current)
+      nlSet.drivers.forEach((d, i) => mem.set(d.id, [m.frame.coil[i], m.frame.magnet[i]]))
+      temps.current = mem
+    })
+    const t = window.setInterval(() => {
+      const l = nlLoad.current
+      setNlView({
+        set: nlSet,
+        hold: reduceFrames(nlFrames.current),
+        max: nlMax.current,
+        load: l.audio > 0 ? l.busy / l.audio : null,
+        limiterDb: audio.graph.limiterReduction(),
+      })
+    }, METER_UI_MS)
+    return () => {
+      window.clearInterval(t)
+      audio.graph.setNonlinearListener(null)
+    }
+  }, [audio, nlSet, nlRunning])
+  // 엔진 값을 보여 줄 때: 비선형이 돌고 지금 설계를 듣는 중 (같은 전압 기준)
+  const engineMeters = nlRunning && sel === 'current' && nlView.set === nlSet && nlSet !== null
 
   // 계기 값: 워크릿 프레임 → 최근 1 s 최댓값 + 재생 중 최대 기록 → 8 Hz 로 화면에
   const frames = useRef<MeterFrame[]>([])
@@ -255,6 +349,8 @@ export function ListenWindow(p: Props) {
     maxRef.current = null
     frames.current = []
     setMeterView({ set: null, hold: null, max: null })
+    nlMax.current = null
+    nlFrames.current = []
   }
   const shownMeters = meterView.set === meterSet ? meterView : { set: null, hold: null, max: null }
 
@@ -601,6 +697,25 @@ export function ListenWindow(p: Props) {
         </Help>
       </section>
 
+      <section className="ed-listen-sec" aria-labelledby="ed-listen-nl">
+        <h3 id="ed-listen-nl">실제 한계</h3>
+        <CheckField label="비선형 (실제 한계)" help="listenNonlinear" checked={nlOn} onChange={toggleNonlinear} />
+        {nlOn && (
+          <NonlinearStatus
+            state={nl}
+            set={nlSet}
+            running={nlRunning}
+            failed={nlFailed}
+            view={nlView}
+            volts={cur && effPsd ? kvCur * psdRms(effPsd) : null}
+            virtualSpl={virtualSpl}
+            selected={sel}
+            chuff={chuffOn}
+            onChuff={setChuffOn}
+          />
+        )}
+      </section>
+
       <section className="ed-listen-sec" aria-labelledby="ed-listen-meter">
         <h3 id="ed-listen-meter">계기</h3>
         <NumberField
@@ -621,11 +736,42 @@ export function ListenWindow(p: Props) {
         {sel === 'flat' ? (
           <p className="ed-hint">평탄 기준은 이상적 스피커라 계기가 없습니다. 1 이나 2 를 고르세요.</p>
         ) : meterSet ? (
-          <Meters set={meterSet} view={shownMeters} playing={playing} on={meterOn} onReset={resetMax} />
+          <>
+            <Meters
+              set={meterSet}
+              view={shownMeters}
+              playing={playing}
+              on={meterOn}
+              onReset={resetMax}
+              engine={
+                engineMeters && nlSet
+                  ? {
+                      hold: engineMeterValues(meterSet.meters, nlSet, nlView.hold),
+                      max: engineMeterValues(meterSet.meters, nlSet, nlView.max),
+                      chuff: meterSet.meters.map((m) => {
+                        const i = nlSet.ports.findIndex((x) => x.id === m.id)
+                        return m.kind === 'port' && i >= 0 ? (nlView.hold?.chuff[i] ?? 0) : 0
+                      }),
+                    }
+                  : null
+              }
+            />
+            {engineMeters && nlSet && <CoilMeters set={nlSet} hold={nlView.hold} max={nlView.max} />}
+          </>
         ) : null}
       </section>
       {/* 움직임 (3D) · 사인 톤 — src/editor/motion */}
-      <MotionPanel audio={audio} scene={p.scene} current={cur} snapshot={snapshot?.set ?? null} selected={sel} kv={kv} musicPlaying={playing} onToneStart={() => playing && togglePlay()} />
+      <MotionPanel
+        audio={audio}
+        scene={p.scene}
+        current={cur}
+        snapshot={snapshot?.set ?? null}
+        selected={sel}
+        kv={kv}
+        musicPlaying={playing}
+        onToneStart={() => playing && togglePlay()}
+        nonlinear={nlRunning && nlSet && sel === 'current' ? nlSet.motion : null}
+      />
     </div>
   )
 }
@@ -756,6 +902,8 @@ function Meters(p: {
   playing: boolean
   on: boolean
   onReset: () => void
+  /** 비선형 엔진 실제 값 (편심 m·포트 속도 m/s, 행 순서) — 있으면 선형 계기 대신. chuff = 바람 소리가 난 비율 */
+  engine: { hold: (number | undefined)[]; max: (number | undefined)[]; chuff: number[] } | null
 }) {
   const rows: MeterRow[] = p.set.meters.map((m) => ({
     key: m.id,
@@ -776,7 +924,11 @@ function Meters(p: {
       {p.on && !p.playing && !hold && <p className="ed-hint">재생하면 값이 나옵니다.</p>}
       <div className="ed-table-wrap">
         <table className="ed-listen-meters">
-          <caption className="ed-visually-hidden">계기: 최근 1초 최댓값, 재생 중 최대 기록, 한계 대비 비율과 상태</caption>
+          <caption className={p.engine ? 'ed-hint ed-listen-caption' : 'ed-visually-hidden'}>
+            {p.engine
+              ? '계기: 진동판·포트 값은 비선형 엔진의 실제 값 (벽에 막히면 멈춤), 앰프는 선형 계산'
+              : '계기: 최근 1초 최댓값, 재생 중 최대 기록, 한계 대비 비율과 상태'}
+          </caption>
           <thead>
             <tr>
               <th scope="col">항목</th>
@@ -788,10 +940,11 @@ function Meters(p: {
           </thead>
           <tbody>
             {rows.map((r, i) => {
-              const v = hold?.peaks[1 + i]
-              const m = max?.peaks[1 + i]
+              const v = p.engine ? p.engine.hold[i] : hold?.peaks[1 + i]
+              const m = p.engine ? p.engine.max[i] : max?.peaks[1 + i]
               const ratio = r.limit > 0 && m !== undefined ? m / r.limit : null
               const lv = ratio === null ? null : meterLevel(ratio)
+              const chuffing = (p.engine?.chuff[i] ?? 0) > 0
               return (
                 <tr key={r.key} className={lv ? `lv-${lv}` : undefined}>
                   <th scope="row">
@@ -815,7 +968,10 @@ function Meters(p: {
                       </span>
                     )}
                   </td>
-                  <td>{lv ? LEVEL_TEXT[lv] : '—'}</td>
+                  <td>
+                    {lv ? LEVEL_TEXT[lv] : '—'}
+                    {chuffing ? ' · 바람 소리 남' : ''}
+                  </td>
                 </tr>
               )
             })}
@@ -855,5 +1011,136 @@ function Meters(p: {
         )}
       </Help>
     </>
+  )
+}
+
+/** 품질 경고 기준: 블록 예산을 넘겨 반복을 줄인 샘플 비율 · 엔진 부하 (실시간 대비 — 다른 오디오 처리 몫을 남김) */
+const DEGRADED_WARN = 0.001
+const LOAD_WARN = 0.7
+
+const pct = (x: number) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)} %`
+
+function NonlinearStatus(p: {
+  state: ReturnType<typeof useNonlinear>
+  set: NonlinearSet | null
+  running: boolean
+  failed: boolean
+  view: { hold: NlMeterFrame | null; max: NlMeterFrame | null; load: number | null; limiterDb: number }
+  volts: number | null
+  virtualSpl: number
+  selected: PathId
+  chuff: boolean
+  onChuff: (v: boolean) => void
+}) {
+  const s = p.set
+  const st = p.state
+  const status = p.failed
+    ? '비선형 소리를 켤 수 없습니다 (이 브라우저가 오디오 워크릿을 지원하지 않음). 선형 소리를 그대로 들려줍니다.'
+    : st.error
+      ? `엔진을 만들지 못했습니다: ${st.error}`
+      : !s
+        ? `엔진 준비 중…${st.progress !== null ? ` ${Math.round(st.progress * 100)} %` : ''}`
+        : `${s.drivers.map((d) => d.label).join(' · ')} 엔진으로 듣습니다. 방사체 ${s.radiatorCount}개 → 소리 필터 ${s.groups.length}개` +
+          `${s.grouped ? ' (같은 신호끼리 묶음)' : ''}.${st.busy ? ' 바뀐 설계를 다시 계산 중…' : ''}${p.running ? '' : ' 켜는 중…'}`
+  const hold = p.view.hold
+  const quality = hold && (hold.degraded > DEGRADED_WARN || hold.failures > 0)
+  const heavy = p.running && p.view.load !== null && p.view.load > LOAD_WARN
+  const outside = s?.ports.some((x) => x.output >= 0) ?? false
+  return (
+    <>
+      <Help topic="listenNonlinearStatus">
+        {(h) => (
+          <p className="ed-hint">
+            <span role="status">{status}</span>
+            {s && <span className="ed-motion-stats"> 계산 {s.ms.toFixed(0)} ms · FIR N = {s.n}</span>}
+            {h}
+          </p>
+        )}
+      </Help>
+      <Help topic="listenNonlinearLevel">
+        {(h) => (
+          <p className="ed-hint">
+            가상 청취 음량 {p.virtualSpl} dB 를 내는 앰프 전압
+            {p.volts !== null ? ` ≈ ${p.volts.toFixed(1)} V RMS` : ''} 를 엔진에 그대로 넣습니다. 들리는 크기는 내 볼륨
+            그대로라, 음량을 올리면 커지는 것은 찌그러짐과 눌림뿐입니다.
+            {h}
+          </p>
+        )}
+      </Help>
+      {outside && <CheckField label="포트 바람 소리" help="listenChuff" checked={p.chuff} onChange={p.onChuff} />}
+      <Help topic="listenNonlinearAb">
+        {(h) => (
+          <p className="ed-hint">
+            비선형은 1 (지금 설계) 에만 겁니다. 같은 설계를 2 에 고정해 두고 1 과 바꿔 들으면 찌그러짐만 들립니다.
+            {p.selected !== 'current' ? ' 지금은 다른 소리를 듣는 중입니다 (엔진은 계속 돌아 코일 온도가 이어집니다).' : ''}
+            {h}
+          </p>
+        )}
+      </Help>
+      {p.running && s && (
+        <Help topic="listenEngineLoad">
+          {(h) => (
+            <p className="ed-hint">
+              엔진 계산 {p.view.load !== null ? `실시간의 ${pct(p.view.load)}` : '—'}
+              {hold && hold.samples > hold.idle ? ` · 샘플당 반복 ${hold.iterations.toFixed(1)}회` : ''} · 리미터{' '}
+              {p.view.limiterDb < -0.1 ? `${p.view.limiterDb.toFixed(1)} dB 줄이는 중` : '쉼'}
+              {h}
+            </p>
+          )}
+        </Help>
+      )}
+      {quality && hold && (
+        <p className="ed-listen-warn" role="alert">
+          엔진이 너무 바빠 소리 일부 ({pct(hold.degraded)}) 를 대충 풀었습니다. 소리가 조금 거칠 수 있습니다. 음량을 낮추면
+          나아집니다.
+        </p>
+      )}
+      {heavy && (
+        <p className="ed-listen-warn" role="alert">
+          엔진 계산이 실시간의 {pct(p.view.load ?? 0)} 입니다. 소리가 끊기면 다른 프로그램을 닫거나 모노 톤으로 들어 보세요.
+        </p>
+      )}
+    </>
+  )
+}
+
+/** 코일 온도 계기 (드라이버마다): 지금 ΔT·°C, 최대 기록, 출력 눌림 dB, 한계 대비 */
+function CoilMeters(p: { set: NonlinearSet; hold: NlMeterFrame | null; max: NlMeterFrame | null }) {
+  const now = coilRows(p.set, p.hold)
+  const mx = coilRows(p.set, p.max)
+  return (
+    <div className="ed-table-wrap">
+      <table className="ed-listen-meters">
+        <caption className="ed-visually-hidden">코일 온도: 지금 값, 최대 기록, 출력 눌림, 한계 대비 상태</caption>
+        <thead>
+          <tr>
+            <th scope="col">코일</th>
+            <th scope="col">지금</th>
+            <th scope="col">최대 기록</th>
+            <th scope="col">출력 눌림</th>
+            <th scope="col">상태</th>
+          </tr>
+        </thead>
+        <tbody>
+          {now.map((r, i) => {
+            const lv = p.max ? meterLevel(mx[i].celsius / COIL_TEMP_LIMIT) : null
+            return (
+              <tr key={r.id} className={lv ? `lv-${lv}` : undefined}>
+                <th scope="row">
+                  <Help topic="listenMeterCoil">{(h) => <>{r.label} 코일 온도{h}</>}</Help>
+                </th>
+                <td>{p.hold ? `${r.celsius.toFixed(0)} °C (+${r.dT.toFixed(0)} K)` : '—'}</td>
+                <td>{p.max ? `${mx[i].celsius.toFixed(0)} °C` : '—'}</td>
+                <td>{p.hold ? `${r.db.toFixed(1)} dB` : '—'}</td>
+                <td>
+                  {lv ? `${LEVEL_TEXT[lv]} (${COIL_TEMP_LIMIT} °C 기준)` : '—'}
+                  {p.max && mx[i].celsius > COPPER_MELT_C ? ' · 구리 녹는점을 넘음 (실제라면 이미 탔습니다)' : ''}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
