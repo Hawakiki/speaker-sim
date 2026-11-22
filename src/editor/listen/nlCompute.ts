@@ -67,8 +67,12 @@ export interface NlGroup {
   readonly ir: Float32Array | readonly [Float32Array, Float32Array]
 }
 
+/** 엔진 드라이버 하나 (같은 드라이버 묶음이면 묶음 하나 — 변위·온도는 한 개 값) */
 export interface NlDriver {
+  /** 대표 웨이 id */
   readonly id: string
+  /** 묶은 웨이 id 전부 (대표 포함) — 계기 행·온도 기억이 이걸로 짝을 찾는다 */
+  readonly ids: readonly string[]
   readonly label: string
   readonly Xmax: number
   readonly xmech: number
@@ -108,7 +112,7 @@ export interface NonlinearSet {
   /** 프로브 탭 (엔진 프로브 번호) */
   readonly taps: readonly number[]
   readonly groups: readonly NlGroup[]
-  /** 방 모드에서 방사체를 묶었는지 */
+  /** 방사체를 묶었는지 (방 모드: 같은 신호 묶음, 무향: 엔진 출력이 같은 방사체 — anechoicGroups) */
   readonly grouped: boolean
   readonly radiatorCount: number
   readonly drivers: readonly NlDriver[]
@@ -146,13 +150,40 @@ function gridIr(K: Spectrum, n: number, fs: number, preDelay: number): Float64Ar
   return spectrumToIr({ re, im }, n, fs, preDelay)
 }
 
-/** 무향 방사체별 FIR [Pa/(m³/s)] */
-function anechoicFirs(scene: SpeakerScene, se: SceneEngine, fs: number, n0: number, preDelay: number, field: FieldOptions) {
+/**
+ * 무향 묶음: 엔진 출력이 같은 신호인 방사체끼리 (같은 프로브 = 묶은 포트·PR·드라이버, 도플러 없음 또는 같은 도플러).
+ * 같은 신호 u 면 Σ_j K_j ⊗ u = K̄ ⊗ (Σ_j u_j), K̄ = (Σ_j K_j)/N — 렌더러가 묶음 방사체를 더하므로 정확한 등가 (바람 소리
+ * 잡음은 포트마다 따로 더해지고 평균 K̄ 로 들림 — 잡음 세기 자체가 귀로 맞춘 값이라 위치별 차이는 무시).
+ * 도플러 계수가 다른 방사체 (위치가 다른 같은 드라이버) 는 묶지 않는다.
+ */
+export function anechoicGroups(se: SceneEngine): number[][] {
+  const map = new Map<string, number[]>()
+  se.engine.spec.outputs.forEach((o, j) => {
+    const doppler = se.engine.latency > 0 && o.motion ? `${o.motion.driver}:${o.motion.samplesPerMetre}` : '-'
+    const k = `${o.probe}|${doppler}`
+    const g = map.get(k)
+    if (g) g.push(j)
+    else map.set(k, [j])
+  })
+  return [...map.values()]
+}
+
+/** 무향 묶음별 FIR [Pa/(m³/s)] (K̄ = 묶음 K 평균) */
+function anechoicFirs(scene: SpeakerScene, se: SceneEngine, groups: readonly (readonly number[])[], fs: number, n0: number, preDelay: number, field: FieldOptions) {
   for (let n = Math.max(4096, n0); ; n *= 2) {
     const freqs = new Float64Array(n / 2)
     for (let k = 1; k <= n / 2; k++) freqs[k - 1] = (k * fs) / n
     const corr = sceneCorrection(scene, se, freqs, field)
-    const irs = corr.K.map((K) => gridIr(K, n, fs, preDelay))
+    const irs = groups.map((g) => {
+      const re = new Float64Array(n / 2)
+      const im = new Float64Array(n / 2)
+      for (const j of g)
+        for (let k = 0; k < n / 2; k++) {
+          re[k] += corr.K[j].re[k] / g.length
+          im[k] += corr.K[j].im[k] / g.length
+        }
+      return gridIr({ re, im }, n, fs, preDelay)
+    })
     const tail = Math.max(-300, ...irs.map(tailEnergyDb))
     if (tail <= NL_FIR_TAIL_DB || n >= NL_FIR_MAX_N) return { n, irs: irs.map((h) => trimImpulse(h, preDelay + 64)) }
   }
@@ -300,7 +331,7 @@ function compressionTables(scene: SpeakerScene, se: SceneEngine, field: FieldOpt
     // 가중치 = 이 드라이버 방사체들의 음압 기여 |Σ K_j U_red,j|²
     const w = new Float64Array(nf)
     se.radiators.forEach((r, j) => {
-      if (r.wayId !== d.id) return
+      if (!d.members.includes(r.wayId)) return
       for (let i = 0; i < nf; i++) {
         const K = corr.K[j]
         const U = corr.reduced[j]
@@ -340,7 +371,7 @@ function motionSources(scene: SpeakerScene, se: SceneEngine, taps: number[]) {
     let kind: NlMotionSource['kind']
     let index = -1
     if (e.kind === 'driver') {
-      index = se.drivers.findIndex((d) => d.id === e.id)
+      index = se.drivers.findIndex((d) => d.members.includes(e.id))
       if (index < 0) throw new Error(`${e.id}: 엔진에 드라이버 없음`)
       probe = se.engine.spec.drivers[index].pX
       kind = 'driver'
@@ -386,10 +417,12 @@ export function computeNonlinear(req: NonlinearRequest, onProgress?: (fraction: 
   try {
     const { scene, fs } = req
     const space = listenSpace(scene, req.space)
+    // 같은 요소 묶기 (정확한 등가 — timeDomain.mergePlan): 같은 포트·PR·드라이버 (크로스오버 복사본 포함) 를 하나로 푼다
     const se = createSceneEngine(scene, {
       fs,
       thermal: true,
       doppler: true,
+      merge: true,
     })
     const field = fieldOf(space)
     const taps: number[] = []
@@ -409,16 +442,19 @@ export function computeNonlinear(req: NonlinearRequest, onProgress?: (fraction: 
       }))
     } else {
       onProgress?.(0)
-      const r = anechoicFirs(scene, se, fs, req.n, req.preDelay, field)
+      const gs = anechoicGroups(se)
+      grouped = gs.some((g) => g.length > 1)
+      const r = anechoicFirs(scene, se, gs, fs, req.n, req.preDelay, field)
       n = r.n
-      groups = r.irs.map((h, j) => ({ label: label(j), radiators: [j], ir: Float32Array.from(h) }))
+      groups = r.irs.map((h, i) => ({ label: gs[i].map(label).join(' + '), radiators: gs[i], ir: Float32Array.from(h) }))
     }
     onProgress?.(0.92)
     const comp = compressionTables(scene, se, fieldOf(space === 'room' ? 'freeSpaceDiffraction' : space))
     const name = (id: string) => scene.connectors.find((c) => c.id === id)?.name ?? id
     const drivers: NlDriver[] = se.drivers.map((d, i) => ({
       id: d.id,
-      label: d.id === d.connectorId ? name(d.id) : `${name(d.connectorId)} HF`,
+      ids: d.members,
+      label: d.id === d.connectorId ? d.members.map(name).join(' · ') : `${name(d.connectorId)} HF`,
       Xmax: d.Xmax,
       xmech: d.nl.xmech,
       powerRating: d.nl.powerRating,

@@ -15,6 +15,22 @@ export type TempMemory = ReadonlyMap<string, readonly [number, number]>
 
 const scaleIr = (ir: Float32Array): Float32Array => ir.map((v) => v * DIGITAL_SCALE)
 
+/** 묶음의 기억한 온도: 웨이 중 가장 뜨거운 값 (묶기 전 설계에서 웨이마다 달랐을 수 있음 — 안전한 쪽) */
+function rememberedTemp(temps: TempMemory, ids: readonly string[], k: 0 | 1): number {
+  let t = 0
+  for (const id of ids) t = Math.max(t, temps.get(id)?.[k] ?? 0)
+  return t
+}
+
+/** 계기 묶음 → 온도 기억 (묶은 웨이마다 같은 값) */
+export function rememberTemps(prev: TempMemory, set: NonlinearSet, f: NlMeterFrame): TempMemory {
+  const mem = new Map(prev)
+  set.drivers.forEach((d, i) => {
+    for (const id of d.ids) mem.set(id, [f.coil[i], f.magnet[i]])
+  })
+  return mem
+}
+
 export function nonlinearPathData(set: NonlinearSet, temps: TempMemory | null = null): NonlinearPathData {
   const config: RendererConfig = {
     blueprint: set.blueprint,
@@ -27,8 +43,8 @@ export function nonlinearPathData(set: NonlinearSet, temps: TempMemory | null = 
     ...(temps
       ? {
           initialTemps: {
-            coil: set.drivers.map((d) => temps.get(d.id)?.[0] ?? 0),
-            magnet: set.drivers.map((d) => temps.get(d.id)?.[1] ?? 0),
+            coil: set.drivers.map((d) => rememberedTemp(temps, d.ids, 0)),
+            magnet: set.drivers.map((d) => rememberedTemp(temps, d.ids, 1)),
           },
         }
       : {}),
@@ -100,7 +116,7 @@ export function engineMeterValues(meters: readonly MeterSet[], set: NonlinearSet
   return meters.map((m) => {
     if (!f) return undefined
     if (m.kind === 'driver') {
-      const i = set.drivers.findIndex((d) => d.id === m.id)
+      const i = set.drivers.findIndex((d) => d.ids.includes(m.id))
       return i >= 0 ? f.excursion[i] : undefined
     }
     if (m.kind === 'pr') {

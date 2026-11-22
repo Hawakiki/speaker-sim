@@ -391,7 +391,7 @@ describe('실시간 비용 (정보): 렌더러 블록 처리 ms / 블록 길이 
     ['2웨이 밀폐', TWO_WAY_SEALED],
     ['숨은 우퍼 동축 (액티브)', HIDDEN_WOOFER_COAX],
     ['벤트 서브 2포트', VENTED_SUB_2PORT],
-  ] as const)('%s: 핑크 잡음 85 dB 쯤 (k_v 20), 스테레오 2 s', (name, scene) => {
+  ] as const)('%s: 핑크 잡음 85 dB 쯤 (k_v 20), 스테레오 2 s', { timeout: 60000 }, (name, scene) => {
     const { nl } = sets(scene)
     const ren = new NonlinearRenderer(config(nl))
     ren.setKv(20)

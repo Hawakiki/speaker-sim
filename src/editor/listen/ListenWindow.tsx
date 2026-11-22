@@ -47,7 +47,7 @@ import {
 import { formatTime, type LoopRange } from './player'
 import { useListenIr, usePsd } from './useListenIr'
 import { COIL_TEMP_LIMIT, COPPER_MELT_C, type NonlinearSet } from './nlCompute'
-import { coilRows, engineMeterValues, maxFrame, nonlinearPathData, reduceFrames, type TempMemory } from './nlMeters'
+import { coilRows, engineMeterValues, maxFrame, nonlinearPathData, reduceFrames, rememberTemps, type TempMemory } from './nlMeters'
 import type { NlMeterFrame } from './nlRenderer'
 import { useNonlinear } from './useNonlinear'
 import meterWorkletUrl from './meter.worklet.ts?worker&url'
@@ -272,10 +272,8 @@ export function ListenWindow(p: Props) {
       // 부하: 최근 값 쪽으로 (지수 평균, ≈ 1 s)
       l.busy = 0.95 * l.busy + 0.05 * m.loadMs
       l.audio = 0.95 * l.audio + 0.05 * m.audioMs
-      // 설계를 바꿔도 코일 온도를 이어 받게 드라이버 id 로 기억
-      const mem = new Map(temps.current)
-      nlSet.drivers.forEach((d, i) => mem.set(d.id, [m.frame.coil[i], m.frame.magnet[i]]))
-      temps.current = mem
+      // 설계를 바꿔도 코일 온도를 이어 받게 드라이버 id 로 기억 (묶은 웨이마다)
+      temps.current = rememberTemps(temps.current, nlSet, m.frame)
     })
     const t = window.setInterval(() => {
       const l = nlLoad.current

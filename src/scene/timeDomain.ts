@@ -76,13 +76,18 @@ export interface SceneEngineOptions {
   readonly listener?: Vec3
   /** 포트 손실 계수 (기본 PORT_LOSS_K, 0 = 난류 손실 없음) */
   readonly portLossK?: number
+  /** 같은 요소 묶기 (mergePlan — 정확한 등가, 기본 false). 듣기 엔진이 켠다 */
+  readonly merge?: boolean
 }
 
 /** 엔진 드라이버 정보 (engine.spec.drivers 와 같은 순서) */
 export interface SceneEngineDriver {
-  /** 웨이 id (동축 HF = hfWayId) */
+  /** 웨이 id (동축 HF = hfWayId) — 묶음이면 대표 */
   readonly id: string
   readonly connectorId: string
+  /** 묶은 웨이 id 전부 (대표 포함, 혼자면 [id]) */
+  readonly members: readonly string[]
+  /** 드라이버 한 개의 Re (묶음이어도 한 개 값) */
   readonly Re: number
   readonly Xmax: number
   readonly nl: DriverNonlinearity
@@ -176,6 +181,218 @@ const unit = (v: Vec3): Vec3 => {
 }
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
+/**
+ * 같은 요소 묶음 계획 (엔진에서 하나로 풀 요소). 묶음 N 개 = 회로가 똑같은 복사본 N 개가 같은 마디 사이에 나란히:
+ * 상태가 대칭이면 (같은 입력·같은 초기 0) 모든 복사본의 흐름이 같아 하나로 풀고 몫만 N 으로 나누는 것이 정확한 등가.
+ *   포트: 같은 챔버 쌍 (방향 포함)·같은 단면·같은 길이.  PR: 같은 Sd·Mmd·Cms·Qms·추가 질량·Xmax·같은 양면.
+ *   드라이버: 같은 모델 (혼·압축·동축 아님)·같은 앞뒤 면 (챔버·바깥), 그리고 전기적으로 나란히 —
+ *     (가) 같은 단자 (+, −) 에 바로 물림, 또는 (나) 웨이마다 따로 둔 크로스오버가 값까지 똑같은 복사본
+ *     (공유 마디 = 앰프 출력·gnd·채널 마디를 빼고 이어진 부품 덩어리가 + → +, − → − 를 지키는 동형).
+ *     (나) 는 첫 복사본 부품만 남기고 임피던스를 1/N (R/N, L/N·DCR/N, C·N·ESR/N), 나머지 복사본 부품은 뺀다.
+ * 방사체 위치는 묶지 않는다 (출력은 방사체마다, 도플러 지연도 방사체마다 그대로).
+ */
+export interface MergePlan {
+  /** 연결체 id → 묶음 연결체 id 목록 (대표 = [0], 혼자면 없음) */
+  readonly groups: ReadonlyMap<string, readonly string[]>
+  /** 크로스오버 부품 id → 복사본 수 N (임피던스 1/N), 0 = 뺌 (다른 복사본). 없으면 그대로 */
+  readonly parts: ReadonlyMap<string, number>
+}
+
+/** 값이 같은지 (복사한 설계라 보통 비트 단위로 같음 — 직렬화 반올림만 허용, 상대 1e-12) */
+const same = (a: number, b: number) => a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b))
+
+const sideKey = (s: Connector['sideA']) => (s.kind === 'chamber' ? `ch:${s.chamberId}` : 'out')
+
+type Part = SpeakerScene['network']['parts'][number]
+
+function partValues(p: Part): number[] {
+  return p.kind === 'R' ? [p.ohms] : p.kind === 'L' ? [p.henries, p.dcr] : [p.farads, p.esr]
+}
+
+/**
+ * 두 부품 덩어리의 동형 (되돌이 탐색): 공유 마디는 제자리, 시작 짝 (start) 을 지키며 부품을 종류·값이 같은 것끼리 잇는다.
+ * 부품 수가 작아 (웨이 하나의 크로스오버 ≈ 4–20 개) 지수 탐색도 짧다.
+ */
+function isomorphic(p1: readonly Part[], p2: readonly Part[], shared: ReadonlySet<string>, start: readonly [string, string][]): boolean {
+  if (p1.length !== p2.length) return false
+  const fwd = new Map<string, string>()
+  const back = new Map<string, string>()
+  const bind = (a: string, b: string, undo: string[]): boolean => {
+    if (shared.has(a) || shared.has(b)) return a === b
+    const f = fwd.get(a)
+    if (f !== undefined) return f === b
+    if (back.has(b)) return false
+    fwd.set(a, b)
+    back.set(b, a)
+    undo.push(a)
+    return true
+  }
+  const unbind = (undo: string[]) => {
+    for (const a of undo) {
+      back.delete(fwd.get(a)!)
+      fwd.delete(a)
+    }
+  }
+  for (const [a, b] of start) if (!bind(a, b, [])) return false
+  const used = new Array<boolean>(p2.length).fill(false)
+  const done = new Array<boolean>(p1.length).fill(false)
+  const mapped = (n: string) => shared.has(n) || fwd.has(n)
+  const go = (left: number): boolean => {
+    if (left === 0) return true
+    // 이미 이어진 마디에 닿은 부품부터 (탐색 가지를 줄임)
+    let i = p1.findIndex((p, k) => !done[k] && (mapped(p.a) || mapped(p.b)))
+    if (i < 0) i = done.indexOf(false)
+    const p = p1[i]
+    const v = partValues(p)
+    done[i] = true
+    for (let j = 0; j < p2.length; j++) {
+      const q = p2[j]
+      if (used[j] || q.kind !== p.kind) continue
+      const w = partValues(q)
+      if (!v.every((x, k) => same(x, w[k]))) continue
+      for (const [qa, qb] of [[q.a, q.b], [q.b, q.a]] as const) {
+        const undo: string[] = []
+        if (bind(p.a, qa, undo) && bind(p.b, qb, undo)) {
+          used[j] = true
+          if (go(left - 1)) return true
+          used[j] = false
+        }
+        unbind(undo)
+      }
+    }
+    done[i] = false
+    return false
+  }
+  return go(p1.length)
+}
+
+/** 장면 → 같은 요소 묶음 계획 (MergePlan 설명) */
+export function mergePlan(scene: SpeakerScene): MergePlan {
+  const groups = new Map<string, readonly string[]>()
+  const partScale = new Map<string, number>()
+  const byKey = (items: readonly { id: string; key: string }[]) => {
+    const m = new Map<string, string[]>()
+    for (const x of items) {
+      const g = m.get(x.key)
+      if (g) g.push(x.id)
+      else m.set(x.key, [x.id])
+    }
+    return [...m.values()]
+  }
+  const setGroup = (ids: readonly string[]) => {
+    if (ids.length > 1) for (const id of ids) groups.set(id, ids)
+  }
+  // 포트·PR
+  const ports = scene.connectors.flatMap((c) =>
+    c.kind === 'port' ? [{ id: c.id, key: `${JSON.stringify(c.crossSection)}|${c.length}|${sideKey(c.sideA)}|${sideKey(c.sideB)}` }] : [],
+  )
+  byKey(ports).forEach(setGroup)
+  const prs = scene.connectors.flatMap((c) =>
+    c.kind === 'pr'
+      ? [{ id: c.id, key: JSON.stringify([c.Sd, c.Mmd, c.Cms, c.Qms, c.addedMass, c.Xmax, sideKey(c.sideA), sideKey(c.sideB)]) }]
+      : [],
+  )
+  byKey(prs).forEach(setGroup)
+
+  // 드라이버: 묶을 수 있는 것 (모델이 혼·압축·동축 아님)
+  const drivers = scene.connectors.filter((c): c is DriverConnector => {
+    if (c.kind !== 'driver' || c.horn) return false
+    const m = scene.driverModels.find((x) => x.id === c.modelId)
+    return m !== undefined && !m.coaxial && !m.compression
+  })
+  const sig = (c: DriverConnector) => {
+    const front = c.reversed ? c.sideB : c.sideA
+    const rear = c.reversed ? c.sideA : c.sideB
+    return `${c.modelId}|${c.reversed}|${sideKey(front)}|${sideKey(rear)}`
+  }
+  // (가) 같은 단자
+  const direct = byKey(drivers.map((c) => ({ id: c.id, key: `${sig(c)}|${c.terminals.plus}|${c.terminals.minus}` })))
+  // (나) 크로스오버 복사본: 공유 마디를 뺀 부품 덩어리 (union-find)
+  const net = scene.network
+  const shared = new Set<string>(['gnd', net.ampNode, ...(net.channels ?? []).map((c) => c.node)])
+  const parent = new Map<string, string>()
+  const find = (n: string): string => {
+    let r = n
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!
+    parent.set(n, r)
+    return r
+  }
+  const touch = (n: string) => {
+    if (!shared.has(n) && !parent.has(n)) parent.set(n, n)
+  }
+  const union = (a: string, b: string) => {
+    touch(a)
+    touch(b)
+    if (shared.has(a) || shared.has(b)) return
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent.set(ra, rb)
+  }
+  for (const p of net.parts) union(p.a, p.b)
+  for (const c of scene.connectors) {
+    if (c.kind !== 'driver') continue
+    union(c.terminals.plus, c.terminals.minus)
+    if (c.hfTerminals) union(c.hfTerminals.plus, c.hfTerminals.minus)
+  }
+  const compOf = (a: string, b: string) => (!shared.has(a) ? find(a) : !shared.has(b) ? find(b) : null)
+  const compParts = new Map<string, Part[]>()
+  for (const p of net.parts) {
+    const k = compOf(p.a, p.b)
+    if (k === null) continue
+    const l = compParts.get(k)
+    if (l) l.push(p)
+    else compParts.set(k, [p])
+  }
+  const compDrivers = new Map<string, string[]>()
+  for (const c of scene.connectors) {
+    if (c.kind !== 'driver') continue
+    for (const t of [c.terminals, c.hfTerminals]) {
+      if (!t) continue
+      const k = compOf(t.plus, t.minus)
+      if (k === null) continue
+      const l = compDrivers.get(k) ?? []
+      if (!l.includes(c.id)) l.push(c.id)
+      compDrivers.set(k, l)
+    }
+  }
+  const conOf = (id: string) => drivers.find((c) => c.id === id)!
+  // 덩어리 하나에 (가) 묶음 하나만 있는 단위 → 같은 서명·같은 크기끼리 동형 검사
+  const units = direct.map((ids) => {
+    const c = conOf(ids[0])
+    const comp = compOf(c.terminals.plus, c.terminals.minus)
+    const alone = comp !== null && (compDrivers.get(comp) ?? []).every((d) => ids.includes(d))
+    return { ids, c, comp: alone ? comp : null }
+  })
+  const taken = new Set<number>()
+  units.forEach((u, i) => {
+    if (taken.has(i)) return
+    const cls = [u]
+    if (u.comp !== null) {
+      const p1 = compParts.get(u.comp) ?? []
+      for (let j = i + 1; j < units.length; j++) {
+        const v = units[j]
+        if (taken.has(j) || v.comp === null || v.ids.length !== u.ids.length || sig(v.c) !== sig(u.c)) continue
+        const p2 = compParts.get(v.comp) ?? []
+        const start: [string, string][] = [
+          [u.c.terminals.plus, v.c.terminals.plus],
+          [u.c.terminals.minus, v.c.terminals.minus],
+        ]
+        if (isomorphic(p1, p2, shared, start)) {
+          cls.push(v)
+          taken.add(j)
+        }
+      }
+    }
+    taken.add(i)
+    setGroup(cls.flatMap((x) => x.ids))
+    if (cls.length > 1) {
+      for (const p of compParts.get(cls[0].comp!) ?? []) partScale.set(p.id, cls.length)
+      for (const x of cls.slice(1)) for (const p of compParts.get(x.comp!) ?? []) partScale.set(p.id, 0)
+    }
+  })
+  return { groups, parts: partScale }
+}
+
 /** 장면 → 비선형 엔진 */
 export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptions): SceneEngine {
   const air = options.air ?? STANDARD_AIR
@@ -197,6 +414,9 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
   const radProbe = new Map<string, number>()
   /** 연결체 id → LF 드라이버 번호 (도플러) */
   const lfIndex = new Map<string, number>()
+  const plan: MergePlan = options.merge ? mergePlan(scene) : { groups: new Map(), parts: new Map() }
+  /** 묶음 대표만 회로를 만든다: 연결체 id → 묶음 (혼자면 [id]) */
+  const groupOf = (id: string): readonly string[] => plan.groups.get(id) ?? [id]
 
   // 앰프 소스 임피던스: R(20 Hz) + L(1 kHz) 맞춤 (케이블), 아니면 DF 저항
   const sourceZ = (a: string, b: string) => {
@@ -230,20 +450,23 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
   for (const p of scene.network.parts) {
     const a = netNode(p.a)
     const b = netNode(p.b)
+    // 묶은 크로스오버 복사본: 첫 복사본만, 임피던스 1/N
+    const N = plan.parts.get(p.id) ?? 1
+    if (N === 0) continue
     switch (p.kind) {
       case 'R':
-        net.resistor(a, b, p.ohms)
+        net.resistor(a, b, p.ohms / N)
         break
       case 'L': {
         const mid = tmp(`xo:${p.id}`)
-        net.resistor(a, mid, p.dcr)
-        net.inductor(mid, b, p.henries)
+        net.resistor(a, mid, p.dcr / N)
+        net.inductor(mid, b, p.henries / N)
         break
       }
       case 'C': {
         const mid = tmp(`xo:${p.id}`)
-        net.resistor(a, mid, p.esr)
-        net.capacitor(mid, b, p.farads)
+        net.resistor(a, mid, p.esr / N)
+        net.capacitor(mid, b, p.farads * N)
         break
       }
     }
@@ -266,19 +489,25 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
     if (Number.isFinite(QL)) net.resistor(node, GND, QL / (leakReferenceOmega(scene, ch.id, air) * C0))
   }
 
-  /** 바깥 방사: 전류계 ─ (M ‖ Rp) ─ GND, 프로브 등록 */
-  const radiate = (node: string, z: ImpedanceFn, radius: number, key: string) => {
+  /**
+   * 바깥 방사: 전류계 ─ (M ‖ Rp) ─ GND, 프로브 등록. N 개 묶음이면 방사 임피던스 N 개 나란히 (M/N, Rp/N) 이고
+   * 방사체 하나의 체적속도 = 전체/N (프로브 배율 1/N) — 묶은 방사체마다 같은 프로브를 가리킨다 (keys).
+   */
+  const radiate = (node: string, z: ImpedanceFn, radius: number, keys: readonly string[]) => {
+    const N = keys.length
     const mid = tmp('rad')
     const br = net.resistor(node, mid, 0)
     const { M, Rp } = radiationFit(z, radius, air)
-    net.inductor(mid, GND, M)
-    net.resistor(mid, GND, Rp)
-    radProbe.set(key, probe({ kind: 'current', branch: br }))
+    net.inductor(mid, GND, M / N)
+    net.resistor(mid, GND, Rp / N)
+    const p = probe({ kind: 'current', branch: br, ...(N > 1 ? { scale: 1 / N } : {}) })
+    for (const k of keys) radProbe.set(k, p)
   }
-  const attachFace = (con: Connector, side: 'A' | 'B', node: string, radius: number, wayId = con.id) => {
+  /** 면 하나: 챔버면 공기 질량 (N 개 나란히 = 1/N), 바깥이면 방사. ways = 묶은 웨이 id (대표 포함) */
+  const attachFace = (con: Connector, side: 'A' | 'B', node: string, radius: number, ways: readonly string[] = [con.id]) => {
     const s = side === 'A' ? con.sideA : con.sideB
-    if (s.kind === 'chamber') net.inductor(node, chamberNode(s.chamberId), pistonAirMassAcoustic(radius, air))
-    else radiate(node, pistonRadiationImpedance(radius, air), radius, radKey(wayId, side))
+    if (s.kind === 'chamber') net.inductor(node, chamberNode(s.chamberId), pistonAirMassAcoustic(radius, air) / ways.length)
+    else radiate(node, pistonRadiationImpedance(radius, air), radius, ways.map((w) => radKey(w, side)))
   }
   /** 혼 몸통: 질량 ρ∫dx/S ‖ 목 저항 ρc/S_목 */
   const hornBody = (a: string, b: string, spec: Parameters<typeof hornAcousticMass>[0]) => {
@@ -286,47 +515,58 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
     net.resistor(a, b, (air.rho * air.c) / hornThroatArea(spec))
   }
 
-  const addDriver = (d: Driver, plus: string, minus: string, front: string, rear: string, prefix: string, nlSpec: NonlinearInput | undefined, compression: boolean, way: string, connectorId: string) => {
+  /**
+   * 드라이버 (N 개 묶음이면 전기적으로 나란한 N 개 = 한 "큰" 드라이버): Re/N, Le/N, L2/N, R2/N, Bl 그대로,
+   * Mmd·N, Rms·N, Cms/N, Sd·N → 코일 전류 = 합, 진동판 속도·변위 = 한 개 값, 힘·체적속도 = 합 (ways = 묶은 웨이 id).
+   * 비선형 곡선·열 회로는 한 개 값 그대로 (엔진이 열 입력을 N 으로 나눔 — EngineDriver.count).
+   */
+  const addDriver = (d: Driver, plus: string, minus: string, front: string, rear: string, prefix: string, nlSpec: NonlinearInput | undefined, compression: boolean, ways: readonly string[], connectorId: string) => {
+    const N = ways.length
     const n = (s: string) => `${prefix}.${s}`
-    net.resistor(plus, n('e1'), d.Re)
+    net.resistor(plus, n('e1'), d.Re / N)
     let e = n('e1')
     if (d.Le > 0) {
-      net.inductor(e, n('e2'), d.Le)
+      net.inductor(e, n('e2'), d.Le / N)
       e = n('e2')
     }
     if (d.L2 > 0 && d.R2 > 0) {
-      net.inductor(e, n('e3'), d.L2)
-      net.resistor(e, n('e3'), d.R2)
+      net.inductor(e, n('e3'), d.L2 / N)
+      net.resistor(e, n('e3'), d.R2 / N)
       e = n('e3')
     }
     const qe = net.nonlinear(e, n('e4'))
     net.gyrator(n('e4'), minus, n('m0'), GND, d.Bl)
     const qm = net.nonlinear(n('m0'), n('m0q'))
-    net.inductor(n('m0q'), n('m1'), movingMassWithoutAir(d, air))
-    net.resistor(n('m1'), n('m2'), suspensionResistance(d, air))
-    net.capacitor(n('m2'), n('m3'), d.Cms)
-    net.transformer(n('m3'), GND, front, rear, d.Sd)
+    net.inductor(n('m0q'), n('m1'), movingMassWithoutAir(d, air) * N)
+    net.resistor(n('m1'), n('m2'), suspensionResistance(d, air) * N)
+    net.capacitor(n('m2'), n('m3'), d.Cms / N)
+    net.transformer(n('m3'), GND, front, rear, d.Sd * N)
     const nl = resolveNonlinearity(nlSpec, { Xmax: d.Xmax, Sd: d.Sd }, { compression })
     drivers.push({
-      id: way,
+      id: ways[0],
       qe: qe.slot,
       qm: qm.slot,
       pI: probe({ kind: 'current', branch: qe.branch }),
       pU: probe({ kind: 'current', branch: qm.branch }),
-      pX: probe({ kind: 'voltage', a: n('m2'), b: n('m3'), scale: d.Cms }),
-      Re: d.Re,
+      pX: probe({ kind: 'voltage', a: n('m2'), b: n('m3'), scale: d.Cms / N }),
+      Re: d.Re / N,
       Bl: d.Bl,
-      Kms: 1 / d.Cms,
-      Le: d.Le,
+      Kms: N / d.Cms,
+      Le: d.Le / N,
       nl,
+      ...(N > 1 ? { count: N } : {}),
     })
-    driverInfo.push({ id: way, connectorId, Re: d.Re, Xmax: d.Xmax, nl })
+    driverInfo.push({ id: ways[0], connectorId, members: ways, Re: d.Re, Xmax: d.Xmax, nl })
     return drivers.length - 1
   }
 
   for (const con of scene.connectors) {
     const nA = `${con.id}:A`
     const nB = `${con.id}:B`
+    // 묶음: 대표 (첫 연결체) 만 회로를 만들고, 나머지는 대표의 프로브·드라이버 번호를 같이 쓴다
+    const ways = groupOf(con.id)
+    if (ways[0] !== con.id) continue
+    const N = ways.length
     switch (con.kind) {
       case 'driver': {
         const m = modelOf(scene, con)
@@ -334,8 +574,8 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
         const frontSide: 'A' | 'B' = con.reversed ? 'B' : 'A'
         const front = con.reversed ? nB : nA
         const rear = con.reversed ? nA : nB
-        const di = addDriver(d, netNode(con.terminals.plus), netNode(con.terminals.minus), front, rear, `drv:${con.id}`, m.nonlinear, m.compression !== undefined, con.id, con.id)
-        lfIndex.set(con.id, di)
+        const di = addDriver(d, netNode(con.terminals.plus), netNode(con.terminals.minus), front, rear, `drv:${con.id}`, m.nonlinear, m.compression !== undefined, ways, con.id)
+        for (const w of ways) lfIndex.set(w, di)
         const a = coneRadius(d)
         const loaded = con.horn !== undefined || m.compression !== undefined
         for (const side of ['A', 'B'] as const) {
@@ -343,8 +583,8 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
           if (m.sealedRear && side !== frontSide) {
             const z = sealedRearImpedance(d, air)(1)
             const mid = tmp('sealed')
-            net.resistor(node, mid, z.re)
-            net.inductor(mid, GND, z.im)
+            net.resistor(node, mid, z.re / N)
+            net.inductor(mid, GND, z.im / N)
           } else if (loaded && side === frontSide) {
             // 압축 챔버 + 위상 플러그 → 혼 몸통 → 입 (방사 또는 챔버)
             let at = node
@@ -382,58 +622,62 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
               net.resistor(at, GND, Rp)
               radProbe.set(mouthKey, probe({ kind: 'current', branch: meter }))
             }
-          } else attachFace(con, side, node, a)
+          } else attachFace(con, side, node, a, ways)
         }
         const dh = sceneHfDriver(scene, con, air)
         if (dh && m.coaxial) {
           if (!con.hfTerminals) throw new Error(`${con.id}: 동축 유닛인데 hfTerminals 없음`)
           const way = hfWayId(con.id)
-          addDriver(dh, netNode(con.hfTerminals.plus), netNode(con.hfTerminals.minus), `${way}:F`, `${way}:R`, `drv:${way}`, m.coaxial.nonlinear, false, way, con.id)
+          addDriver(dh, netNode(con.hfTerminals.plus), netNode(con.hfTerminals.minus), `${way}:F`, `${way}:R`, `drv:${way}`, m.coaxial.nonlinear, false, [way], con.id)
           const z = sealedRearImpedance(dh, air)(1)
           const mid = tmp('sealed')
           net.resistor(`${way}:R`, mid, z.re)
           net.inductor(mid, GND, z.im)
-          attachFace(con, frontSide, `${way}:F`, coneRadius(dh), way)
+          attachFace(con, frontSide, `${way}:F`, coneRadius(dh), [way])
         }
         break
       }
       case 'pr': {
+        // N 개 나란히 (음향 영역): R/N, M/N, C·N. 비선형 스프링 압력·변위 프로브는 한 개 값 그대로
         const S2 = con.Sd * con.Sd
         const pr = { Sd: con.Sd, Mmd: con.Mmd, Cms: con.Cms, Qms: con.Qms, addedMass: con.addedMass }
         const n1 = tmp(`${con.id}.m`)
         const n2 = tmp(`${con.id}.m`)
         const n3 = tmp(`${con.id}.m`)
-        net.resistor(nB, n1, prSuspensionResistance(pr, air) / S2)
-        net.inductor(n1, n2, (con.Mmd + con.addedMass) / S2)
-        net.capacitor(n2, n3, con.Cms * S2)
+        net.resistor(nB, n1, prSuspensionResistance(pr, air) / S2 / N)
+        net.inductor(n1, n2, (con.Mmd + con.addedMass) / S2 / N)
+        net.capacitor(n2, n3, con.Cms * S2 * N)
         const q = net.nonlinear(n3, nA)
         const nl = resolveNonlinearity(undefined, { Xmax: con.Xmax, Sd: con.Sd })
         const pX = probe({ kind: 'voltage', a: n2, b: n3, scale: con.Cms * con.Sd })
         springs.push({ id: con.id, q: q.slot, pX, k0: 1 / con.Cms, area: con.Sd, xmax: nl.xmax, xmech: nl.xmech, kms: nl.kms })
-        prInfo.push({ id: con.id, probe: pX, Xmax: con.Xmax })
+        for (const w of ways) prInfo.push({ id: w, probe: pX, Xmax: con.Xmax })
         const a = Math.sqrt(con.Sd / Math.PI)
-        attachFace(con, 'A', nA, a)
-        attachFace(con, 'B', nB, a)
+        attachFace(con, 'A', nA, a, ways)
+        attachFace(con, 'B', nB, a, ways)
         break
       }
       case 'port': {
+        // N 개 나란히: 관 질량 M/N, 입 방사 M/N·Rp/N. 체적속도 프로브 = 한 개 값 (전체/N) 이라 난류 압력 강하
+        // q = ρk|U|U/(2S²) 의 계수·계기·바람 소리는 포트 하나 그대로
         const Sp = portArea(con.crossSection)
         const sA = con.sideA
         const sB = con.sideB
+        const meterProbe = (br: ReturnType<typeof net.resistor>) => probe({ kind: 'current', branch: br, ...(N > 1 ? { scale: 1 / N } : {}) })
         const turbulence = (a: string, b: string, meter: number) => {
           if (lossK > 0) {
             const q = net.nonlinear(a, b)
             ports.push({ id: con.id, q: q.slot, pU: meter, coefficient: (air.rho * lossK) / (2 * Sp * Sp) })
           } else net.resistor(a, b, 0)
-          portInfo.push({ id: con.id, probe: meter, area: Sp })
+          for (const w of ways) portInfo.push({ id: w, probe: meter, area: Sp })
         }
         const dIn = portInnerEndCorrection(con.crossSection)
         if (sA.kind === 'chamber' && sB.kind === 'chamber') {
           const m1 = tmp(`${con.id}.t`)
           const m2 = tmp(`${con.id}.t`)
           const br = net.resistor(chamberNode(sB.chamberId), m1, 0)
-          const meter = probe({ kind: 'current', branch: br })
-          net.inductor(m1, m2, (air.rho * (con.length + 2 * dIn)) / Sp)
+          const meter = meterProbe(br)
+          net.inductor(m1, m2, (air.rho * (con.length + 2 * dIn)) / Sp / N)
           turbulence(m2, chamberNode(sA.chamberId), meter)
         } else {
           const outSide: 'A' | 'B' = sA.kind === 'outside' ? 'A' : 'B'
@@ -443,15 +687,15 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
           const m1 = tmp(`${con.id}.t`)
           const m2 = tmp(`${con.id}.t`)
           const br = net.resistor(chamberNode(inner.chamberId), m1, 0)
-          const meter = probe({ kind: 'current', branch: br })
-          net.inductor(m1, m2, (air.rho * (con.length + dIn)) / Sp)
+          const meter = meterProbe(br)
+          net.inductor(m1, m2, (air.rho * (con.length + dIn)) / Sp / N)
           turbulence(m2, mouth, meter)
           const x = con.crossSection
           const r = x.shape === 'round' ? x.diameter / 2 : Math.sqrt(Sp / Math.PI)
           const { M, Rp } = radiationFit(portRadiationImpedance(x, air), r, air)
-          net.inductor(mouth, GND, M)
-          net.resistor(mouth, GND, Rp)
-          radProbe.set(radKey(con.id, outSide), meter)
+          net.inductor(mouth, GND, M / N)
+          net.resistor(mouth, GND, Rp / N)
+          for (const w of ways) radProbe.set(radKey(w, outSide), meter)
         }
         break
       }
