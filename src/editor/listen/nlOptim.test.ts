@@ -6,6 +6,7 @@ import { HIDDEN_WOOFER_COAX } from '../../scene/examples'
 import { createSceneEngine, mergePlan } from '../../scene/timeDomain'
 import type { SpeakerScene } from '../../scene/types'
 import { NonlinearEngine, type EngineBuffers } from '../../sim/nonlinear/engine'
+import { COPPER_MELT_C } from '../../sim/nonlinear/failure'
 import { anechoicGroups } from './nlCompute'
 import { ATC_3WAY, DOME_600W_VOLTS, DOME_NO_XOVER, PORT_ZOO } from './nlScenes'
 
@@ -129,9 +130,14 @@ describe('묶기 = 묶지 않은 엔진 (정확한 등가)', () => {
 
 describe('빠른 뉴턴 (외삽 초기값 + 지난 LU 코드 반복) = 예전 뉴턴', () => {
   // 두 방식 모두 q 를 상대 1e-10 안으로 푼다 → 출력 차이 ≤ 그 크기 (−200 dB). 여유 두고 −160 dB.
+  // 돔 600 W 는 사망 온도 (기본 260 °C) 에 0.2 s 쯤 닿아 끊긴다 → 벽·과열 구간을 비교하려고 사망을 구리 녹는점으로 미룸
+  const domeNoDeath: SpeakerScene = {
+    ...DOME_NO_XOVER,
+    driverModels: DOME_NO_XOVER.driverModels.map((m) => ({ ...m, nonlinear: { ...m.nonlinear, coilFailC: COPPER_MELT_C } })),
+  }
   it.each<[string, SpeakerScene, number]>([
     ['(11) 포트 동물원 (묶음)', PORT_ZOO, 25],
-    ['돔 600 W (벽·코일 과열)', DOME_NO_XOVER, DOME_600W_VOLTS * Math.SQRT2],
+    ['돔 600 W (벽·코일 과열)', domeNoDeath, DOME_600W_VOLTS * Math.SQRT2],
   ])('%s', (name, scene, volts) => {
     const x = drive(FS / 4, volts)
     const se = createSceneEngine(scene, { fs: FS, merge: true })
@@ -149,8 +155,24 @@ describe('빠른 뉴턴 (외삽 초기값 + 지난 LU 코드 반복) = 예전 �
     )
     expect(worst).toBeLessThan(-160)
     expect(s1.failures).toBe(0)
+    expect(se.engine.isDead(0)).toBe(false)
     // 벽에 부딪히는 극단 (돔 600 W) 은 야코비안이 자주 바뀌어 새로 분해하는 샘플이 늘지만 그래도 예전의 1/4 아래
     expect(s1.jacobians).toBeLessThan(0.3 * s0.jacobians)
+  })
+
+  it('코일 사망 뒤 (개방 회로) 도 빠른 뉴턴 = 예전 뉴턴, 같은 샘플에서 죽음', () => {
+    const x = drive(FS / 4, DOME_600W_VOLTS * Math.SQRT2)
+    const se = createSceneEngine(DOME_NO_XOVER, { fs: FS, merge: true })
+    const ref = NonlinearEngine.fromBlueprint(se.engine.blueprint(), { fastNewton: false })
+    const ra = run(ref, x)
+    const rb = run(se.engine, x)
+    expect(se.engine.isDead(0)).toBe(true)
+    // 같은 샘플에서 넘음 (넘은 값은 뉴턴 허용오차만큼 다를 수 있음)
+    expect(se.engine.deathRise(0)).toBeCloseTo(ref.deathRise(0), 6)
+    const first = (b: EngineBuffers) => b.coilTemp[0].findIndex((t) => t >= se.engine.failureRise(0))
+    expect(first(rb)).toBe(first(ra))
+    expect(diffDb(rb.outputs[0], ra.outputs[0])).toBeLessThan(-160)
+    expect(se.engine.stats.failures).toBe(0)
   })
 
   it('작은 신호 (선형 구간) 는 한 걸음 지름길: 샘플당 잔차 계산 < 1.3 회', () => {

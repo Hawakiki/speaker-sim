@@ -18,6 +18,7 @@
  *   — 음압으로는 작아도 귀가 예민한 수백 Hz 라 또렷하게 들린다 (시험이 보고).
  *   매 샘플 |v| 로 크기가 바뀌어 한 주기에 두 번 (앞뒤 최대 속도) 터지는 실제 "푹푹" 모양이 된다. 끌 수 있다.
  * 조용한 구간: 입력이 QUIET_SECONDS 넘게 0 이면 엔진을 멈추고 (신호 상태 0, 코일은 열 회로대로 식힘) 0 을 낸다.
+ * 코일 사망·수리·보호: 엔진 (sim/nonlinear/engine) 이 한다. 여기는 두 채널에 같이 걸고 (repair·setProtection) 계기로 알린다.
  * 품질: 엔진 블록 뉴턴 예산 (engine blockBudget) 을 넘긴 샘플 수·수렴 실패를 계기로 알린다.
  */
 import { NonlinearEngine, type EngineBuffers, type EngineState } from '../../sim/nonlinear/engine'
@@ -41,6 +42,10 @@ export type RendererConfig = Pick<NonlinearSet, 'blueprint' | 'taps' | 'ports' |
   readonly groups: readonly { readonly radiators: readonly number[] }[]
   /** 처음 온도 [K] (설계를 바꿔 엔진을 새로 만들 때 이어 받기) — 드라이버 순서 */
   readonly initialTemps?: { readonly coil: readonly number[]; readonly magnet: readonly number[] }
+  /** 처음부터 죽어 있는 코일 (이어 받기): 채널별 드라이버 순서 사망 순간 상승 [K] (0 = 살아 있음) */
+  readonly initialDead?: { readonly left: readonly number[]; readonly right: readonly number[] }
+  /** 유닛 보호 켬 (기본 꺼짐) */
+  readonly protection?: boolean
 }
 
 /** 계기 한 묶음 (모은 구간의 최댓값 등) */
@@ -56,6 +61,15 @@ export interface NlMeterFrame {
   /** 드라이버별 코일·자석 온도 상승 [K] (두 채널 중 큰 값, 마지막) */
   readonly coil: Float32Array
   readonly magnet: Float32Array
+  /**
+   * 코일 사망 [K]: [드라이버·2 + 채널 (0 왼쪽, 1 오른쪽)] = 죽은 순간의 코일 상승, 0 = 살아 있음 (마지막 상태).
+   * 모노 음원이면 왼쪽 엔진이 두 스피커를 대신하므로 오른쪽 = 왼쪽.
+   */
+  readonly dead: Float32Array
+  /** 보호 (켰을 때): 드라이버별 구간 중 가장 작은 걸린 게인 · 자기 열 요구 · 자기 변위 요구 (0–1, 꺼짐 = 1) */
+  readonly protect: Float32Array
+  readonly protectThermal: Float32Array
+  readonly protectExcursion: Float32Array
   /** 샘플당 뉴턴 평균, 예산을 넘긴 샘플 비율, 수렴 실패 샘플 수 */
   readonly iterations: number
   readonly degraded: number
@@ -119,6 +133,9 @@ export class NonlinearRenderer {
   private readonly mPr: Float32Array
   private readonly mPort: Float32Array
   private readonly mChuff: Float32Array
+  private readonly mProt: Float32Array
+  private readonly mProtTh: Float32Array
+  private readonly mProtX: Float32Array
   private mSamples = 0
   private mIdle = 0
   private mIt0 = 0
@@ -131,14 +148,17 @@ export class NonlinearRenderer {
     this.cfg = cfg
     this.block = block
     this.fs = cfg.blueprint.sys.fs
-    const mk = (): Channel => {
+    const mk = (side: 'left' | 'right'): Channel => {
       const engine = NonlinearEngine.fromBlueprint(cfg.blueprint)
       const t = cfg.initialTemps
       if (t) cfg.drivers.forEach((_, d) => engine.setTemperature(d, t.coil[d] ?? 0, t.magnet[d] ?? 0))
+      const dead = cfg.initialDead?.[side]
+      if (dead) cfg.drivers.forEach((_, d) => (dead[d] ?? 0) > 0 && engine.kill(d, dead[d]))
+      if (cfg.protection) engine.setProtection(true)
       const nm = cfg.motion.sources.length
       return { engine, buf: engine.createBuffers(block, 32, cfg.taps), portX: new Float64Array(nm), portV: new Float64Array(nm) }
     }
-    this.ch = [mk(), mk()]
+    this.ch = [mk('left'), mk('right')]
     this.quietLimit = Math.round(QUIET_SECONDS * this.fs)
     const np = cfg.ports.length
     this.nState = Uint32Array.from({ length: np }, (_, i) => 0x9e3779b9 ^ ((i + 1) * 0x85ebca6b))
@@ -163,7 +183,25 @@ export class NonlinearRenderer {
     this.mPr = new Float32Array(cfg.prs.length)
     this.mPort = new Float32Array(np)
     this.mChuff = new Float32Array(np)
+    const nd = cfg.drivers.length
+    this.mProt = new Float32Array(nd).fill(1)
+    this.mProtTh = new Float32Array(nd).fill(1)
+    this.mProtX = new Float32Array(nd).fill(1)
     this.motion = new Float32Array(cfg.motion.sources.length * 3)
+  }
+
+  /** 죽은 코일을 모두 새 유닛으로 (두 채널, 온도·보호 상태 0) */
+  repair(): void {
+    for (const c of this.ch) this.cfg.drivers.forEach((_, d) => c.engine.isDead(d) && c.engine.repair(d))
+  }
+
+  /** 유닛 보호 켬·끔 (두 채널) */
+  setProtection(on: boolean): void {
+    for (const c of this.ch) c.engine.setProtection(on)
+  }
+
+  get protection(): boolean {
+    return this.ch[0].engine.protection
   }
 
   /** 상태 사본 (엔진 둘·잡음·포트 적분·k_v·쉼) — 계기 누적은 넣지 않는다 (미리 계산 재생의 되감기) */
@@ -250,11 +288,15 @@ export class NonlinearRenderer {
     }
     const stereo = inR !== null
     if (stereo && !this.stereoLast) {
-      // 모노 → 스테레오: 오른쪽 엔진은 쉬던 상태 → 신호 0, 온도는 왼쪽 것을 이어 받음
+      // 모노 → 스테레오: 오른쪽 엔진은 쉬던 상태 → 신호 0, 온도·사망은 왼쪽 것을 이어 받음 (모노 동안 두 스피커 = 왼쪽 엔진)
       const L = this.ch[0].engine
       const R = this.ch[1].engine
       R.resetSignal()
-      this.cfg.drivers.forEach((_, d) => R.setTemperature(d, L.coilTemperature(d), L.magnetTemperature(d)))
+      this.cfg.drivers.forEach((_, d) => {
+        if (R.isDead(d) && !L.isDead(d)) R.repair(d)
+        R.setTemperature(d, L.coilTemperature(d), L.magnetTemperature(d))
+        if (L.isDead(d) && !R.isDead(d)) R.kill(d, L.deathRise(d))
+      })
     }
     this.stereoLast = stereo
     this.runChannel(this.ch[0], inL, outL, n, k0, k1)
@@ -271,6 +313,14 @@ export class NonlinearRenderer {
     const cfg = this.cfg
     const buf = c.buf
     const ports = cfg.ports
+    if (c.engine.protection)
+      for (let d = 0; d < this.mProt.length; d++) {
+        const g = c.engine.appliedGain(d)
+        const [gt, gx] = c.engine.protectionDemand(d)
+        if (g < this.mProt[d]) this.mProt[d] = g
+        if (gt < this.mProtTh[d]) this.mProtTh[d] = gt
+        if (gx < this.mProtX[d]) this.mProtX[d] = gx
+      }
     // 계기: 변위·속도 최대
     for (let d = 0; d < this.mExc.length; d++) {
       const e = buf.excursion[d]
@@ -372,9 +422,12 @@ export class NonlinearRenderer {
     const nd = this.cfg.drivers.length
     const coil = new Float32Array(nd)
     const magnet = new Float32Array(nd)
+    const dead = new Float32Array(2 * nd)
     for (let d = 0; d < nd; d++) {
       coil[d] = Math.max(engs[0].coilTemperature(d), this.stereoLast ? engs[1].coilTemperature(d) : 0)
       magnet[d] = Math.max(engs[0].magnetTemperature(d), this.stereoLast ? engs[1].magnetTemperature(d) : 0)
+      dead[2 * d] = engs[0].deathRise(d)
+      dead[2 * d + 1] = this.stereoLast ? engs[1].deathRise(d) : engs[0].deathRise(d)
     }
     const it = engs[0].stats.iterations + engs[1].stats.iterations
     const deg = engs[0].stats.degraded + engs[1].stats.degraded
@@ -387,6 +440,10 @@ export class NonlinearRenderer {
       chuff: this.mChuff.map((v) => v / Math.max(1, (this.mSamples - this.mIdle) * (this.stereoLast ? 2 : 1))),
       coil,
       magnet,
+      dead,
+      protect: this.mProt.slice(),
+      protectThermal: this.mProtTh.slice(),
+      protectExcursion: this.mProtX.slice(),
       iterations: this.mSamples > this.mIdle ? (it - this.mIt0) / ran : 0,
       degraded: this.mSamples > this.mIdle ? (deg - this.mDeg0) / ran : 0,
       failures: fail - this.mFail0,
@@ -397,6 +454,9 @@ export class NonlinearRenderer {
     this.mPr.fill(0)
     this.mPort.fill(0)
     this.mChuff.fill(0)
+    this.mProt.fill(1)
+    this.mProtTh.fill(1)
+    this.mProtX.fill(1)
     this.mSamples = 0
     this.mIdle = 0
     this.mIt0 = it

@@ -289,6 +289,13 @@ export type NonlinearMessage =
   | ({ readonly kind: 'motion' } & MotionBatch)
   | AheadStatus
 
+/** 비선형 경로 설정: 앰프 배율 [V/FS], 포트 바람 소리, 유닛 보호 */
+interface NonlinearOpts {
+  readonly kv: number
+  readonly chuff: boolean
+  readonly protection: boolean
+}
+
 /** 미리 계산 모드 재료 (nlAhead) */
 export interface NonlinearAhead {
   /** 재생기와 같은 음원 PCM (복사해서 작업 스레드로) */
@@ -314,7 +321,7 @@ class NonlinearPath {
     dest: AudioNode,
     data: NonlinearPathData,
     motionDelay: number,
-    opts: { kv: number; chuff: boolean },
+    opts: NonlinearOpts,
     onMessage: (m: NonlinearMessage) => void,
     ahead: NonlinearAhead | null = null,
   ) {
@@ -329,7 +336,7 @@ class NonlinearPath {
       channelCountMode: 'clamped-max',
       channelInterpretation: 'speakers',
       // 움직임 묶음 시각 = 엔진 입력 + FIR 앞 지연 + 리미터 앞보기 (들리는 시각)
-      processorOptions: { config: data.config, preDelay: data.preDelay + motionDelay, chuff: opts.chuff },
+      processorOptions: { config: { ...data.config, protection: opts.protection }, preDelay: data.preDelay + motionDelay, chuff: opts.chuff },
     })
     this.node.parameters.get('kv')?.setValueAtTime(opts.kv, ctx.currentTime)
     this.node.port.onmessage = (e: MessageEvent<NonlinearMessage>) => onMessage(e.data)
@@ -348,7 +355,7 @@ class NonlinearPath {
       this.worker = w
       const ch = new MessageChannel()
       this.node.port.postMessage({ aheadPort: ch.port2, aheadFade: Math.round(TRANSPORT_FADE_S * this.fs) }, [ch.port2])
-      const init: AheadCommand = { kind: 'init', config: data.config, port: ch.port1 }
+      const init: AheadCommand = { kind: 'init', config: { ...data.config, protection: opts.protection }, port: ch.port1 }
       w.postMessage(init, [ch.port1])
       const L = ahead.source.L.slice()
       const R = ahead.source.R ? ahead.source.R.slice() : null
@@ -366,7 +373,7 @@ class NonlinearPath {
   }
 
   /** 미리 계산: 재생기 이벤트 → 작업 스레드 (새 위치부터 계산) · 워크릿 (그 프레임부터 재생 / 내림) */
-  transport(e: TransportEvent, opts: { kv: number; chuff: boolean }): void {
+  transport(e: TransportEvent, opts: NonlinearOpts): void {
     const w = this.worker
     if (!w) return
     const fs = this.fs
@@ -380,6 +387,7 @@ class NonlinearPath {
         fade: Math.round(TRANSPORT_FADE_S * fs),
         kv: opts.kv,
         chuff: opts.chuff,
+        protection: opts.protection,
       }
       w.postMessage(cmd)
       this.node.port.postMessage({ aheadPlay: { gen, frame: Math.round(e.when * fs) } })
@@ -427,7 +435,7 @@ export class ListenGraph {
   private nonlinearReady: Promise<boolean> | null = null
   private nonlinear: NonlinearPath | null = null
   private nonlinearSeq = 0
-  private nonlinearOpts = { kv: 0, chuff: true }
+  private nonlinearOpts: NonlinearOpts = { kv: 0, chuff: true, protection: false }
   private onNonlinear: ((m: NonlinearMessage) => void) | null = null
   private onNonlinearMotion: ((b: MotionBatch) => void) | null = null
   /** 경로 합 → (곧장 | 리미터) → output. 곧장 = 이득 1 (비트 그대로) */
@@ -730,6 +738,20 @@ export class ListenGraph {
     this.nonlinearOpts = { ...this.nonlinearOpts, chuff: on }
     this.nonlinear?.node.port.postMessage({ chuff: on })
     this.nonlinear?.aheadCommand({ kind: 'chuff', on })
+  }
+
+  /** 유닛 보호 켬/끔 (새 비선형 경로도 이 값으로 시작) */
+  setNonlinearProtection(on: boolean): void {
+    if (on === this.nonlinearOpts.protection) return
+    this.nonlinearOpts = { ...this.nonlinearOpts, protection: on }
+    this.nonlinear?.node.port.postMessage({ protection: on })
+    this.nonlinear?.aheadCommand({ kind: 'protection', on })
+  }
+
+  /** 죽은 코일을 모두 새 유닛으로 (미리 계산이면 재생 위치 조금 뒤부터) */
+  nonlinearRepair(): void {
+    this.nonlinear?.node.port.postMessage({ repair: true })
+    this.nonlinear?.aheadCommand({ kind: 'repair' })
   }
 
   /** 비선형 경로가 미리 계산 모드인지 */

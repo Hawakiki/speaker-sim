@@ -4,7 +4,7 @@
  * 계산은 useDistortion (작업 스레드, 장면 변경 뒤 지연), 계산 중에는 이전 결과를 흐리게.
  */
 import { memo, useMemo, useState, type ReactNode } from 'react'
-import { COIL_TEMP_LIMIT, type DistortionResult, type ImdResult } from '../../scene/klippel'
+import type { DistortionResult, ImdResult } from '../../scene/klippel'
 import type { SpeakerScene } from '../../scene/types'
 import { formatHz } from '../../ui/format'
 import { EditorHelpTip } from '../help/EditorHelpTip'
@@ -69,7 +69,22 @@ const pct = (x: number) => (Number.isFinite(x) ? `${(100 * x).toFixed(x < 0.01 ?
 const dbOf = (x: number) => (x > 0 ? 20 * Math.log10(x) : NaN)
 const db1 = (x: number) => (Number.isFinite(x) ? `${x.toFixed(1)} dB` : '—')
 
-const LIMIT_TEXT = { excursion: '편심', thermal: '코일 열', port: '포트 바람' } as const
+const LIMIT_TEXT = { excursion: '편심', thermal: '코일 열', coilDeath: '코일 사망', port: '포트 바람' } as const
+
+/** 코일 사망 칸은 THD 대신 빈칸 (그래프 끊김) */
+const aliveDb = (L: DistortionResult['levels'][number], values: Float64Array) => Float64Array.from(values, (v, k) => (L.coilDeath[k] >= 0 ? NaN : dbOf(v)))
+
+/** 레벨별 코일 사망 칸 요약: "100 W: 2–5 kHz (트위터)" */
+function deathSummary(r: DistortionResult, scene: SpeakerScene): string[] {
+  return r.levels.flatMap((L) => {
+    const ks = Array.from(L.coilDeath.keys()).filter((k) => L.coilDeath[k] >= 0)
+    if (ks.length === 0) return []
+    const who = [...new Set(ks.map((k) => wayName(scene, r.drivers[L.coilDeath[k]].id)))].join(', ')
+    const lo = formatHz(r.tones[ks[0]])
+    const hi = formatHz(r.tones[ks[ks.length - 1]])
+    return [`${L.watts} W: ${lo === hi ? lo : `${lo}–${hi}`} Hz 중 ${ks.length}칸 (${who})`]
+  })
+}
 
 const DistortionCharts = memo(function DistortionCharts(p: {
   result: DistortionResult
@@ -92,7 +107,7 @@ const DistortionCharts = memo(function DistortionCharts(p: {
         key: `thd${i}`,
         label: `THD ${L.watts} W`,
         color: levelColor(i),
-        values: L.thd.map(dbOf),
+        values: aliveDb(L, L.thd),
         tone: i === li ? 'strong' : 'normal',
       })),
     [r, li],
@@ -100,11 +115,12 @@ const DistortionCharts = memo(function DistortionCharts(p: {
   const hdSeries: EdSeries[] = useMemo(() => {
     const L = r.levels[li]
     return [
-      { key: 'hd2', label: `2차 (${L.watts} W)`, color: slotColor(0), values: L.hd2.map(dbOf), endLabel: true },
-      { key: 'hd3', label: `3차 (${L.watts} W)`, color: slotColor(1), values: L.hd3.map(dbOf), endLabel: true },
-      { key: 'thd', label: `THD (${L.watts} W)`, color: TOTAL_COLOR, values: L.thd.map(dbOf), tone: 'strong', endLabel: true },
+      { key: 'hd2', label: `2차 (${L.watts} W)`, color: slotColor(0), values: aliveDb(L, L.hd2), endLabel: true },
+      { key: 'hd3', label: `3차 (${L.watts} W)`, color: slotColor(1), values: aliveDb(L, L.hd3), endLabel: true },
+      { key: 'thd', label: `THD (${L.watts} W)`, color: TOTAL_COLOR, values: aliveDb(L, L.thd), tone: 'strong', endLabel: true },
     ]
   }, [r, li])
+  const deaths = useMemo(() => deathSummary(r, p.scene), [r, p.scene])
   const compSeries: EdSeries[] = useMemo(
     () =>
       r.levels.map((L, i) => ({
@@ -200,7 +216,12 @@ const DistortionCharts = memo(function DistortionCharts(p: {
           <h3>THD</h3>
           <ul>
             {r.levels.map((L, i) => (
-              <Read key={L.watts} color={levelColor(i)} label={`${L.watts} W`} value={h !== null ? pct(L.thd[h]) : '—'} />
+              <Read
+                key={L.watts}
+                color={levelColor(i)}
+                label={`${L.watts} W`}
+                value={h === null ? '—' : L.coilDeath[h] >= 0 ? `코일 사망 (${wayName(p.scene, r.drivers[L.coilDeath[h]].id)})` : pct(L.thd[h])}
+              />
             ))}
           </ul>
         </div>
@@ -247,6 +268,17 @@ const DistortionCharts = memo(function DistortionCharts(p: {
               />
             )}
           </EditorHelpTip>
+          {deaths.length > 0 && (
+            <EditorHelpTip topic="distCoilDeath">
+              {(hp) => (
+                <p className="ed-hint ed-tool ed-dist-hot">
+                  코일 사망 (계속 틀면 탐 — THD 를 그리지 않음): {deaths.join(' · ')}
+                  {hp.button}
+                  {hp.panel}
+                </p>
+              )}
+            </EditorHelpTip>
+          )}
         </div>
         <div className="ed-chart-cell">
           <EditorHelpTip topic="distHarmonics">
@@ -399,6 +431,8 @@ function CoilTable({ result, scene }: { result: DistortionResult; scene: Speaker
             <th scope="col">드라이버</th>
             <th scope="col">정격 입력</th>
             <th scope="col">Xmax</th>
+            <th scope="col">정격 온도</th>
+            <th scope="col">사망 온도</th>
             {result.levels.map((L) => (
               <th scope="col" key={L.watts}>
                 코일 온도 {L.watts} W
@@ -414,11 +448,17 @@ function CoilTable({ result, scene }: { result: DistortionResult; scene: Speaker
                 {d.powerRating.toFixed(d.powerRating < 10 ? 1 : 0)} W{d.ratingDefault ? ' (크기로 어림)' : ''}
               </td>
               <td>{(d.xmax * 1000).toFixed(2)} mm</td>
+              <td>{d.coilRatedC.toFixed(0)} °C</td>
+              <td>
+                {d.coilFailC.toFixed(0)} °C{d.failDefault ? ' (어림)' : ''}
+              </td>
               {result.levels.map((L) => {
                 const t = L.coilTempC[k]
+                const dead = t >= d.coilFailC
+                const hot = t > d.coilRatedC
                 return (
-                  <td key={L.watts} className={t > COIL_TEMP_LIMIT ? 'ed-dist-hot' : undefined}>
-                    {t.toFixed(0)} °C{t > COIL_TEMP_LIMIT ? ' (한계 넘음)' : ''}
+                  <td key={L.watts} className={hot ? 'ed-dist-hot' : undefined}>
+                    {dead ? `코일 사망 (${d.coilFailC.toFixed(0)} °C 에 닿음)` : `${t.toFixed(0)} °C${hot ? ' (정격 넘음)' : ''}`}
                   </td>
                 )
               })}

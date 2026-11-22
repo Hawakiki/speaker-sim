@@ -9,7 +9,7 @@
  * 전환 규칙 (ListenWindow): 실시간 부하가 AHEAD_SWITCH_LOAD 를 넘으면 미리 계산으로 (비선형을 끌 때까지 유지).
  *   재생·탐색·반복 구간 바꿈 = 재생기 시작 이벤트 → 그 위치부터 새로 계산 (신호 상태 0, 코일 온도는 이어 받음).
  *   시작을 lead 초 늦춰 (모든 경로 같이 — A/B 시간 정렬 그대로) 첫 덩어리를 계산할 틈을 둔다.
- *   음량 (k_v)·바람 소리 바꿈: 재생 위치 + AHEAD_CHANGE_MARGIN_S 뒤의 덩어리 경계부터 저장해 둔 상태로 되돌려 다시 계산
+ *   음량 (k_v)·바람 소리·보호 바꿈·수리: 재생 위치 + AHEAD_CHANGE_MARGIN_S 뒤의 덩어리 경계부터 저장해 둔 상태로 되돌려 다시 계산
  *     → 그만큼 늦게 들린다 (그 앞은 이미 계산한 소리).
  *   멈춤: 그 시각부터 TRANSPORT_FADE_S 동안 내림 (컨볼버 꼬리는 자연히 사라짐).
  */
@@ -56,6 +56,8 @@ export interface AheadStart {
   readonly fade: number
   readonly kv: number
   readonly chuff: boolean
+  /** 유닛 보호 (없으면 그대로) */
+  readonly protection?: boolean
 }
 
 /** 계산한 덩어리 (작업 스레드 → 워크릿). data[(g·2 + ch)·stride + i], i < n */
@@ -142,6 +144,7 @@ export class AheadRenderer {
     this.ren.setKv(s.kv)
     // 첫 블록에서 옛 k_v 에서 따라오지 않게 (입력도 0 에서 올라오지만 출력 ÷ k_v 가 튀지 않게)
     this.ren.loadState({ ...this.ren.saveState(), scalars: [s.kv, s.kv, 0, this.src?.R ? 1 : 0, s.chuff ? 1 : 0] })
+    if (s.protection !== undefined) this.ren.setProtection(s.protection)
     this.done = this.src === null
   }
 
@@ -393,6 +396,8 @@ export type AheadCommand =
   | { readonly kind: 'stop' }
   | { readonly kind: 'kv'; readonly kv: number }
   | { readonly kind: 'chuff'; readonly on: boolean }
+  | { readonly kind: 'repair' }
+  | { readonly kind: 'protection'; readonly on: boolean }
 
 /** 작업 스레드 상태 (nlAhead.worker → 메인, 계산하는 동안 ≈ 0.1 s 마다) */
 export interface AheadStatus {

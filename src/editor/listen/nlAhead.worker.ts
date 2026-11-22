@@ -69,12 +69,16 @@ ctx.onmessage = (e) => {
       ar?.stop()
       break
     case 'kv':
-    case 'chuff': {
+    case 'chuff':
+    case 'repair':
+    case 'protection': {
       if (!ar) break
       const from = ar.played + Math.round(AHEAD_CHANGE_MARGIN_S * ar.fs)
       ar.change(from, (r) => {
         if (m.kind === 'kv') r.setKv(m.kv)
-        else r.chuff = m.on
+        else if (m.kind === 'chuff') r.chuff = m.on
+        else if (m.kind === 'repair') r.repair()
+        else r.setProtection(m.on)
       })
       schedule()
       break

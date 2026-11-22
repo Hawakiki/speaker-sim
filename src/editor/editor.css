@@ -1749,6 +1749,59 @@
   line-height: 16px;
 }
 
+/* 코일 사망 알림: 왼쪽 띠는 오류 색 + 굵은 글자 (색만이 아님), 수리 버튼은 바로 아래 */
+.ed-listen-death .ed-listen-warn {
+  margin: 4px 0;
+  padding: 2px 6px 2px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  box-shadow: inset 4px 0 0 var(--ed-error);
+}
+
+/* 코일 온도 막대: 정격 선 (점선) · 사망 선 (굵은 실선) — 숫자는 옆 글자 */
+.ed-coil-bar {
+  position: relative;
+  display: inline-block;
+  width: 90px;
+  height: 10px;
+  margin-left: 4px;
+  border: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.ed-coil-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ed-cat-1);
+  opacity: 0.5;
+}
+
+.ed-coil-bar.st-hot .ed-coil-fill {
+  background: var(--status-warning);
+  opacity: 0.8;
+}
+
+.ed-coil-bar.st-dead .ed-coil-fill {
+  background: var(--ed-error);
+  opacity: 0.8;
+}
+
+.ed-coil-mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 0;
+}
+
+.ed-coil-mark.rated {
+  border-left: 1px dashed var(--status-warning);
+}
+
+.ed-coil-mark.fail {
+  border-left: 2px solid var(--ed-error);
+}
+
 /* ---- 움직임 · 사인 톤 (src/editor/motion) ---- */
 .ed-motion-xmax {
   display: inline-block;

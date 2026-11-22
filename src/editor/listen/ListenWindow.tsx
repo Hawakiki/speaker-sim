@@ -24,6 +24,7 @@ import { P_REF } from '../../sim/air'
 import type { SpeakerScene } from '../../scene/types'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
+import { setBurntUnits } from '../motion/burnt'
 import { MotionPanel } from '../motion/MotionPanel'
 import { CheckField, NumberField } from '../panels/fields'
 import { DB } from '../panels/units'
@@ -46,8 +47,24 @@ import {
 } from './levels'
 import { formatTime, type LoopRange } from './player'
 import { useListenIr, usePsd } from './useListenIr'
-import { COIL_TEMP_LIMIT, COPPER_MELT_C, type NonlinearSet } from './nlCompute'
-import { coilRows, engineMeterValues, maxFrame, nonlinearPathData, reduceFrames, rememberTemps, type TempMemory } from './nlMeters'
+import { AMBIENT_C, coilCelsius, NEAR_MELT_C } from '../../sim/nonlinear/failure'
+import type { NonlinearSet } from './nlCompute'
+import {
+  coilRows,
+  deadArray,
+  engineMeterValues,
+  EVENT_LOG_LIMIT,
+  maxFrame,
+  newDeaths,
+  nonlinearPathData,
+  reduceFrames,
+  rememberDead,
+  rememberTemps,
+  type CoilEvent,
+  type CoilRow,
+  type DeadMemory,
+  type TempMemory,
+} from './nlMeters'
 import type { NlMeterFrame } from './nlRenderer'
 import { useNonlinear } from './useNonlinear'
 import { AHEAD_SWITCH_LOAD, aheadLead } from './nlAhead'
@@ -165,6 +182,16 @@ export function ListenWindow(p: Props) {
   const nl = useNonlinear(p.scene, p.space, cur, nlOn)
   const nlSet = nlOn ? nl.last : null
   const temps = useRef<TempMemory>(new Map())
+  // 코일 사망: 설계를 바꿔도 이어 받는 사망 기억 · 사건 기록 · 앞 계기 묶음 (새 사망 찾기) · 유닛 보호
+  const deadMem = useRef<DeadMemory>(new Map())
+  const lastNlFrame = useRef<NlMeterFrame | null>(null)
+  const eventSeq = useRef(0)
+  const [events, setEvents] = useState<readonly CoilEvent[]>([])
+  const [protectOn, setProtectOn] = useState(false)
+  const addEvents = useCallback((list: readonly Omit<CoilEvent, 'seq'>[]) => {
+    if (list.length === 0) return
+    setEvents((prev) => [...list.map((e) => ({ ...e, seq: ++eventSeq.current })), ...prev].slice(0, EVENT_LOG_LIMIT))
+  }, [])
 
   // ---- IR 를 그래프에 (바뀐 것만, 쉬는 컨볼버로 교차 페이드) ----
   useEffect(() => {
@@ -197,7 +224,7 @@ export function ListenWindow(p: Props) {
           }
         : null
     player.setLead(ahead ? aheadLead(aheadLoad.current) : 0)
-    void audio.graph.setNonlinear(nonlinearPathData(nlSet, temps.current), ahead).then((ok) => {
+    void audio.graph.setNonlinear(nonlinearPathData(nlSet, temps.current, deadMem.current), ahead).then((ok) => {
       if (!alive) return
       setNlRunning(ok)
       setNlFailed(!ok)
@@ -220,7 +247,27 @@ export function ListenWindow(p: Props) {
       setNlFailed(false)
       setNlAhead(false)
       audio?.player.setLead(0)
+      // 끄면 새 유닛들로 (다시 켜면 처음부터) — 사건 기록도 지움
+      deadMem.current = new Map()
+      lastNlFrame.current = null
+      setEvents([])
     }
+  }
+  useEffect(() => {
+    audio?.graph.setNonlinearProtection(protectOn)
+  }, [audio, protectOn])
+  /** 수리: 죽은 코일을 새 유닛으로 (온도 기억도 0) */
+  const repair = () => {
+    if (!audio || !nlSet) return
+    audio.graph.nonlinearRepair()
+    const fixed = coilRows(nlSet, lastNlFrame.current).filter((r) => r.state === 'dead')
+    const t = new Map(temps.current)
+    for (const d of nlSet.drivers) if (fixed.some((r) => r.id === d.id)) for (const id of d.ids) t.set(id, [0, 0])
+    temps.current = t
+    deadMem.current = new Map()
+    const at = Date.now()
+    const position = audio.player.loaded ? audio.player.position() : null
+    addEvents(fixed.map((r) => ({ at, position, label: r.label, side: sideOf(r), celsius: AMBIENT_C, cause: 'repair' as const })))
   }
   useEffect(() => {
     if (audio && snapshot) audio.graph.setIr('snapshot', setIr(snapshot.set))
@@ -288,6 +335,9 @@ export function ListenWindow(p: Props) {
     nlFrames.current = []
     nlLoad.current = { busy: 0, audio: 0 }
     nlAheadView.current = null
+    // 새 엔진 (설계 바꿈): 앞 묶음은 옛 드라이버 순서 → 버리고, 이어 받은 사망 기억을 앞 상태로
+    lastNlFrame.current = null
+    const startDead = deadArray(nlSet, deadMem.current)
     let realtimeMs = 0
     audio.graph.setNonlinearListener((m) => {
       if (m.kind === 'ahead') {
@@ -320,6 +370,15 @@ export function ListenWindow(p: Props) {
       l.audio = 0.95 * l.audio + 0.05 * m.audioMs
       // 설계를 바꿔도 코일 온도를 이어 받게 드라이버 id 로 기억 (묶은 웨이마다)
       temps.current = rememberTemps(temps.current, nlSet, m.frame)
+      // 코일 사망: 새로 죽은 (드라이버, 채널) → 사건 기록, 기억 (설계를 바꿔도 탄 코일은 그대로)
+      const born = newDeaths(nlSet, lastNlFrame.current?.dead ?? startDead, m.frame)
+      if (born.length > 0) {
+        const at = Date.now()
+        const position = audio.player.loaded ? audio.player.position() : null
+        addEvents(born.map((b) => ({ at, position, label: nlSet.drivers[b.index].label, side: b.side, celsius: coilCelsius(b.rise), cause: 'thermal' as const })))
+      }
+      deadMem.current = rememberDead(deadMem.current, nlSet, m.frame)
+      lastNlFrame.current = m.frame
     })
     const t = window.setInterval(() => {
       const l = nlLoad.current
@@ -336,7 +395,18 @@ export function ListenWindow(p: Props) {
       window.clearInterval(t)
       audio.graph.setNonlinearListener(null)
     }
-  }, [audio, nlSet, nlRunning])
+  }, [audio, nlSet, nlRunning, addEvents])
+  // 3D 뷰의 탄 진동판 (motion/burnt): 죽은 웨이 id (묶은 웨이 모두). 비선형을 끄거나 창을 닫으면 지움
+  const burntKey =
+    nlRunning && nlSet && nlView.set === nlSet
+      ? coilRows(nlSet, nlView.hold)
+          .flatMap((r, i) => (r.state === 'dead' ? nlSet.drivers[i].ids : []))
+          .join('|')
+      : ''
+  useEffect(() => {
+    setBurntUnits(burntKey ? burntKey.split('|') : [])
+  }, [burntKey])
+  useEffect(() => () => setBurntUnits([]), [])
   // 엔진 값을 보여 줄 때: 비선형이 돌고 지금 설계를 듣는 중 (같은 전압 기준)
   const engineMeters = nlRunning && sel === 'current' && nlView.set === nlSet && nlSet !== null
 
@@ -757,6 +827,10 @@ export function ListenWindow(p: Props) {
             selected={sel}
             chuff={chuffOn}
             onChuff={setChuffOn}
+            protect={protectOn}
+            onProtect={setProtectOn}
+            events={events}
+            onRepair={repair}
           />
         )}
       </section>
@@ -801,7 +875,7 @@ export function ListenWindow(p: Props) {
                   : null
               }
             />
-            {engineMeters && nlSet && <CoilMeters set={nlSet} hold={nlView.hold} max={nlView.max} />}
+            {engineMeters && nlSet && <CoilMeters set={nlSet} hold={nlView.hold} max={nlView.max} protect={protectOn} />}
           </>
         ) : null}
       </section>
@@ -1096,9 +1170,15 @@ function NonlinearStatus(p: {
   selected: PathId
   chuff: boolean
   onChuff: (v: boolean) => void
+  protect: boolean
+  onProtect: (v: boolean) => void
+  events: readonly CoilEvent[]
+  onRepair: () => void
 }) {
   const s = p.set
   const st = p.state
+  // 사망 알림: 계기 값이 이 설계 것일 때만
+  const dead = s && p.view.set === s ? coilRows(s, p.view.hold).filter((r) => r.state === 'dead') : []
   const status = p.failed
     ? '비선형 소리를 켤 수 없습니다 (이 브라우저가 오디오 워크릿을 지원하지 않음). 선형 소리를 그대로 들려줍니다.'
     : st.error
@@ -1134,6 +1214,29 @@ function NonlinearStatus(p: {
         )}
       </Help>
       {outside && <CheckField label="포트 바람 소리" help="listenChuff" checked={p.chuff} onChange={p.onChuff} />}
+      <CheckField label="유닛 보호 (액티브 스피커 보호 DSP)" help="listenProtection" checked={p.protect} onChange={p.onProtect} />
+      {dead.length > 0 && (
+        <div className="ed-listen-death">
+          {dead.map((r) => (
+            <p key={r.id} className="ed-listen-warn" role="alert">
+              {r.label} 코일 사망{sideText(r)} ({r.deathC?.toFixed(0)} °C) — 소리가 끊겼습니다.
+              {(r.deathC ?? 0) >= NEAR_MELT_C ? ' 구리 녹는점 근처까지 버텼습니다 (실제라면 코일이 흘러내렸을 겁니다).' : ''}
+            </p>
+          ))}
+          <EditorHelpTip topic="listenRepair">
+            {(h) => (
+              <span className="ed-tool">
+                <button type="button" onClick={p.onRepair}>
+                  수리 (새 유닛으로 교체)
+                </button>
+                {h.button}
+                {h.panel}
+              </span>
+            )}
+          </EditorHelpTip>
+        </div>
+      )}
+      {p.events.length > 0 && <EventLog events={p.events} />}
       <Help topic="listenNonlinearAb">
         {(h) => (
           <p className="ed-hint">
@@ -1188,41 +1291,131 @@ function NonlinearStatus(p: {
   )
 }
 
-/** 코일 온도 계기 (드라이버마다): 지금 ΔT·°C, 최대 기록, 출력 눌림 dB, 한계 대비 */
-function CoilMeters(p: { set: NonlinearSet; hold: NlMeterFrame | null; max: NlMeterFrame | null }) {
+/** 죽은 채널 표시: 스테레오에서 한쪽만이면 " (왼쪽)" */
+function sideText(r: CoilRow): string {
+  const s = sideOf(r)
+  return s === 'left' ? ' (왼쪽)' : s === 'right' ? ' (오른쪽)' : ''
+}
+
+function sideOf(r: CoilRow): CoilEvent['side'] {
+  return r.deadSides.left && !r.deadSides.right ? 'left' : r.deadSides.right && !r.deadSides.left ? 'right' : 'both'
+}
+
+const SIDE_TEXT: Readonly<Record<CoilEvent['side'], string>> = { left: '왼쪽', right: '오른쪽', both: '양쪽' }
+
+/** 보호 줄임 [dB] 과 까닭 (자기 열·자기 편심·다른 유닛 — 패시브는 상자 전체를 줄임) */
+function protectText(f: NlMeterFrame, i: number): string {
+  const g = f.protect[i] ?? 1
+  if (!(g < 0.999)) return '줄임 없음'
+  const own = Math.min(f.protectThermal[i] ?? 1, f.protectExcursion[i] ?? 1)
+  const why = own > g + 1e-3 ? '다른 유닛' : (f.protectThermal[i] ?? 1) <= (f.protectExcursion[i] ?? 1) ? '열' : '편심'
+  return `${g > 1e-4 ? (20 * Math.log10(g)).toFixed(1) : '−80'} dB (${why})`
+}
+
+/**
+ * 코일 온도 막대: 0 °C (주위) ~ 사망 온도 × 1.1, 정격·사망 선. 숫자는 옆 칸에 (읽기 프로그램은 표 글자로).
+ */
+function CoilBar(p: { row: CoilRow }) {
+  const r = p.row
+  const top = 1.1 * r.failC
+  const at = (c: number) => `${Math.max(0, Math.min(100, (100 * (c - AMBIENT_C)) / (top - AMBIENT_C)))}%`
+  return (
+    <span className={`ed-coil-bar st-${r.state}`} aria-hidden="true">
+      <span className="ed-coil-fill" style={{ width: at(r.state === 'dead' ? (r.deathC ?? r.celsius) : r.celsius) }} />
+      <span className="ed-coil-mark rated" style={{ left: at(r.ratedC) }} title={`정격 ${r.ratedC.toFixed(0)} °C`} />
+      <span className="ed-coil-mark fail" style={{ left: at(r.failC) }} title={`사망 ${r.failC.toFixed(0)} °C`} />
+    </span>
+  )
+}
+
+const STATE_TEXT: Readonly<Record<CoilRow['state'], string>> = { ok: '✓ 정상', hot: '! 과열 — 타는 냄새', dead: '✕ 사망' }
+
+/** 코일 온도 계기 (드라이버마다): 지금 °C (정격·사망 선 막대), 최대 기록, 출력 눌림 dB, 상태, (보호를 켰으면) 보호 줄임 */
+function CoilMeters(p: { set: NonlinearSet; hold: NlMeterFrame | null; max: NlMeterFrame | null; protect: boolean }) {
   const now = coilRows(p.set, p.hold)
   const mx = coilRows(p.set, p.max)
   return (
     <div className="ed-table-wrap">
       <table className="ed-listen-meters">
-        <caption className="ed-visually-hidden">코일 온도: 지금 값, 최대 기록, 출력 눌림, 한계 대비 상태</caption>
+        <caption className="ed-visually-hidden">코일 온도: 지금 값, 정격·사망 온도, 최대 기록, 출력 눌림, 상태{p.protect ? ', 보호 줄임' : ''}</caption>
         <thead>
           <tr>
             <th scope="col">코일</th>
             <th scope="col">지금</th>
+            <th scope="col">정격 · 사망</th>
             <th scope="col">최대 기록</th>
             <th scope="col">출력 눌림</th>
-            <th scope="col">상태</th>
+            <th scope="col">
+              <Help topic="listenCoilDeath">{(h) => <>상태{h}</>}</Help>
+            </th>
+            {p.protect && (
+              <th scope="col">
+                <Help topic="listenProtectionMeter">{(h) => <>보호{h}</>}</Help>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
           {now.map((r, i) => {
-            const lv = p.max ? meterLevel(mx[i].celsius / COIL_TEMP_LIMIT) : null
+            const st = p.hold ? r.state : null
+            const lv = st === 'dead' ? 'over' : st === 'hot' ? 'warn' : p.max && mx[i].state === 'hot' ? 'warn' : st ? 'ok' : null
             return (
               <tr key={r.id} className={lv ? `lv-${lv}` : undefined}>
                 <th scope="row">
                   <Help topic="listenMeterCoil">{(h) => <>{r.label} 코일 온도{h}</>}</Help>
                 </th>
-                <td>{p.hold ? `${r.celsius.toFixed(0)} °C (+${r.dT.toFixed(0)} K)` : '—'}</td>
-                <td>{p.max ? `${mx[i].celsius.toFixed(0)} °C` : '—'}</td>
-                <td>{p.hold ? `${r.db.toFixed(1)} dB` : '—'}</td>
                 <td>
-                  {lv ? `${LEVEL_TEXT[lv]} (${COIL_TEMP_LIMIT} °C 기준)` : '—'}
-                  {p.max && mx[i].celsius > COPPER_MELT_C ? ' · 구리 녹는점을 넘음 (실제라면 이미 탔습니다)' : ''}
+                  {p.hold ? `${r.celsius.toFixed(0)} °C (+${r.dT.toFixed(0)} K)` : '—'} <CoilBar row={r} />
                 </td>
+                <td>
+                  {r.ratedC.toFixed(0)} · {r.failC.toFixed(0)} °C{r.failDefault ? ' (어림)' : ''}
+                </td>
+                <td>{p.max ? `${mx[i].celsius.toFixed(0)} °C` : '—'}</td>
+                <td>{p.hold && st !== 'dead' ? `${r.db.toFixed(1)} dB` : '—'}</td>
+                <td>
+                  {st ? `${STATE_TEXT[st]}${st === 'dead' ? `${sideText(r)} ${r.deathC?.toFixed(0)} °C` : ''}` : '—'}
+                  {st === 'hot' && r.celsius >= NEAR_MELT_C ? ' · 구리 녹는점 근처입니다' : ''}
+                </td>
+                {p.protect && <td>{p.hold ? protectText(p.hold, i) : '—'}</td>}
               </tr>
             )
           })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** 사건 기록 (최근 것이 위) */
+function EventLog(p: { events: readonly CoilEvent[] }) {
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString('ko-KR', { hour12: false })
+  return (
+    <div className="ed-table-wrap">
+      <table className="ed-listen-meters">
+        <caption>
+          <Help topic="listenEventLog">{(h) => <>사건 기록{h}</>}</Help>
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">시각</th>
+            <th scope="col">재생 위치</th>
+            <th scope="col">유닛</th>
+            <th scope="col">온도</th>
+            <th scope="col">원인</th>
+          </tr>
+        </thead>
+        <tbody>
+          {p.events.map((e) => (
+            <tr key={e.seq} className={e.cause === 'thermal' ? 'lv-over' : undefined}>
+              <td>{clock(e.at)}</td>
+              <td>{e.position !== null ? formatTime(e.position) : '—'}</td>
+              <td>
+                {e.label} ({SIDE_TEXT[e.side]})
+              </td>
+              <td>{e.celsius.toFixed(0)} °C</td>
+              <td>{e.cause === 'thermal' ? '코일 사망: 과열 (접착·절연 파괴)' : '수리: 새 유닛으로 교체'}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

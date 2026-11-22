@@ -16,7 +16,9 @@
  *   δ = |x| − xmech,  F_w = sign(x)·K_w·δ²/(2δ_s) (δ < δ_s),  K_w·(δ − δ_s/2) (δ ≥ δ_s)
  *   K_w = WALL_STIFFNESS × Kms₀, δ_s = WALL_RAMP × xmech. 벽 강성 100 Kms₀ → 벽에서 공진이 10 배 위 (Fs·√100).
  * 기본 xmech = 2·Xmax (보통 드라이버의 서스펜션 한계가 선형 범위의 1.5–2.5 배).
+ * 코일 정격·사망 온도: failure.ts.
  */
+import { AMBIENT_C, coilRatedC, defaultCoilFailC } from './failure'
 
 /** Klippel Xmax 정의: Xmax 에서 Bl/Bl₀ */
 export const KLIPPEL_BL_AT_XMAX = 0.82
@@ -172,9 +174,6 @@ export const MAGNET_TAU_RATIO = 150
  * 압축 드라이버는 진동판에 비해 코일이 커서 (코일 지름 = 진동판 지름) × 6.
  */
 export const POWER_RATING_ESTIMATE = { watts: 60, sd: 0.0132, exponent: 0.9, compressionFactor: 6 } as const
-/** 코일 온도 한계 [°C] (정보 표시: 접착제·피복이 상하기 시작하는 흔한 값) */
-export const COIL_TEMP_LIMIT = 200
-
 /** 정격 입력 추정 [W] */
 export function estimatePowerRating(Sd: number, compression = false): number {
   const E = POWER_RATING_ESTIMATE
@@ -202,6 +201,7 @@ export interface NonlinearInput {
   readonly xmech?: number
   readonly powerRating?: number
   readonly thermal?: ThermalParams
+  readonly coilFailC?: number
 }
 
 /** 해석이 끝난 드라이버 큰 신호 파라미터 */
@@ -215,6 +215,10 @@ export interface DriverNonlinearity {
   readonly le: Curve
   readonly powerRating: number
   readonly thermal: ThermalParams
+  /** 정격 온도 [°C] (과열 경고 문턱 — failure.ts) */
+  readonly coilRatedC: number
+  /** 코일 사망 온도 [°C] (failure.ts) */
+  readonly coilFailC: number
   /** 어느 값이 기본값인지 (화면 표시용) */
   readonly defaults: {
     readonly bl: boolean
@@ -223,6 +227,7 @@ export interface DriverNonlinearity {
     readonly xmech: boolean
     readonly powerRating: boolean
     readonly thermal: boolean
+    readonly coilFail: boolean
   }
 }
 
@@ -256,6 +261,9 @@ export function resolveNonlinearity(
   const curve = (c: readonly number[] | undefined, fallback: () => Curve, floor: number) =>
     xmax === 0 ? Curve.unit() : c && c.length > 0 ? new Curve(c, 0, uLim, floor) : fallback()
   const powerRating = spec?.powerRating !== undefined && spec.powerRating > 0 ? spec.powerRating : estimatePowerRating(ts.Sd, opts.compression)
+  const thermal = spec?.thermal ?? defaultThermal(powerRating, ts.Sd)
+  const coilRated = coilRatedC(powerRating, thermal)
+  const failGiven = spec?.coilFailC !== undefined && spec.coilFailC > AMBIENT_C
   return {
     xmax,
     xmech: xmax === 0 ? Infinity : xmech,
@@ -263,7 +271,9 @@ export function resolveNonlinearity(
     kms: curve(spec?.kms, () => new Curve([1, 0, 1 / KLIPPEL_CMS_AT_XMAX - 1], 0, uLim, 0.1), 0.1),
     le: curve(spec?.le, () => new Curve(DEFAULT_LE_CURVE, 0, uLim, 0.05), 0.05),
     powerRating,
-    thermal: spec?.thermal ?? defaultThermal(powerRating, ts.Sd),
+    thermal,
+    coilRatedC: coilRated,
+    coilFailC: failGiven ? spec.coilFailC! : defaultCoilFailC(coilRated),
     defaults: {
       bl: !spec?.bl?.length,
       kms: !spec?.kms?.length,
@@ -271,6 +281,7 @@ export function resolveNonlinearity(
       xmech: !(spec?.xmech !== undefined && spec.xmech > 0),
       powerRating: !(spec?.powerRating !== undefined && spec.powerRating > 0),
       thermal: !spec?.thermal,
+      coilFail: !failGiven,
     },
   }
 }

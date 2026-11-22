@@ -373,6 +373,11 @@ export interface NonlinearSpec {
     readonly rthMag: number
     readonly cthMag: number
   }
+  /**
+   * 코일 사망 온도 [°C] (절대 온도 — 접착 이음·절연이 무너져 코일이 끊기는 온도, sim/nonlinear/failure.ts).
+   * 없으면 정격 온도 + 여유로 추정. 유닛 설계는 보빈·접착 등급과 선재 녹는점으로 채운다 (design/parts).
+   */
+  readonly coilFailC?: number
 }
 
 /** 압축 드라이버의 앞부분 */

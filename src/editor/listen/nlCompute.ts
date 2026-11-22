@@ -23,7 +23,6 @@ import { solveScene, type FieldOptions, type SceneSolution } from '../../scene/p
 import { createSceneEngine, sceneCorrection, type SceneEngine } from '../../scene/timeDomain'
 import type { SpeakerScene } from '../../scene/types'
 import { STANDARD_AIR } from '../../sim/air'
-import { COIL_TEMP_LIMIT } from '../../sim/nonlinear/curves'
 import type { EngineBlueprint, Spectrum } from '../../sim/nonlinear/engine'
 import { motionSpectra, type MotionElement } from '../motion/transfer'
 import { listenSpace, type ListenMode } from './compute'
@@ -38,15 +37,13 @@ export const NL_FIR_MAX_N = 1 << 16
 export const NL_BLOCK_BUDGET = 8
 export const NL_DEGRADED_ITERATIONS = 3
 /**
- * 코일 눌림 표 ΔT [K] 격자: 0–300 K 는 20 K 간격, 그 위는 성기게 2000 K 까지 (크로스오버 없는 트위터에 수백 W 를 넣으면
- * 모델 안의 코일은 몇 초 만에 구리 녹는점도 넘는다 — 실제라면 이미 탔다는 표시를 하려고 범위를 넓게).
+ * 코일 눌림 표 ΔT [K] 격자: 0–300 K 는 20 K 간격, 그 위는 성기게 2000 K 까지 (코일은 사망 온도에서 끊기지만
+ * 사망 온도를 구리 녹는점 근처로 적은 유닛도 표 안에 들게 넓게).
  */
 export const COMPRESSION_TEMPS: readonly number[] = [
   ...Array.from({ length: 16 }, (_, i) => i * 20),
   400, 600, 800, 1000, 1500, 2000,
 ]
-/** 구리 녹는점 [°C] (화면 표시: 그 위면 "실제라면 녹았음") */
-export const COPPER_MELT_C = 1085
 
 export interface NonlinearRequest {
   readonly kind: 'nonlinear'
@@ -77,6 +74,10 @@ export interface NlDriver {
   readonly Xmax: number
   readonly xmech: number
   readonly powerRating: number
+  /** 정격 온도 (과열 경고) · 사망 온도 [°C] (sim/nonlinear/failure), 사망 온도가 기본 추정값인지 */
+  readonly coilRatedC: number
+  readonly coilFailC: number
+  readonly failDefault: boolean
   /** ΔT [K] → 출력 변화 [dB] (COMPRESSION_TEMPS 격자) */
   readonly compressionDb: Float64Array
 }
@@ -458,6 +459,9 @@ export function computeNonlinear(req: NonlinearRequest, onProgress?: (fraction: 
       Xmax: d.Xmax,
       xmech: d.nl.xmech,
       powerRating: d.nl.powerRating,
+      coilRatedC: d.nl.coilRatedC,
+      coilFailC: d.nl.coilFailC,
+      failDefault: d.nl.defaults.coilFail,
       compressionDb: comp[i],
     }))
     const ports: NlPort[] = se.ports.map((p) => {
@@ -472,6 +476,8 @@ export function computeNonlinear(req: NonlinearRequest, onProgress?: (fraction: 
     })
     const motion = motionSources(scene, se, taps)
     onProgress?.(1)
+    // 보호가 줄일 입력 → 드라이버 연결은 여기서 (워크릿이 켤 때 선형 응답을 다시 풀지 않게 blueprint 에 담김)
+    se.engine.computeFeed()
     const blueprint = se.engine.blueprint()
     const set: NonlinearSet = {
       fs,
@@ -520,7 +526,3 @@ export function compressionAt(table: Float64Array, dT: number): number {
   const t = Math.min(1, (x - T[i]) / (T[i + 1] - T[i]))
   return table[i] * (1 - t) + table[i + 1] * t
 }
-
-/** 코일 온도 [°C] (주위 20 °C 기준) · 한계 */
-export const coilCelsius = (dT: number): number => 20 + dT
-export { COIL_TEMP_LIMIT }
