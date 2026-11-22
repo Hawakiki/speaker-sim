@@ -99,7 +99,12 @@ function summary(scene: SpeakerScene, out: string[]) {
   out.push(`문제: ${issues.length ? issues.join(' / ') : '없음'}`)
   // 에디터 정보줄의 "유령 가지" 와 같은 판정 (드라이버 없이 앰프·gnd 에 걸린 소자 묶음)
   for (const g of orphanGroups(scene)) out.push(`유령 가지: ${orphanMessage(scene, g)}`)
-  out.push('현실성: ' + sceneRealism(scene).items.map((it) => `${it.label} ${it.report.grade}`).join(' · '))
+  const real = sceneRealism(scene).items
+  out.push('현실성: ' + real.map((it) => `${it.label} ${it.report.grade}`).join(' · '))
+  // 정보 (info) 아닌 판정만 이유와 함께 (무엇 때문에 의심·비현실적인지)
+  for (const it of real)
+    for (const f of it.report.findings)
+      if (f.severity !== 'info') out.push(`  ${it.label} [${f.severity}] ${f.id}: ${f.message} (${f.detail})`)
 }
 
 function cards(scene: SpeakerScene, out: string[]) {

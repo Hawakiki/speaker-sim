@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HIDDEN_WOOFER_COAX, TWO_WAY_DESIGN, TWO_WAY_SEALED } from '../../scene/examples'
+import { BERYLLIUM_THREE_WAY, HIDDEN_WOOFER_COAX, TWO_WAY_DESIGN, TWO_WAY_SEALED } from '../../scene/examples'
 import { dspChainResponse } from '../../scene/dsp'
 import { geometryIssues } from '../../scene/geometry'
 import { simulateScene } from '../../scene/physics'
@@ -10,7 +10,7 @@ import { DEFAULT_ROUND_PORT } from '../model'
 import { addConnector, invertPolarity, moveConnector, resizeEnclosure } from '../ops'
 import { applyCard, wayCards, type CardSettings } from '../wayCards'
 import { responseFreqs } from './compute'
-import { buriedText, crossoverView, crossText, XO_BURIED_DB, XO_MIN_CROSS_DB } from './crossoverView'
+import { buriedText, crossoverView, crossText, facingCutoffs, XO_BURIED_DB, XO_MIN_CROSS_DB } from './crossoverView'
 import { assignSlots, colorIds, slotColor } from './series'
 
 const view = (s: SpeakerScene) => {
@@ -154,6 +154,25 @@ describe('크로스오버 그래프 데이터', () => {
     expect(meet).toBeLessThan(XO_MIN_CROSS_DB)
     expect(v.crosses.map((c) => [c.lower, c.upper])).toEqual([[w.key, m.key]])
     for (const c of v.crosses) expect(Math.min(...c.levelsDb)).toBeGreaterThanOrEqual(XO_MIN_CROSS_DB)
+  })
+
+  it('설계 차단 비교는 교차에 맞댄 끝만: 좁은 대역통과 미드의 먼 끝은 섞지 않음', () => {
+    expect(facingCutoffs([870], [870, 3000])).toEqual([870, 870])
+    expect(facingCutoffs([870, 3000], [3000])).toEqual([3000, 3000])
+    expect(facingCutoffs([], [500])).toEqual([500])
+    // 3웨이 템플릿 미드를 600 Hz–2 kHz (1.7 옥타브) 로 좁히고 트위터를 2 kHz 로: 두 교차 모두 맞댄 설계와 가깝다
+    let s = BERYLLIUM_THREE_WAY
+    const byLabel = (l: string) => {
+      const c = wayCards(s).find((x) => x.label === l)
+      if (!c) throw new Error(l)
+      return c
+    }
+    s = applyCard(s, byLabel('미드레인지'), { ...byLabel('미드레인지').settings, fc: 600, fcHigh: 2000 })
+    s = applyCard(s, byLabel('트위터'), { ...byLabel('트위터').settings, fc: 2000 })
+    const { v } = view(s)
+    expect(v.crosses).toHaveLength(2)
+    // 예전 (양쪽 카드 차단 전부): 600 Hz 교차에 미드 윗끝 2 kHz, 2 kHz 교차에 미드 아랫끝 600 Hz 가 "다름" 으로 섞였다
+    for (const c of v.crosses) expect(c.designOff.every((f) => Math.abs(Math.log2(f / c.f)) < 1), `${c.f}: ${c.designOff}`).toBe(true)
   })
 
   it('다른 웨이에 묻힌 웨이: 안내 대상, 이웃 짝짓기에서 빠져 우퍼 ↔ 트위터 교차', () => {
