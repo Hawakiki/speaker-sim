@@ -4,11 +4,12 @@
  *   PR: 장면 값 그대로 (개수 1 — 장면에서는 PR 하나가 연결체 하나)
  *   포트: 단면 + 관 길이, 개수 1. 상자는 안쪽 챔버의 순부피 + 그 칸의 실제 안쪽 치수 (cellBounds)
  *   진동축: 장착면 법선이 위/아래 (±y 면, y 칸막이) 면 'vertical' → 자기 무게 처짐을 판정, 아니면 'horizontal'
+ *   혼: 드라이버 앞 혼·압축 드라이버는 LF 보고서에 hornFindings 를 합치고, 혼 통로는 따로 한 항목
  * 응답 판정 (편심·포트 속도) 은 넣지 않는다 — 응답 그래프가 따로 보여 준다.
  */
 import { boxVolume, cellBounds, chamberVolume, enclosureOf, mountPose } from '../scene/geometry'
 import type { Connector, DriverModel, Side, SpeakerScene } from '../scene/types'
-import { evaluateRealismWithDiaphragm } from '../realism/evaluate'
+import { evaluateRealismWithDiaphragm, hornFindings, realismGrade, realismScore } from '../realism/evaluate'
 import type { SceneResponse } from '../scene/physics'
 import { STANDARD_AIR, type Air } from '../sim/air'
 import { amplifierOutputResistance, sourceImpedance as cableSourceImpedance } from '../sim/cable'
@@ -75,11 +76,14 @@ export function connectorRealism(scene: SpeakerScene, c: Connector): RealismItem
     case 'driver': {
       const m = scene.driverModels.find((x) => x.id === c.modelId)
       if (!m) return []
+      // 혼·압축 드라이버: 혼 규칙 (입 크기, 압축비, 혼 없는 압축 드라이버) 을 LF 보고서에 합친다
+      const base = evaluateRealismWithDiaphragm(driverRealismInput(m, 'lf', axis))
+      const horn = c.horn || m.compression ? hornFindings({ horn: c.horn?.spec, Sd: m.ts.Sd, compression: m.compression }) : []
       const lf: RealismItem = {
         key: c.id,
         connectorId: c.id,
         label: m.coaxial ? `${c.name} LF` : c.name,
-        report: evaluateRealismWithDiaphragm(driverRealismInput(m, 'lf', axis)),
+        report: withFindings(base, horn),
       }
       if (!m.coaxial) return [lf]
       return [lf, { key: `${c.id}#hf`, connectorId: c.id, label: `${c.name} HF`, report: evaluateRealismWithDiaphragm(driverRealismInput(m, 'hf', axis)) }]
@@ -106,9 +110,19 @@ export function connectorRealism(scene: SpeakerScene, c: Connector): RealismItem
       return [{ key: c.id, connectorId: c.id, label: c.name, report: evaluateRealismWithDiaphragm(input) }]
     }
     case 'horn':
-      // TODO(혼 물리 작업): 혼 통로 현실성 (입 크기 대비 차단 주파수, 길이·접음)
-      return []
+      // 혼 통로: 입 크기 대비 차단 (길이·접음은 기하 검사 몫)
+      return [{ key: c.id, connectorId: c.id, label: c.name, report: withFindings({ score: 100, grade: '현실적', findings: [] }, hornFindings({ horn: c.spec })) }]
   }
+}
+
+const SEVERITY_RANK = { impossible: 0, major: 1, minor: 2, info: 3 } as const
+
+/** 보고서에 발견을 더하고 점수·등급을 다시 계산 (없으면 그대로) */
+function withFindings(r: RealismReport<AnyFinding>, extra: readonly AnyFinding[]): RealismReport<AnyFinding> {
+  if (extra.length === 0) return r
+  const findings = [...r.findings, ...extra].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
+  const score = realismScore(findings)
+  return { score, grade: realismGrade(score, findings), findings }
 }
 
 function safeBox(scene: SpeakerScene, c: Connector): RealismInput['box'] {

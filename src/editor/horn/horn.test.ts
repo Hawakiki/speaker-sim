@@ -376,7 +376,10 @@ describe('혼 문제 · 정보', () => {
     const moved = attachDriverHorn(TWO_WAY_SEALED, 'tweeter', preset('waveguideOS'))
     // 면 반높이 170 mm − 입 반지름 90 mm = 80 mm 까지
     expect(driver(moved, 'tweeter').mount.uv[1]).toBeCloseTo(0.08, 12)
-    expect(hornProblems(moved)).toEqual(['tweeter: 혼 입이 woofer 와 겹침'])
+    // 매립 입의 겹침은 장면 기하 (footprint = max(프레임, 입)) 가 잡는다 → 사용자에게는 sceneProblems 로 한 번
+    expect(geometryIssues(moved)).toEqual(['tweeter: woofer 와 겹침'])
+    expect(sceneProblems(moved, { room: false })).toEqual(['tweeter: woofer 와 겹침'])
+    expect(hornProblems(moved)).toEqual([]) // 중복 없음
   })
 
   it('입이 면 밖으로 나감, 다른 부품과 겹침 (프레임끼리는 안 겹쳐도) — 가져온 장면', () => {
@@ -384,30 +387,47 @@ describe('혼 문제 · 정보', () => {
       ...TWO_WAY_SEALED,
       connectors: TWO_WAY_SEALED.connectors.map((c) => (c.id === 'tweeter' ? { ...c, horn: preset('waveguideOS') } : c)),
     }
-    const p = hornProblems(small)
     // 200 × 340 mm 면에 180 mm 입: 트위터 v = 0.1 + 0.09 > 0.17 (면 반높이) → 밖, 우퍼 (v = −0.06, 프레임 84 mm) 와도 겹침
-    expect(p).toContain('tweeter: 혼 입이 장착면 밖으로 나감')
-    expect(p).toContain('tweeter: 혼 입이 woofer 와 겹침')
-    expect(geometryIssues(small)).toEqual([]) // 장면 기하는 프레임만 본다 → 혼 검사가 따로 잡음
-    expect(sceneProblems(small)).toEqual(expect.arrayContaining(p))
+    const p = sceneProblems(small, { room: false })
+    expect(p).toContain('tweeter: 장착면 밖으로 나감')
+    expect(p).toContain('tweeter: woofer 와 겹침')
+    // 혼 검사는 장면 기하와 같은 문제를 다시 내지 않는다
+    expect(hornProblems(small)).toEqual([])
+    expect(new Set(p).size).toBe(p.length)
+  })
+
+  it('면 앞에 뜬 돌출 입의 겹침은 혼 검사가 잡는다 (장면 기하는 장착면 자리 단면만 봄)', () => {
+    // 트위터 웨이브가이드를 통째 돌출: 면에는 프레임 104 mm 만 (우퍼와 안 겹침), 떠 있는 180 mm 입은 우퍼와 겹침
+    const wg = preset('waveguideOS')
+    const floating: SpeakerScene = {
+      ...TWO_WAY_SEALED,
+      connectors: TWO_WAY_SEALED.connectors.map((c) => (c.id === 'tweeter' ? { ...c, horn: { ...wg, protrusion: wg.spec.length } } : c)),
+    }
+    expect(geometryIssues(floating)).toEqual([])
+    expect(hornProblems(floating)).toEqual(['tweeter: 혼 입이 woofer 와 겹침'])
+    expect(sceneProblems(floating, { room: false })).toEqual(['tweeter: 혼 입이 woofer 와 겹침'])
   })
 
   it('통째 돌출한 큰 혼은 입이 상자보다 커도 됨 (면에는 목만 지남), 매립이면 문제', () => {
     const solo: SpeakerScene = { ...TWO_WAY_SEALED, connectors: TWO_WAY_SEALED.connectors.filter((c) => c.id === 'woofer') }
     const out = attachDriverHorn(solo, 'woofer', preset('sphericalMid'))
+    // 550 mm 입 > 200 mm 폭 면이지만 면을 지나는 건 목 쪽뿐 → 장면 기하·혼 검사 모두 문제 없음
+    expect(geometryIssues(out)).toEqual([])
     expect(hornProblems(out)).toEqual([])
     const flush: SpeakerScene = {
       ...solo,
       connectors: solo.connectors.map((c) => (c.kind === 'driver' ? { ...c, horn: { ...preset('sphericalMid'), protrusion: 0 } } : c)),
     }
-    expect(hornProblems(flush)).toContain('woofer: 혼 입이 장착면 밖으로 나감')
+    expect(sceneProblems(flush, { room: false })).toContain('woofer: 장착면 밖으로 나감')
+    expect(hornProblems(flush)).toEqual([])
   })
 
-  it('매립 혼 깊이가 안쪽 여유보다 길면 문제', () => {
+  it('매립 혼 깊이가 안쪽 여유보다 길면 문제 (장면 기하가 드라이버 + 벽 뒤 혼 길이로)', () => {
     const s = bigTwoWay()
     const shallow = { ...s, enclosures: [{ ...s.enclosures[0], size: [0.4, 0.6, 0.2] as const }] }
     const deep = attachDriverHorn(shallow, 'woofer', { spec: preset('exponentialMid').spec, protrusion: 0 })
-    expect(hornProblems(deep).some((m) => m.startsWith('woofer: 혼과 드라이버 깊이'))).toBe(true)
+    expect(sceneProblems(deep, { room: false }).some((m) => m.startsWith('woofer: 몸통 깊이'))).toBe(true)
+    expect(hornProblems(deep).some((m) => m.includes('깊이'))).toBe(false)
   })
 
   it('압축 드라이버를 혼 없이 → 정보, 혼을 달면 사라짐, 목 ≠ 출구면 정보', () => {

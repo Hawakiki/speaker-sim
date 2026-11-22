@@ -864,9 +864,7 @@ export const WAVEGUIDE_TWO_WAY: SpeakerScene = {
   driverModels: [model('pb165'), model('tw25')],
 }
 
-/**
- * 혼 예제. EXAMPLE_SCENES 와 따로 둔다 — 에디터 persist·ops 가 혼 필드를 다루게 되면 (혼 에디터 작업) 병합 때 합친다.
- */
+/** 혼 예제 (EXAMPLE_SCENES 끝에도 들어간다 — 에디터 예제 목록에서 바로 불러 볼 수 있게) */
 export const HORN_EXAMPLE_SCENES: readonly SpeakerScene[] = [HORN_MONITOR, WAVEGUIDE_TWO_WAY]
 
 export const EXAMPLE_SCENES: readonly SpeakerScene[] = [
@@ -875,4 +873,5 @@ export const EXAMPLE_SCENES: readonly SpeakerScene[] = [
   BANDPASS_4TH,
   DOWNFIRING_SUB,
   HIDDEN_WOOFER_COAX,
+  ...HORN_EXAMPLE_SCENES,
 ]
