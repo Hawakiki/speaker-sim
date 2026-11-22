@@ -33,6 +33,8 @@ const SURROUND_Q = { rubber: 4, foam: 3, cloth: 2.5, integral: 2 } as const
 export const DESIGN_RANGES: DesignRanges = {
   'diaphragm.effectiveDiameter': [0.01, 0.5],
   'diaphragm.thickness': [1e-6, 0.01],
+  'suspension.surroundWidth': [5e-4, 0.08],
+  'suspension.surroundThickness': [1e-5, 0.01],
   'suspension.stiffness': [10, 1e6],
   'suspension.travel': [1e-4, 0.1],
   'coil.diameter': [0.005, 0.2],
@@ -50,7 +52,7 @@ export const DESIGN_PRESETS: DesignPresets = {
     version: 1,
     role: 'woofer',
     diaphragm: { shape: 'cone', effectiveDiameter: 0.13, material: 'polypropylene', thickness: 0.5e-3 },
-    suspension: { surround: 'rubber', stiffness: 1000, travel: 0.01 },
+    suspension: { surround: 'rubber', surroundProfile: 'halfRoll', surroundWidth: 0.012, surroundThickness: 1e-3, stiffness: 1000, travel: 0.01 },
     coil: { diameter: 0.0254, windingHeight: 0.012, layers: 2, wire: 'copper', wireDiameter: 0.18e-3, former: 'kapton' },
     motor: { magnet: 'ferrite', magnetMass: 0.45, gapHeight: 0.006, shortingRing: false, ferrofluid: false },
   },
@@ -58,7 +60,7 @@ export const DESIGN_PRESETS: DesignPresets = {
     version: 1,
     role: 'midrange',
     diaphragm: { shape: 'cone', effectiveDiameter: 0.085, material: 'paper', thickness: 0.3e-3 },
-    suspension: { surround: 'rubber', stiffness: 1500, travel: 0.004 },
+    suspension: { surround: 'rubber', surroundProfile: 'halfRoll', surroundWidth: 0.008, surroundThickness: 0.6e-3, stiffness: 1500, travel: 0.004 },
     coil: { diameter: 0.025, windingHeight: 0.006, layers: 2, wire: 'copper', wireDiameter: 0.15e-3, former: 'kapton' },
     motor: { magnet: 'ferrite', magnetMass: 0.25, gapHeight: 0.004, shortingRing: false, ferrofluid: false },
   },
@@ -66,7 +68,7 @@ export const DESIGN_PRESETS: DesignPresets = {
     version: 1,
     role: 'tweeter',
     diaphragm: { shape: 'dome', effectiveDiameter: 0.032, material: 'silk', thickness: 0.2e-3 },
-    suspension: { surround: 'integral', stiffness: 6000, travel: 0.6e-3 },
+    suspension: { surround: 'integral', surroundProfile: 'halfRoll', surroundWidth: 0.003, surroundThickness: 0.2e-3, stiffness: 6000, travel: 0.6e-3 },
     coil: { diameter: 0.0254, windingHeight: 0.002, layers: 2, wire: 'ccaw', wireDiameter: 0.1e-3, former: 'kapton' },
     motor: { magnet: 'neodymium', magnetMass: 0.03, gapHeight: 0.0025, shortingRing: false, ferrofluid: true },
     rearChamber: 4e-6,
@@ -134,7 +136,9 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
 
   // 형상 (임시 비례)
   const frameRadius = a * 1.15 + 0.005
-  const surroundWidth = Math.max(0.002, a * 0.12)
+  const surroundWidth = d.suspension.surroundWidth
+  const rollSign = d.suspension.surroundProfile === 'invertedRoll' ? -1 : 1
+  const surroundRollHeight = d.suspension.surroundProfile === 'flat' ? 0 : rollSign * (d.suspension.surroundProfile === 'multiRoll' ? 0.2 : 0.5) * surroundWidth
   const diaphragmDepth = shape === 'cone' ? a * 0.45 : a * 0.35
   const magnetInside = d.motor.magnet === 'neodymium'
   const magnetVolume = d.motor.magnetMass / mag.rho
@@ -157,6 +161,7 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
     backPlateThickness: d.motor.gapHeight,
     poleRadius,
     totalDepth: (shape === 'cone' ? diaphragmDepth : 0) + motorDepth + 0.005,
+    surroundRollHeight,
   }
   const motorMass = d.motor.magnetMass * (magnetInside ? 3 : 2)
   const totalMass = motorMass + Mmd + 0.5 * Math.PI * frameRadius * frameRadius * 0.002 * 2700
@@ -189,6 +194,8 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
     Vd: Sd * Xmax,
     powerRating,
     totalMass,
+    // 임시: 서라운드 공진은 D1 이 서라운드 질량·강성 모델로 계산 (지금 장면 물리에 서라운드 모드 없음)
+    surroundResonance: Number.NaN,
     drawing,
   }
 
