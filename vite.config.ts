@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     passWithNoTests: true,
+    // 물리 계산 테스트가 많아 다른 워크트리·워커가 CPU 를 같이 쓰면 기본 5 s 를 넘긴다 (단독 실행은 통과)
+    testTimeout: 30_000,
   },
 })
