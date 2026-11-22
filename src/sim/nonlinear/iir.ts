@@ -95,6 +95,19 @@ export class SosChain {
     this.s2.fill(0)
   }
 
+  /** 상태 복사 [s1…, s2…] (미리 계산 재생의 되감기) */
+  saveState(): Float64Array {
+    const s = new Float64Array(2 * this.s1.length)
+    s.set(this.s1)
+    s.set(this.s2, this.s1.length)
+    return s
+  }
+
+  loadState(s: Float64Array): void {
+    this.s1.set(s.subarray(0, this.s1.length))
+    this.s2.set(s.subarray(this.s1.length))
+  }
+
   /** 한 샘플 (전치 직접형 II) */
   tick(x: number): number {
     let v = x * this.gain
