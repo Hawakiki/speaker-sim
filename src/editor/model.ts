@@ -1,7 +1,7 @@
 /**
  * 에디터 공용 타입·기본값. 장면 데이터 자체는 src/scene/types.ts 의 SpeakerScene 그대로 쓴다.
  */
-import type { FaceId, PassiveRadiatorConnector, PortConnector } from '../scene/types'
+import type { FaceId, HornConnector, PassiveRadiatorConnector, PortConnector } from '../scene/types'
 import type { CableSpec } from '../sim/cable'
 
 /** 선택 대상. 상자는 면(face)까지 고를 수 있다 ("선택한 면에 추가" 기준) */
@@ -23,6 +23,7 @@ export type ConnectorTemplate =
   | { readonly kind: 'driver'; readonly modelId: string }
   | Pick<PortConnector, 'kind' | 'crossSection' | 'length'>
   | Pick<PassiveRadiatorConnector, 'kind' | 'Sd' | 'Mmd' | 'Cms' | 'Qms' | 'addedMass' | 'Xmax' | 'frameDiameter'>
+  | Pick<HornConnector, 'kind' | 'spec'>
 
 export const FACES: readonly FaceId[] = ['+z', '-z', '+x', '-x', '+y', '-y']
 

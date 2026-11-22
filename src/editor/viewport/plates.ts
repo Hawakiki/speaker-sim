@@ -7,6 +7,7 @@
 import { ExtrudeGeometry, Path, Shape } from 'three'
 import { footprintsOverlap } from '../../scene/geometry'
 import type { Connector, DriverModel } from '../../scene/types'
+import { hornSection } from '../horn/section'
 
 /** 판 구멍: 중심 (u, v) [m] 과 원 반경 또는 사각 반폭. lining = 구멍 벽을 어두운 관으로 덮을지 (포트는 관이 덮음) */
 export type PlateHole =
@@ -48,6 +49,17 @@ export function connectorHole(c: Connector, models: readonly DriverModel[]): Pla
   if (c.kind === 'driver') {
     const m = models.find((x) => x.id === c.modelId)
     if (!m) return null
+    if (c.horn) {
+      // 혼 단 드라이버: 장착면 자리의 혼 단면 (돌출 0 이면 입 크기). 통째로 돌출하면 목 자리라 드라이버 구멍 이상
+      const s = c.horn.spec
+      const x = s.length - c.horn.protrusion
+      if (x > 1e-6) {
+        const [w, h] = hornSection(s, x)
+        return w === h ? { kind: 'circle', u, v, r: w / 2, lining: false } : { kind: 'rect', u, v, hu: w / 2, hv: h / 2, lining: false }
+      }
+      const r = Math.max(s.throatDiameter / 2, Math.min(m.geometry.cutoutDiameter / 2, m.geometry.frameDiameter / 2))
+      return { kind: 'circle', u, v, r, lining: true }
+    }
     const r = Math.min(Math.max(m.geometry.cutoutDiameter / 2, driverConeRadius(m) * 1.02), m.geometry.frameDiameter / 2)
     return { kind: 'circle', u, v, r, lining: true }
   }
