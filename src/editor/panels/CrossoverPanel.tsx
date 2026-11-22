@@ -728,6 +728,7 @@ function LinkwitzFields(p: {
   const { block: b, up } = p
   const box = sealedBoxResonance(p.scene, p.ch)
   const boost = linkwitzBoostDb(b)
+  const reasonId = useId()
   return (
     <>
       <NumberField label="지금 공진" help="dspLtFreq" value={b.freq} unit={HZ} min={10} max={1000} step={1} digits={1} onCommit={(freq) => up({ freq }, `지금 공진 ${freq} Hz`)} />
@@ -745,19 +746,31 @@ function LinkwitzFields(p: {
         onCommit={(targetFreq) => up({ targetFreq }, `목표 공진 ${targetFreq} Hz`)}
       />
       <NumberField label="목표 Q" help="dspLtTargetQ" value={b.targetQ} unit={NONE} min={0.1} max={20} step={0.05} digits={3} onCommit={(targetQ) => up({ targetQ }, `목표 Q ${targetQ}`)} />
-      {box && (
-        <EditorHelpTip topic="dspLtFromBox">
-          {(h) => (
-            <span className="ed-tool">
-              <button type="button" onClick={() => act(() => up({ freq: Number(box.f.toFixed(1)), q: Number(box.q.toFixed(3)) }, `지금 값 = ${box.name} 밀폐 상자`))}>
+      <EditorHelpTip topic="dspLtFromBox">
+        {(h) => (
+          <span className="ed-tool ed-lt-box">
+            {box.ok ? (
+              <button
+                type="button"
+                onClick={() => act(() => up({ freq: Number(box.f.toFixed(1)), q: Number(box.q.toFixed(3)) }, `지금 값 = ${box.name} ${box.basis === 'box' ? '밀폐 상자' : '자체 뒤 밀폐'}`))}
+              >
                 지금 상자 값 넣기 (≈ {box.f.toFixed(0)} Hz, Q {box.q.toFixed(2)})
               </button>
-              {h.button}
-              {h.panel}
-            </span>
-          )}
-        </EditorHelpTip>
-      )}
+            ) : (
+              <>
+                <button type="button" disabled aria-describedby={`${reasonId}`}>
+                  지금 상자 값 넣기
+                </button>
+                <span id={reasonId} className="ed-hint">
+                  {box.reason}
+                </span>
+              </>
+            )}
+            {h.button}
+            {h.panel}
+          </span>
+        )}
+      </EditorHelpTip>
     </>
   )
 }

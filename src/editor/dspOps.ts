@@ -87,31 +87,42 @@ export function checkDspBlock(b: DspBlock): void {
   if (!inRange(b.q, Q_RANGE)) throw new Error(`Q 는 ${Q_RANGE[0]}~${Q_RANGE[1]} 입니다`)
 }
 
+/** sealedBoxResonance 결과: 계산됐으면 값, 아니면 화면에 보여 줄 이유 (초보자용 한 문장) */
+export type BoxResonance =
+  | { readonly ok: true; readonly f: number; readonly q: number; readonly name: string; readonly basis: 'box' | 'sealedRear' }
+  | { readonly ok: false; readonly reason: string }
+
 /**
- * 채널에 바로 물린 밀폐형 유닛 하나의 상자 공진 (링크위츠 변환 "지금 값" 넣기용, 단순 밀폐 공식):
- *   α = Vas/Vb, fc = Fs·√(1 + α), Qtc = Qts·√(1 + α). 흡음재·상자 누설·공기 부하 변화는 뺀 근사.
- * 조건: 채널 노드에 단자가 바로 달린 드라이버 (LF 웨이) 가 하나, 앞은 바깥·뒤는 챔버 (자체 밀폐 아님),
- *   그 챔버에 포트·PR·혼 통로가 없고 뒤가 열린 다른 드라이버도 없음. 아니면 null.
+ * 채널에 바로 물린 밀폐형 유닛 하나의 공진 (링크위츠 변환 "지금 값" 넣기용, 단순 밀폐 공식):
+ *   뒤가 상자 챔버면 α = Vas/Vb, fc = Fs·√(1 + α), Qtc = Qts·√(1 + α) (흡음재·상자 누설·공기 부하 변화는 뺀 근사).
+ *   뒤가 자체 밀폐 (sealedRear — 뒤 공기가 이미 T/S 에 들어 있음) 면 fc = Fs, Qtc = Qts.
+ * 조건: 채널 노드에 단자가 바로 달린 드라이버 (LF 웨이) 가 하나, 앞은 바깥, 뒤 챔버에 포트·PR·혼 통로가 없고
+ *   뒤가 열린 다른 드라이버도 없음. 못 구하면 이유.
  */
-export function sealedBoxResonance(scene: SpeakerScene, ch: AmpChannel): { readonly f: number; readonly q: number; readonly name: string } | null {
+export function sealedBoxResonance(scene: SpeakerScene, ch: AmpChannel): BoxResonance {
+  const no = (reason: string): BoxResonance => ({ ok: false, reason })
   const on = scene.connectors.filter((c): c is DriverConnector => c.kind === 'driver' && (c.terminals.plus === ch.node || c.terminals.minus === ch.node))
-  if (on.length !== 1) return null
+  if (on.length === 0) return no('이 채널 노드에 바로 물린 드라이버가 없습니다. 크로스오버 소자를 거치면 계산하지 않습니다.')
+  if (on.length > 1) return no(`이 채널에 드라이버가 ${on.length}개 물려 있습니다. 하나일 때만 계산합니다.`)
   const c = on[0]
   const m = scene.driverModels.find((x) => x.id === c.modelId)
-  if (!m || m.sealedRear) return null
+  if (!m) return no(`${c.name} 의 모델을 찾을 수 없습니다.`)
   const sides = [c.sideA, c.sideB]
+  if (!sides.some((s) => s.kind === 'outside')) return no(`${c.name} 은(는) 앞이 바깥이 아니라 계산하지 않습니다.`)
+  const { Fs, Qms, Qes, Vas } = m.ts
+  const Qts = (Qms * Qes) / (Qms + Qes)
+  if (m.sealedRear) return { ok: true, f: Fs, q: Qts, name: c.name, basis: 'sealedRear' }
   const rear = sides.find((s) => s.kind === 'chamber')
-  if (!rear || rear.kind !== 'chamber' || !sides.some((s) => s.kind === 'outside')) return null
+  if (!rear || rear.kind !== 'chamber') return no(`${c.name} 은(는) 뒤도 바깥이라 (평판·오픈 배플) 밀폐 공진이 없습니다.`)
   const opensInto = (x: Connector) =>
     (x.sideA.kind === 'chamber' && x.sideA.chamberId === rear.chamberId) || (x.sideB.kind === 'chamber' && x.sideB.chamberId === rear.chamberId)
   for (const x of scene.connectors) {
     if (x.id === c.id || !opensInto(x)) continue
-    if (x.kind !== 'driver') return null
-    if (!scene.driverModels.find((y) => y.id === x.modelId)?.sealedRear) return null
+    if (x.kind !== 'driver') return no(`뒤 챔버에 ${x.name} 이(가) 있어 밀폐형이 아닙니다.`)
+    if (!scene.driverModels.find((y) => y.id === x.modelId)?.sealedRear) return no(`뒤 챔버를 ${x.name} 와(과) 같이 씁니다. 혼자 쓸 때만 계산합니다.`)
   }
-  const { Fs, Qms, Qes, Vas } = m.ts
   const k = Math.sqrt(1 + Vas / chamberVolume(scene, rear.chamberId))
-  return { f: Fs * k, q: ((Qms * Qes) / (Qms + Qes)) * k, name: c.name }
+  return { ok: true, f: Fs * k, q: Qts * k, name: c.name, basis: 'box' }
 }
 
 // ---------------------------------------------------------------------------
