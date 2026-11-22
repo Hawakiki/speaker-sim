@@ -33,9 +33,35 @@ import {
   type SpecClaim,
   type SpecSheet,
 } from '.'
-import { expectedMaxSpl, priceScore, specParts, specScore } from './scores'
+import { bassRelOctaves, expectedMaxSpl, gradeOf, K_ETA_SEALED, priceScore, SPEC_GRADE, specParts, specScore } from './scores'
 
 const draftOf = (sheet: SpecSheet, price = 600_000): ProductDraft => ({ name: '테스트 북쉘프', price, units: 2, sheet })
+/**
+ * 사용자 "ULTRA SIGMA" 2세대 근사: 숨은 우퍼 동축에서 슬롯 포트·칸막이를 없애 밀폐 (순부피 ≈ 17.8 L → 18.6 L),
+ * 우퍼 둘을 옆면으로 옮기고 우퍼 채널 이득 −5 → +1 dB (f6 ≈ 42 Hz).
+ */
+const SIGMA_SEALED: SpeakerScene = {
+  ...HIDDEN_WOOFER_COAX,
+  name: 'SIGMA 2세대 (밀폐)',
+  enclosures: HIDDEN_WOOFER_COAX.enclosures.map((e) => ({ ...e, dividers: [] })),
+  chambers: HIDDEN_WOOFER_COAX.chambers.filter((c) => c.id === 'main').map((c) => ({ ...c, cell: 0 })),
+  connectors: HIDDEN_WOOFER_COAX.connectors
+    .filter((c) => c.kind !== 'port')
+    .map((c) =>
+      c.kind === 'driver' && c.id.startsWith('woofer')
+        ? {
+            ...c,
+            mount: { kind: 'face' as const, enclosureId: 'box', face: c.id === 'woofer1' ? ('-x' as const) : ('+x' as const), uv: [0, 0] as const },
+            sideA: { kind: 'outside' as const },
+            sideB: { kind: 'chamber' as const, chamberId: 'main' },
+          }
+        : c,
+    ),
+  network: {
+    ...HIDDEN_WOOFER_COAX.network,
+    channels: HIDDEN_WOOFER_COAX.network.channels?.map((ch) => (ch.id === 'chW' ? { ...ch, gainDb: 1 } : ch)),
+  },
+}
 /** 측정 기억 (같은 장면을 여러 시험이 다시 재지 않게) */
 const measureCache = new Map<SpeakerScene, Measurement>()
 const measured = (s: SpeakerScene): Measurement => {
@@ -106,6 +132,38 @@ describe('예제마다 정직한 자동 스펙표로 출시', () => {
     const again = honestRelease(EXAMPLE_SCENES[0]).review
     expect(JSON.stringify(again)).toBe(JSON.stringify(reviews.get(EXAMPLE_SCENES[0].name)))
   })
+
+  it('반복 줄이기: 본문 문장이 3개 제품 이상에서 똑같이 나오지 않음, 정직 문단은 맞춰 본 주장을 숫자로', () => {
+    // 기준: 예제·템플릿 전부를 같은 이름으로 정직 출시 → 본문 문단을 문장 (. ! ? 뒤 공백) 으로 나눠, 공백 뺀 12자 이상인 문장이
+    // 서로 다른 제품 3개 이상에서 똑같이 나오면 실패 (짧은 맞장구 "추천합니다." 류는 셈에서 뺀다).
+    for (const s of EXAMPLE_SCENES) if (!reviews.has(s.name)) reviews.set(s.name, honestRelease(s).review)
+    const where = new Map<string, Set<string>>()
+    for (const [n, r] of reviews)
+      for (const p of r.paragraphs)
+        for (const s of p.split(/(?<=[.!?])\s+/))
+          if (s.replace(/\s/g, '').length >= 12) where.set(s, (where.get(s) ?? new Set()).add(n))
+    const repeated = [...where].filter(([, ns]) => ns.size >= 3).map(([s, ns]) => `${ns.size}× ${s}`)
+    expect(repeated).toEqual([])
+    for (const r of reviews.values()) {
+      const t = r.paragraphs.join(' ')
+      expect(t).not.toMatch(/서운할 정도/)
+      // 정직 문단: 맞춰 본 주장의 숫자 (측정값) 를 말함
+      expect(t).toMatch(/(감도|최저 임피던스|주파수 범위|왜곡|연속 정격|최대 음압|프레임 기준|진동판 재질|무게|크로스오버|그래프 4장)[^.]*\d/)
+    }
+  })
+
+  it('한 줄 평이 성능 등급과 모순되지 않음 (별이 높아도 성능 "좋음" 이 아니면 이유를 말함)', () => {
+    for (const s of EXAMPLE_SCENES) if (!reviews.has(s.name)) reviews.set(s.name, honestRelease(s).review)
+    for (const s of EXAMPLE_SCENES) {
+      const r = honestRelease(s)
+      const line = r.review.verdictLine ?? ''
+      if (gradeOf(r.scores.spec, SPEC_GRADE) !== 'good') {
+        expect(line, s.name).not.toMatch(/교과서|사십시오\. 그리고|이런 날은 드뭅니다|30년 동안|30년 만에|수업 교재/)
+        if (r.review.stars >= 3.5) expect(line, s.name).toMatch(/성능은 (보통|낮지만)/)
+        expect(r.review.paragraphs.join(' '), s.name).toMatch(new RegExp(`성능 ${r.scores.spec.toFixed(0)}점은 "(보통|낮음)"`))
+      }
+    }
+  })
 })
 
 describe('리뷰 글감·정보 숨김', () => {
@@ -167,8 +225,45 @@ describe('리뷰 글감·정보 숨김', () => {
     let company = newCompany('비교 음향')
     company = addRelease(company, { id: 'a', releasedAt: '2026-11-22T00:00:00Z', draft: { ...draft, name: '1호기' }, scene: TWO_WAY_SEALED, report: first })
     const r = honestRelease(HIDDEN_WOOFER_COAX, pastReleases(company))
-    expect(r.review.paragraphs.join(' ')).toMatch(/지난번 제품 「1호기」 에 비해: .*→/)
+    expect(r.review.paragraphs.join(' ')).toMatch(/지난번 제품 「1호기」 에서 설계를 바꿨습니다: .*(좋아진 것|나빠진 것) — .*→/)
     expect(pastReleases(null)).toEqual([])
+  })
+
+  it('SIGMA 시나리오: 슬롯 버전 → 밀폐 2세대 비교는 출시 이름·설계 변화·바뀐 수치, 같은 설계 재출시만 "다시 냈군요"', () => {
+    const slot = HIDDEN_WOOFER_COAX
+    const sigma2 = SIGMA_SEALED
+    const ms = measured(slot)
+    const first = judgeRelease(slot, { ...draftOf(autoSheet(slot, ms.sheet), 500_000), name: 'HAWAKIKI 6767676 SIGMA SIGMA SIGMA' }, { measurement: ms })
+    let company = newCompany('HAWAKIKI')
+    const d1 = { ...draftOf(autoSheet(slot, ms.sheet), 500_000), name: 'HAWAKIKI 6767676 SIGMA SIGMA SIGMA' }
+    company = addRelease(company, { id: 'a', releasedAt: '2026-11-22T00:00:00Z', draft: d1, scene: slot, report: first })
+    const m2 = measured(sigma2)
+    const d2 = { ...draftOf(autoSheet(sigma2, m2.sheet), 990_000), name: 'HAWAKIKI ULTRA SIGMA 6767 AURA FARMING' }
+    const r = judgeRelease(sigma2, d2, { measurement: m2, history: pastReleases(company) })
+    const t = r.review.paragraphs.join(' ')
+    console.log(`[SIGMA 2세대] ${r.review.headline} / ${r.review.verdictLine}\n${r.review.paragraphs.join('\n')}`)
+    expect(t).toMatch(/지난번 제품 「HAWAKIKI 6767676 SIGMA SIGMA SIGMA」 에서 설계를 바꿨습니다/)
+    expect(t).not.toMatch(/숨은 우퍼 동축 모니터/)
+    expect(t).toMatch(/포트 「슬롯」을 없앰 \(밀폐형으로\)/)
+    expect(t).toMatch(/숨은 우퍼 1·숨은 우퍼 2 자리를 옮김/)
+    expect(t).toMatch(/저음 −6 dB \d+ Hz → \d+ Hz/)
+    expect(t).toMatch(/판매가 50만 원 → 99만 원/)
+    expect(t).not.toMatch(/다시 냈군요|거의 같습니다/)
+    // 사용자 슬롯 버전처럼 90 dB 왜곡이 컸다면 (6.09 %) 그 변화도 숫자로
+    const loud = pastReleases(company).map((p) => ({ ...p, measured: { ...p.measured, thdAt90: 6.09 } }))
+    const tl = judgeRelease(sigma2, d2, { measurement: m2, history: loud }).review.paragraphs.join(' ')
+    expect(tl).toMatch(/좋아진 것 — [^.;]*90 dB 왜곡 6\.09 → \d+(\.\d+)? %/)
+    // 같은 설계를 이름·가격만 바꿔 다시 내면: 그때만 "다시 냈군요" + 설계가 다른 그 전 제품과 비교
+    company = addRelease(company, { id: 'b', releasedAt: '2026-11-22T01:00:00Z', draft: d2, scene: sigma2, report: r })
+    const again = judgeRelease(sigma2, { ...d2, name: 'ULTRA SIGMA 리마스터', price: 1_290_000 }, { measurement: m2, history: pastReleases(company) })
+    const t2 = again.review.paragraphs.join(' ')
+    expect(t2).toMatch(/「HAWAKIKI ULTRA SIGMA 6767 AURA FARMING」(과|와) 설계가 똑같습니다 — 이름·스펙표·가격만 바꿔 다시 냈군요 \(판매가 99만 원 → 129만 원\)/)
+    expect(t2).toMatch(/설계가 다른 그 전 제품 「HAWAKIKI 6767676 SIGMA SIGMA SIGMA」 에서 설계를 바꿨습니다/)
+    // 장면 없는 예전 기록 + 숫자가 같으면 "거의 같다" 만 (비난 없음)
+    const old = pastReleases(company).map((p) => ({ ...p, scene: undefined, costTotal: undefined }))
+    const t3 = judgeRelease(sigma2, d2, { measurement: m2, history: old }).review.paragraphs.join(' ')
+    expect(t3).toMatch(/측정 숫자가 거의 같습니다/)
+    expect(t3).not.toMatch(/다시 냈군요/)
   })
 })
 
@@ -380,10 +475,39 @@ describe('점수·리뷰·진행률', () => {
     const pp = specParts(mp)
     expect(specScore(mp, { ...pp, sensitivity: 100 }) - specScore(mp, { ...pp, sensitivity: 0 })).toBeCloseTo(10, 6)
     expect(expectedMaxSpl(0.01)).toBeCloseTo(100, 9)
-    expect(expectedMaxSpl(0.1)).toBeCloseTo(110, 9)
+    expect(expectedMaxSpl(0.1)).toBeCloseTo(108, 9)
     const abs = Math.max(0, Math.min(100, (100 * (mp.sheet.maxSpl - 85)) / 30))
-    const rel = Math.max(0, Math.min(100, 50 + 5 * (mp.sheet.maxSpl - expectedMaxSpl(mp.volume))))
+    const rel = Math.max(0, Math.min(100, 60 + 6 * (mp.sheet.maxSpl - expectedMaxSpl(mp.volume))))
     expect(pp.maxSpl).toBeCloseTo((abs + rel) / 2, 9)
+  })
+
+  it('저음 "크기 대비" 는 정렬 기준 (밀폐는 밀폐 상한), 등급 경계', () => {
+    const mp = measured(TWO_WAY_SEALED)
+    const fExp = (10 ** ((86 - 112.1) / 10) / (K_ETA_SEALED * mp.volume)) ** (1 / 3)
+    expect(bassRelOctaves(mp)).toBeCloseTo(Math.log2(fExp / mp.f3Half), 9)
+    // 같은 측정을 벤트로 보면 기대 f3 가 (3.5/1.36)^⅓ ≈ 1.37 배 낮아져 0.45 옥타브 손해
+    const vented = { ...mp, scene: { ...mp.scene, connectors: [...mp.scene.connectors, { ...HIDDEN_WOOFER_COAX.connectors.find((c) => c.kind === 'port')! }] } }
+    expect(bassRelOctaves(mp) - bassRelOctaves(vented)).toBeCloseTo(Math.log2((3.5e-6 / 1.36e-6) ** (1 / 3)), 6)
+    // 화면 정수와 같은 등급 (반올림 뒤)
+    expect(gradeOf(66.5, SPEC_GRADE)).toBe('good')
+    expect(gradeOf(66.4, SPEC_GRADE)).toBe('fair')
+    expect(gradeOf(44.4, SPEC_GRADE)).toBe('low')
+    expect(gradeOf(79.4)).toBe('fair')
+    expect(gradeOf(79.6)).toBe('good')
+  })
+
+  it('보정 고정: 상위권 (PR 2웨이 = A6B, 베릴륨 3웨이 = NS-1000M) "좋음", 중간 무리 "보통", 4차 밴드패스 "낮음"', () => {
+    // scores.ts 머리 주석 표 — 끝점을 바꾸면 이 시험과 표를 같이 고친다
+    const grade = (prefix: string) => {
+      const s = EXAMPLE_SCENES.find((x) => x.name.startsWith(prefix))
+      if (!s) throw new Error(prefix)
+      return gradeOf(specScore(measured(s)), SPEC_GRADE)
+    }
+    expect(grade('패시브 라디에이터 2웨이')).toBe('good')
+    expect(grade('베릴륨 3웨이')).toBe('good')
+    expect(grade('2웨이 밀폐형')).toBe('fair')
+    expect(grade('숨은 우퍼 동축')).toBe('fair')
+    expect(grade('4차 밴드패스')).toBe('low')
   })
 
   it('진행률 콜백: 0 → JUDGE_STEPS 까지 단계 이름과 함께', () => {

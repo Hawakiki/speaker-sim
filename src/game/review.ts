@@ -6,20 +6,24 @@
  * 구성: 헤드라인 · 한 줄 요약 · 본문 (① 리뷰어 인사 + 가장 눈에 띄는 글감 둘 ② 나머지 글감 + 성능 점수 내역 + 지난 제품과 비교
  *   ③ 정직 (빈 스펙표·안 적은 기본 항목·거짓·오해) ④ 숨긴 그래프 ⑤ 가격) · 측정 하이라이트 · 장점/단점 · 이런 분께/피하세요 ·
  *   들통난 거짓 · 별점 한 줄 평.
- * 정보 숨김: 스펙표가 비었거나 기본 항목 (verdicts.ts coreClaimKinds) 이 빠지면 "전부 맞습니다" 대신 숨김을 말하고 측정값으로
+ * 정보 숨김: 스펙표가 비었거나 기본 항목 (verdicts.ts coreClaimKinds) 이 빠지면 "다 맞다" 대신 숨김을 말하고 측정값으로
  *   빈칸을 채운다. 스펙표가 비고 그래프도 전부 숨기면 "리뷰어가 다 재서 공개" — 하이라이트가 측정 스펙표 전체가 된다.
- * 성능 점수가 80 아래 (화면 "보통"·"낮음") 면 어느 항목이 끌어내렸는지 숫자로 말한다.
+ * 정직한 스펙표는 고정 문장 대신 실제로 맞춰 본 주장 2–3개를 숫자로 (honestSheetText).
+ * 성능이 "좋음" (scores.ts SPEC_GRADE) 아래면 어느 항목이 끌어내렸는지 숫자로 말하고, 한 줄 평은 성능 등급과 모순되지 않게
+ *   무엇이 별을 받쳤는지 / 깎았는지 먼저 말한다 (verdictWhy). 지난 제품 비교는 reviewCompare.ts.
+ * 반복 줄이기: 고정 문장은 변형을 두고, 인사·가격 문장에는 제품 숫자 (부피·무게·적정가 대비) 를 넣는다
+ *   (release.test 가 예제 전부를 정직 출시해 같은 문장이 3개 제품 이상에서 나오지 않는지 본다).
  */
 import { adText } from './ads'
 import type { Measurement } from './measure'
-import { collectFacts, hasHorn, pickSkeleton, won, type Fact } from './reviewFacts'
-import { starsOf, type SpecParts } from './scores'
+import { compareLine, type PastRelease } from './reviewCompare'
+import { collectFacts, hasHorn, josa, matName, pickSkeleton, won, type Fact } from './reviewFacts'
+import { GRADE_TEXT, gradeOf, SPEC_GRADE, starsOf, type SpecParts } from './scores'
 import { hz, num } from './verdicts'
 import type {
   AdClaim,
   ClaimVerdict,
   CostBreakdown,
-  MeasuredSheet,
   ProductDraft,
   PublishedGraphs,
   Review,
@@ -29,14 +33,7 @@ import type {
 } from './types'
 import type { SpeakerScene } from '../scene/types'
 
-/** 회사의 지난 출시 (비교용 — 가벼운 요약) */
-export interface PastRelease {
-  readonly name: string
-  readonly price: number
-  readonly units: 1 | 2
-  readonly measured: MeasuredSheet
-  readonly overall: number
-}
+export type { PastRelease } from './reviewCompare'
 
 export interface ReviewInput {
   readonly draft: ProductDraft
@@ -125,63 +122,97 @@ const FULL_SHEET: readonly (SpecClaimKind | 'maxSpl' | 'thd')[] = ['frequencyRan
 interface Reviewer {
   readonly name: string
   readonly title: string
+  /** 인사 (제품 숫자를 넣어 제품마다 다르게) */
   readonly intros: readonly ((m: Measurement) => string)[]
-  /** 별점 구간 (4.5↑, 3.5↑, 2.5↑, 1.5↑, 그 아래) 별 한 줄 평 */
-  readonly outros: readonly [string, string, string, string, string]
+  /** 별점 구간 (4.5↑, 3.5↑, 2.5↑, 1.5↑, 그 아래) 별 한 줄 평 변형. 맨 위 구간은 성능도 "좋음" 일 때만 (writeReview) */
+  readonly outros: readonly [readonly string[], readonly string[], readonly string[], readonly string[], readonly string[]]
 }
+
+const litres = (m: Measurement) => `${num(m.volume * 1000, 1)} L`
+const kg = (m: Measurement) => `${num(m.sheet.weightKg)} kg`
 
 const REVIEWERS: readonly Reviewer[] = [
   {
     name: '클리페 박사',
     title: '측정실 원리주의자',
     intros: [
-      (m) => `클리페 장비를 켰습니다. 마이크 70 방향, 계단 사인 ${m.dist.tones.length}개.`,
-      () => '측정부터 하겠습니다. 의견은 숫자가 다 말한 뒤에.',
-      () => '늘 하던 대로: 무향 조건, 마이크 1 m, 70 방향.',
+      (m) => `클리페 장비를 켰습니다 — 마이크 70 방향, 계단 사인 ${m.dist.tones.length}개, 측정대 위에는 ${kg(m)} 짜리 한 짝.`,
+      (m) => `측정부터 하겠습니다 (상자 ${litres(m)}, 유닛 ${m.drivers.length}개). 의견은 숫자가 다 말한 뒤에.`,
+      (m) => `늘 하던 대로 무향 조건, 마이크 1 m, 70 방향으로 ${typeLine(m)} 를 쟀습니다.`,
     ],
     outros: [
-      '사십시오. 그리고 스펙표를 액자에 넣으십시오.',
-      '추천합니다. 클리페도 고개를 끄덕였습니다.',
-      '나쁘지 않습니다. 다만 광고는 반만 믿으십시오.',
-      '사기 전에 측정 그래프를 한 번 더 보십시오.',
-      '클리페가 꺼졌습니다. 저도 끄겠습니다.',
+      ['사십시오. 그리고 스펙표를 액자에 넣으십시오.', '측정실에서 이런 날은 드뭅니다. 사십시오.'],
+      ['추천합니다. 클리페도 고개를 끄덕였습니다.', '추천합니다. 숫자가 광고보다 낫습니다.', '살 만합니다. 그래프가 보증합니다.'],
+      ['나쁘지 않습니다. 다만 광고는 반만 믿으십시오.', '쓸 만하지만 그래프부터 보고 사십시오.', '무난합니다. 약점은 위 숫자에 다 있습니다.'],
+      ['사기 전에 측정 그래프를 한 번 더 보십시오.', '권하기 어렵습니다. 숫자가 말렸습니다.'],
+      ['클리페가 꺼졌습니다. 저도 끄겠습니다.', '측정을 마쳤습니다. 할 말은 숫자가 다 했습니다.'],
     ],
   },
   {
     name: '무향실 김 반장',
     title: '30년 차 무향실 지킴이',
     intros: [
-      () => '무향실 문을 닫았습니다. 쐐기 흡음재 사이에 매달고 마이크를 70 번 옮겼습니다.',
-      () => '자, 매달아 봅시다. 무향실에서는 거짓말도 메아리치지 않습니다.',
-      () => '택배 상자를 뜯고 30분 만에 무향실로 들어갔습니다.',
+      (m) => `무향실 문을 닫고 한 짝 ${kg(m)} 을 쐐기 흡음재 사이에 매달았습니다. 마이크는 70 번 옮겼습니다.`,
+      (m) => `자, 매달아 봅시다 — ${litres(m)} 상자, 한 짝 ${kg(m)}. 무향실에서는 거짓말도 메아리치지 않습니다.`,
+      (m) => `택배 상자를 뜯고 30분 만에 ${typeLine(m)} 를 무향실로 들고 들어갔습니다.`,
     ],
     outros: [
-      '30년 동안 이런 곡선은 손에 꼽습니다. 삽니다.',
-      '무향실 밖에서도 잘 울 겁니다. 추천합니다.',
-      '쓸 만합니다. 무향실 문은 다시 열어 두겠습니다.',
-      '흡음재가 아까웠습니다.',
-      '무향실 불을 껐습니다. 다음 제품 들어오세요.',
+      ['30년 동안 이런 곡선은 손에 꼽습니다. 삽니다.', '제 돈 주고 삽니다. 30년 만에 처음 하는 말입니다.'],
+      ['무향실 밖에서도 잘 울 겁니다. 추천합니다.', '추천합니다. 흡음재가 아깝지 않았습니다.', '거실에 두셔도 됩니다. 추천합니다.'],
+      ['쓸 만합니다. 무향실 문은 다시 열어 두겠습니다.', '그럭저럭입니다. 방이 좋으면 더 낫게 들립니다.', '고를 만합니다. 단점은 위에 적은 대로입니다.'],
+      ['흡음재가 아까웠습니다.', '다시 매달고 싶지는 않습니다.'],
+      ['무향실 불을 껐습니다. 다음 제품 들어오세요.', '무향실을 환기하겠습니다.'],
     ],
   },
   {
     name: '스윕 선생',
     title: '초보자 담당 측정 강사',
     intros: [
-      () => '처음 보시는 분도 따라올 수 있게 천천히 재 보겠습니다. 마이크는 1 m, 방향은 70 곳입니다.',
-      () => '오늘의 수업 재료입니다. 숫자 하나마다 무슨 뜻인지 같이 보겠습니다.',
-      () => '낮은 음부터 높은 음까지 사인파로 쓸어 올리며 (스윕) 쟀습니다.',
+      (m) => `처음 보시는 분도 따라올 수 있게 천천히 재 보겠습니다 — 오늘 재료는 ${typeLine(m)}.`,
+      (m) => `오늘의 수업 재료는 ${litres(m)} 상자에 유닛 ${m.drivers.length}개입니다. 숫자 하나마다 무슨 뜻인지 같이 보겠습니다.`,
+      (m) => `낮은 음부터 높은 음까지 사인파로 쓸어 올리며 (스윕) ${kg(m)} 짜리 한 짝을 쟀습니다.`,
     ],
     outros: [
-      '교과서에 실어도 되는 제품입니다. 강력 추천.',
-      '처음 사는 분께 권해도 되겠습니다.',
-      '장단점이 분명합니다. 내 방과 앰프부터 보세요.',
-      '숙제가 많은 제품입니다. 다음 학기에 다시 봅시다.',
-      '오늘 수업은 "이렇게 하면 안 된다" 였습니다.',
+      ['교과서에 실어도 되는 제품입니다. 강력 추천.', '수업 교재로 쓰겠습니다. 강력 추천.'],
+      ['처음 사는 분께 권해도 되겠습니다.', '추천합니다. 숙제 검사도 통과했습니다.', '권할 만합니다. 위의 약점만 알고 사세요.'],
+      ['장단점이 분명합니다. 내 방과 앰프부터 보세요.', '보통 성적입니다. 잘한 과목과 못한 과목이 갈립니다.', '중간은 갑니다. 약한 과목은 위에 적었습니다.'],
+      ['숙제가 많은 제품입니다. 다음 학기에 다시 봅시다.', '재시험이 필요합니다.'],
+      ['오늘 수업은 "이렇게 하면 안 된다" 였습니다.', '오답 노트에 넣겠습니다.'],
     ],
   },
 ]
 
 const starBucket = (s: number) => (s >= 4.5 ? 0 : s >= 3.5 ? 1 : s >= 2.5 ? 2 : s >= 1.5 ? 3 : 4)
+
+/**
+ * 별점 옆 한 줄 평 — 성능 등급과 모순되지 않게.
+ *   맨 위 구간 ("교과서"·"사십시오") 은 성능도 "좋음" 일 때만, 아니면 한 칸 아래 문구.
+ *   추천 구간인데 성능이 "좋음" 이 아니면 무엇이 별을 받쳤는지 (정직·가격·철의 법칙·현실성 중 높은 것) 먼저 말한다.
+ *   별이 낮은데 성능이 "좋음" 이면 무엇이 깎았는지 먼저 말한다.
+ */
+function verdictWhy(x: ReviewInput, stars: number, seed: number, rv: Reviewer): string {
+  const s = x.scores
+  const g = gradeOf(s.spec, SPEC_GRADE)
+  let b = starBucket(stars)
+  if (b === 0 && g !== 'good') b = 1
+  const outro = pick(rv.outros[b], seed, 9)
+  const spec = num(s.spec, 0)
+  if (b <= 1 && g !== 'good') {
+    const carried = [
+      s.honesty >= 95 ? '정직한 스펙표' : null,
+      s.price >= 90 ? '원가에 맞는 가격' : null,
+      s.ironLaw >= 85 ? '크기 대비 저음·효율 (철의 법칙)' : null,
+      s.realism >= 95 && s.honesty < 95 ? '만들 수 있는 설계' : null,
+    ].filter((t): t is string => !!t)
+    const by = carried.length >= 2 ? `${josa(carried[0], '과', '와')} ${carried[1]} 덕에` : carried.length ? `${carried[0]} 덕에` : '다른 점수가 받쳐 줘서'
+    return `${g === 'fair' ? `성능은 보통 (${spec}점) 이지만` : `성능은 낮지만 (${spec}점)`} ${by} 별을 땄습니다. ${outro}`
+  }
+  if (b >= 3 && g === 'good') {
+    const cut = [s.honesty < 60 ? '스펙표 거짓' : null, s.price < 50 ? '비싼 가격' : null, s.realism < 50 ? '현실성' : null].filter((t): t is string => !!t)
+    return `성능은 좋습니다 (${spec}점) — 별을 깎은 건 ${cut.length ? cut.join('·') : '성능 밖의 점수'} 입니다. ${outro}`
+  }
+  return outro
+}
 
 // ---------------------------------------------------------------------------
 // 부분 글
@@ -220,11 +251,12 @@ function partValue(m: Measurement, k: keyof SpecParts): string {
   }
 }
 
-/** 성능 점수가 80 아래면 왜 그런지 (화면 등급: 80↑ 좋음 · 50↑ 보통 · 그 아래 낮음) */
+/** 성능이 "좋음" (SPEC_GRADE) 아래면 왜 그런지 */
 function specWhy(x: ReviewInput): string | null {
   const s = x.scores.spec
-  if (s >= 80) return null
-  const grade = s >= 50 ? '보통' : '낮음'
+  const g = gradeOf(s, SPEC_GRADE)
+  if (g === 'good') return null
+  const grade = GRADE_TEXT[g]
   const keys = (Object.keys(x.parts) as (keyof SpecParts)[]).filter((k) => !(k === 'sensitivity' && x.m.active))
   const list = keys.map((k) => `${PART_LABEL[k]} ${num(x.parts[k], 0)}`).join(' · ')
   const weak = keys.reduce((a, b) => (x.parts[b] < x.parts[a] ? b : a))
@@ -232,26 +264,106 @@ function specWhy(x: ReviewInput): string | null {
   return `성능 ${num(s, 0)}점은 "${grade}" 입니다 (${list}). 끌어내린 건 ${PART_LABEL[weak]} ${num(x.parts[weak], 0)}점 (${partValue(x.m, weak)}) 입니다.${death}${x.m.active ? ' 앰프 내장이라 감도는 셈에서 뺐습니다.' : ''}`
 }
 
-/** 지난 출시와 비교 (가장 최근 하나) */
-function compareLine(x: ReviewInput, name: string): string | null {
-  const h = x.history
-  if (!h?.length) return null
-  const p = h[h.length - 1]
-  const a = p.measured
-  const b = x.m.sheet
-  const items: { score: number; text: string }[] = [
-    { score: Math.abs(Math.log2(a.f6 / b.f6)) * 6, text: `저음 −6 dB ${hz(a.f6)} → ${hz(b.f6)}` },
-    { score: Math.abs(b.sensitivity2V83 - a.sensitivity2V83), text: `감도 ${num(a.sensitivity2V83)} → ${num(b.sensitivity2V83)} dB` },
-    { score: Math.abs(b.maxSpl - a.maxSpl), text: `최대 음압 ${num(a.maxSpl)} → ${num(b.maxSpl)} dB` },
-    { score: Math.abs(b.listeningWindowSd - a.listeningWindowSd) * 4, text: `청취창 σ ${num(a.listeningWindowSd, 2)} → ${num(b.listeningWindowSd, 2)} dB` },
-    { score: Math.abs(x.overall - p.overall) / 5, text: `종합 ${num(p.overall, 0)} → ${num(x.overall, 0)}점` },
-  ].filter((i) => Number.isFinite(i.score))
-  const top = items.filter((i) => i.score >= 0.5).sort((u, v) => v.score - u.score).slice(0, 2)
-  const who = p.name === name ? `같은 이름의 전작 「${p.name}」` : `지난번 제품 「${p.name}」`
-  if (!top.length) return `${who} 에 비해 측정이 거의 같습니다 — 스펙표와 가격만 바꿔 다시 냈군요.`
-  const d = x.overall - p.overall
-  const tail = d >= 5 ? ' 한 걸음 나아갔습니다.' : d <= -5 ? ' 뒷걸음질입니다.' : ''
-  return `${who} 에 비해: ${top.map((i) => i.text).join(', ')}.${tail}`
+/**
+ * 정직한 스펙표 (거짓·오해·빠진 항목 없음) 문단: 고정 문장 대신 실제로 맞춰 본 주장 중 눈에 띄는 것을 숫자로.
+ * 후보 = 조건까지 적은 감도 · 최저 임피던스 공개 · 허용 오차 붙인 주파수 범위 · 조건 붙인 THD · 연속 정격 · 1 m 연속 최대 음압 ·
+ *   프레임 기준 유닛 크기 · 진동판 재질 · 무게 · 교차 · 그래프 전부 공개. 씨앗으로 섞어 앞의 2–3개 (제품마다 다른 조합·숫자).
+ */
+function honestSheetText(x: ReviewInput, seed: number): string {
+  const { m, draft, verdicts } = x
+  const s = m.sheet
+  const n = verdicts.length
+  const checks: { key: string; text: string; weight: number }[] = []
+  const pad = (claimed: number, real: number, unit: string) => {
+    const d = real - claimed
+    return Math.abs(d) < 0.05 ? '딱 맞습니다' : d > 0 ? `${num(d, 1)} ${unit} 아껴 적었습니다` : `${num(-d, 1)} ${unit} 안쪽입니다`
+  }
+  for (const c of draft.sheet.claims) {
+    switch (c.kind) {
+      case 'sensitivity':
+        if (c.drive && c.distance !== null && c.space)
+          checks.push({
+            key: 'sens',
+            weight: 3,
+            text: pick(
+              [
+                `감도 ${num(c.db)} dB 에 "${c.drive === '2.83V' ? '2.83 V' : '1 W'} · ${num(c.distance)} m · ${c.space === 'half' ? '반공간' : c.space === 'free' ? '자유 공간' : '방 안'}" 조건까지 붙였습니다 — 제 측정 ${num(s.sensitivity2V83)} dB, ${pad(c.db, s.sensitivity2V83, 'dB')}`,
+                `감도를 조건 (${c.drive === '2.83V' ? '2.83 V' : '1 W'}, ${num(c.distance)} m, ${c.space === 'half' ? '반공간' : c.space === 'free' ? '자유 공간' : '방 안'}) 과 함께 ${num(c.db)} dB 로 적었고, 마이크는 ${num(s.sensitivity2V83)} dB 를 찍었습니다`,
+              ],
+              seed,
+              31,
+            ),
+          })
+        break
+      case 'impedance':
+        if (c.minimum !== null)
+          checks.push({
+            key: 'zmin',
+            weight: 3,
+            text: pick(
+              [
+                `공칭 ${num(c.nominal)} Ω 만 적고 끝내는 회사가 많은데, 최저 ${num(c.minimum)} Ω 까지 공개했습니다 (측정 최저 ${num(s.impedanceMin, 2)} Ω)`,
+                `앰프 고를 때 정말 필요한 최저 임피던스 (${num(c.minimum)} Ω) 를 적었습니다 — 측정 ${num(s.impedanceMin, 2)} Ω`,
+              ],
+              seed,
+              32,
+            ),
+          })
+        break
+      case 'frequencyRange':
+        if (c.toleranceDb !== null)
+          checks.push({
+            key: 'range',
+            weight: 2,
+            text: `주파수 범위 ${hz(c.low)}–${hz(c.high)} 에 ±${num(c.toleranceDb)} dB 를 붙였습니다 (측정 −3 dB 점 ${hz(s.range3dB[0])}) — 허용 오차 없는 범위는 아무 말이나 되지만 이건 잴 수 있는 약속입니다`,
+          })
+        break
+      case 'thd':
+        if (c.watts !== null)
+          checks.push({ key: 'thd', weight: 2, text: `왜곡 ${num(c.percent, 2)} % 에 "${num(c.watts, 2)} W 에서" 라는 조건을 달았습니다 (측정 대역 최대 ${num(s.thdAt90, 2)} %)` })
+        break
+      case 'power':
+        if (c.rating === 'rms') checks.push({ key: 'power', weight: 1, text: `출력은 연속 정격 ${num(c.watts)} W 그대로 — 순간 최대나 PMPO 로 부풀리지 않았습니다 (측정 ${num(s.powerRms)} W)` })
+        break
+      case 'maxSpl':
+        if (c.distance === 1 && c.peak === false) checks.push({ key: 'maxSpl', weight: 1, text: `최대 음압 ${num(c.db)} dB 도 1 m·연속 기준입니다 (측정 ${num(s.maxSpl)} dB)` })
+        break
+      case 'driverSize':
+        if (c.basis === 'frame' && !checks.some((k) => k.key === 'size'))
+          checks.push({ key: 'size', weight: 1, text: `유닛 크기 ${num(c.inches)}" 를 프레임 기준이라고 밝혔습니다 — 진동 지름인 척하지 않았습니다` })
+        break
+      case 'material':
+        if (!checks.some((k) => k.key === 'mat')) checks.push({ key: 'mat', weight: 1, text: `진동판 재질 (${matName(c.material)}) 도 겉 코팅이 아니라 실제 그대로입니다` })
+        break
+      case 'weight':
+        checks.push({ key: 'weight', weight: 1, text: `무게 ${num(c.kg)} kg — 제 저울은 ${num(s.weightKg, 2)} kg` })
+        break
+      case 'crossover':
+        if (c.hz.length) checks.push({ key: 'xo', weight: 1, text: `크로스오버 ${c.hz.map(hz).join(', ')} 도 음향 교차 (${s.crossoverHz.map(hz).join(', ')}) 와 맞습니다` })
+        break
+    }
+  }
+  const g = draft.sheet.graphs
+  if (g.response && g.impedance && g.distortion && g.directivity)
+    checks.push({ key: 'graphs', weight: 2, text: `그래프 4장 (응답·임피던스·왜곡·지향성) 도 전부 공개했습니다 — 숨길 게 없다는 뜻입니다` })
+  // 가중 섞기: 무게 큰 것이 앞에 오기 쉽게 (씨앗 고정)
+  const order = checks
+    .map((c) => ({ c, r: (hash(`${seed}:hc:${c.key}`) % 1000) / 1000 / c.weight }))
+    .sort((a, b) => a.r - b.r)
+    .map((o) => o.c.text)
+  const take = order.slice(0, 2 + (seed % 2))
+  const open = pick(
+    [
+      (t: string) => `주장 ${n}건을 하나씩 측정에 대 봤는데 고칠 곳이 없고, 특히 ${t}.`,
+      (t: string) => `빨간 펜을 들었다가 내려놓았습니다 — 주장 ${n}건 모두 측정 안이고, ${t}.`,
+      (t: string) => `스펙표 ${n}줄이 측정과 같은 말을 합니다: ${t}.`,
+      (t: string) => `거짓말 탐지기 바늘이 ${n}번 모두 가만히 있었고, 무엇보다 ${t}.`,
+    ],
+    seed,
+    30,
+  )
+  if (!take.length) return `주장 ${n}건 모두 측정과 맞습니다.`
+  return `${open(take[0])}${take.slice(1).map((t, i) => ` ${pick(['또', '그리고', '게다가'], seed, 34 + i)} ${t}.`).join('')}`
 }
 
 export function writeReview(x: ReviewInput): Review {
@@ -327,7 +439,12 @@ export function writeReview(x: ReviewInput): Review {
   const paragraphs: string[] = []
   const intro = pick(rv.intros, seed, 2)(m)
   paragraphs.push([intro, ...skel.slice(0, 2).map((f, i) => line(f, 10 + i))].join(' '))
-  const p2 = [...skel.slice(2).map((f, i) => line(f, 20 + i)), specWhy(x), compareLine(x, name)].filter((s): s is string => !!s)
+  const cmp = compareLine(
+    x.history,
+    { name, price: draft.price, units: draft.units, sheet: m.sheet, overall, scene: x.scene ?? m.scene, costTotal: cost.total },
+    seed,
+  )
+  const p2 = [...skel.slice(2).map((f, i) => line(f, 20 + i)), specWhy(x), cmp].filter((s): s is string => !!s)
   if (p2.length) paragraphs.push(p2.join(' '))
 
   // 정직
@@ -379,20 +496,8 @@ export function writeReview(x: ReviewInput): Review {
         `${pick(['스펙표를 측정과 맞춰 봤습니다. 들통난 것들:', '광고와 마이크가 의견이 달랐습니다:', '숫자를 하나씩 클리페에 넣었습니다:'], seed, 5)} ${caught.slice(0, 2).join(' ')}${worst.length > 2 ? ` (그 밖에 ${worst.length - 2}건 — 아래 목록)` : ''}`,
       )
     else if (worst.length) parts.push(`거짓말은 없지만 말을 아낀 곳이 ${worst.length}군데 있습니다: ${caught[0]}`)
-    else if (!missing.length)
-      parts.push(
-        pick(
-          [
-            '스펙표의 숫자를 전부 측정과 맞춰 봤습니다. 전부 맞습니다. 리뷰어로서 할 일이 줄어 서운할 정도입니다.',
-            `주장 ${verdicts.length}건을 하나씩 측정에 대 봤습니다. ${verdicts.length}건 모두 참입니다.`,
-            `스펙표가 측정과 같은 말을 합니다 (주장 ${verdicts.length}건 모두 참). 액자에 넣어도 되겠습니다.`,
-            `거짓말 탐지기를 켰는데 바늘이 안 움직였습니다. 주장 ${verdicts.length}건 전부 측정 안입니다.`,
-          ],
-          seed,
-          5,
-        ),
-      )
-    else parts.push(`적은 주장 ${verdicts.length}건은 측정과 맞습니다. 다만 적은 게 적을수록 맞추기도 쉽습니다.`)
+    else if (!missing.length) parts.push(honestSheetText(x, seed))
+    else parts.push(`적은 주장 ${verdicts.length}건은 측정과 맞습니다 — 다만 적은 게 적을수록 맞추기도 쉽습니다.`)
     paragraphs.push(parts.join(' '))
   }
 
@@ -417,9 +522,28 @@ export function writeReview(x: ReviewInput): Review {
   const mult = draft.price / Math.max(unitCost, 1)
   let pr = `원가 (BOM) 는 한 짝 ≈ ${won(cost.total)}${draft.units === 2 ? ` (한 쌍 ${won(unitCost)})` : ''}, 판매가 ${won(draft.price)} — 원가의 ${num(mult)}배. 성능을 반영한 적정가는 ≈ ${won(x.fair)} 입니다.`
   if (draft.price < unitCost) pr += ' 원가보다 싸게 팝니다.'
-  else if (scores.price >= 90) pr += pick([' 가격은 정직합니다.', ' 가성비라는 말이 아깝지 않습니다.', ' 값은 숫자만큼 합니다.'], seed, 7)
-  else if (scores.price >= 50) pr += ' 조금 비싸지만 납득은 됩니다.'
-  else pr += pick([' 이 값의 대부분은 광고 문구 인쇄비로 보입니다.', ' 브랜드 스티커 값이 꽤 비쌉니다.', ` 같은 돈이면 이 원가로 ${num(mult)}${draft.units === 2 ? '쌍' : '짝'}을 만들겠습니다.`], seed, 8)
+  else if (scores.price >= 90) {
+    const under = x.fair - draft.price
+    pr += pick(
+      [
+        under > 0 ? ` 적정가보다 ${won(under)} 아래라 가격은 정직합니다.` : ` 적정가와 같은 값 — 가격은 정직합니다.`,
+        ` 성능 ${num(scores.spec, 0)}점에 원가의 ${num(mult)}배면 가성비라는 말이 아깝지 않습니다.`,
+        ` 값은 숫자만큼 합니다 (적정가 대비 ${num((100 * draft.price) / Math.max(x.fair, 1), 0)} %).`,
+      ],
+      seed,
+      7,
+    )
+  } else if (scores.price >= 50) pr += ` 적정가보다 ${num((100 * draft.price) / Math.max(x.fair, 1) - 100, 0)} % 비싸지만 납득은 됩니다.`
+  else
+    pr += pick(
+      [
+        ` 적정가의 ${num(draft.price / Math.max(x.fair, 1))}배 — 이 값의 대부분은 광고 문구 인쇄비로 보입니다.`,
+        ` 브랜드 스티커 값이 ${won(draft.price - x.fair)} 입니다.`,
+        ` 같은 돈이면 이 원가로 ${num(mult)}${draft.units === 2 ? '쌍' : '짝'}을 만들겠습니다.`,
+      ],
+      seed,
+      8,
+    )
   const big = [...cost.lines].sort((a, b) => b.cost - a.cost)[0]
   if (big && big.cost > 0.5 * cost.total && cost.total > 0) pr += ` 원가의 ${num((100 * big.cost) / cost.total, 0)} % 가 "${big.label}" 입니다.`
   paragraphs.push(pr)
@@ -444,7 +568,7 @@ export function writeReview(x: ReviewInput): Review {
     }
   }
 
-  const verdictLine = `${rv.outros[starBucket(stars)]} (종합 ${num(overall, 0)}점)`
+  const verdictLine = `${verdictWhy(x, stars, seed, rv)} (종합 ${num(overall, 0)}점)`
   return {
     headline,
     paragraphs,

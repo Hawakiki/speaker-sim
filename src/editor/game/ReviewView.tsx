@@ -5,7 +5,7 @@
  * (요약·하이라이트·장단점…) 이 없을 수 있어 있는 것만 보여 준다.
  */
 import type { ReactNode } from 'react'
-import type { ClaimVerdictKind, MeasuredSheet, ProductRelease, PublishedGraphs, SpecClaim, SpecClaimKind } from '../../game'
+import { SPEC_GRADE, type ClaimVerdictKind, type MeasuredSheet, type ProductRelease, type PublishedGraphs, type SpecClaim, type SpecClaimKind } from '../../game'
 import { EditorHelpTip } from '../help/EditorHelpTip'
 import type { EditorHelpKey } from '../help/editorHelpText'
 import { releaseDate, UNITS_LABEL } from './companyOps'
@@ -152,7 +152,7 @@ export function ReviewView({ release, companyName }: { readonly release: Product
           )}
           <Section title="점수" help="reviewScores">
             <div className="gm-scores">
-              <ScoreBar label="성능" help="scoreSpec" value={scores.spec} />
+              <ScoreBar label="성능" help="scoreSpec" value={scores.spec} cut={SPEC_GRADE} />
               <ScoreBar label="철의 법칙" help="scoreIronLaw" value={scores.ironLaw} />
               <ScoreBar label="현실성" help="scoreRealism" value={scores.realism} />
               <ScoreBar label="정직도" help="scoreHonesty" value={scores.honesty} />

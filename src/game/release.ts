@@ -25,6 +25,8 @@ export function pastReleases(company: CompanyState | null | undefined, n = 5): P
     units: r.draft.units,
     measured: r.report.measured,
     overall: r.report.overall ?? overallScore(r.report.scores),
+    scene: r.scene,
+    costTotal: r.report.cost.total,
   }))
 }
 

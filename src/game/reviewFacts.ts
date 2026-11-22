@@ -12,7 +12,7 @@
  *     위아래 간섭 딥 = 수직 ±15° 의 300 Hz–10 kHz 최저 (≤ −6 dB, 웨이 2개 이상)
  *     빔 = 음향 출력 DI 2–8 kHz 평균 ≥ 8 dB, 넓음 = 수평 60° 1–10 kHz 평균 ≥ −3 dB 이고 DI < 5 dB
  *   최대 음압: 저음 (f6 위 첫 톤)·고음 (대역 끝 톤) 에서 먼저 걸리는 한계 (행정·열·코일 사망·포트) 와 그 입력,
- *     상자 대비 = 측정 − (100 + 10·log₁₀(V/10 L)) (scores.ts) — ±5 dB 넘으면 눈에 띔.
+ *     상자 대비 = 측정 − (100 + 8·log₁₀(V/10 L)) (scores.ts expectedMaxSpl) — ±5 dB 넘으면 눈에 띔.
  *   코일 사망: 90 dB 레벨에서 죽는 톤 (가장 크게), 대역 안에서 최대 음압 한계가 코일 사망인 톤.
  *   포트 바람 소리: 저음 톤 (f6/1.5 위, 200 Hz 이하) 의 한계가 포트 공기 속도.
  *   PR·포트 동물원: 포트 + PR ≥ 3 이면 동물원, PR 이 있으면 PR.
@@ -28,7 +28,7 @@ import { HF_WAY_SUFFIX } from '../scene/physics'
 import type { DiaphragmMaterialId, SpeakerScene } from '../scene/types'
 import { DIAPHRAGM_MATERIALS } from '../sim/materials'
 import type { Measurement } from './measure'
-import { etaFromSpl1W, expectedMaxSpl, ironLawF3 } from './scores'
+import { bassRelOctaves, etaFromSpl1W, expectedMaxSpl } from './scores'
 import { hz, num } from './verdicts'
 import type { CostBreakdown, ProductDraft, Scores } from './types'
 
@@ -102,7 +102,7 @@ export function partName(scene: SpeakerScene, id: string | null): string {
 const LIMIT_TEXT = { excursion: '진동판 행정 (Xmax)', thermal: '코일 열', coilDeath: '코일 사망', port: '공기 속도 (바람 소리)' } as const
 const MAGNET = { ferrite: '페라이트', neodymium: '네오디뮴', alnico: '알니코' } as const
 const EXOTIC: readonly DiaphragmMaterialId[] = ['beryllium', 'diamond', 'ceramic', 'magnesium', 'titanium']
-const matName = (id: DiaphragmMaterialId) => DIAPHRAGM_MATERIALS[id].name.replace(/\s*\(.*\)$/, '')
+export const matName = (id: DiaphragmMaterialId): string => DIAPHRAGM_MATERIALS[id].name.replace(/\s*\(.*\)$/, '')
 /** 혼·웨이브가이드·압축 드라이버가 있음 */
 export const hasHorn = (m: Measurement): boolean =>
   m.drivers.some((d) => d.model.compression) || m.scene.connectors.some((c) => c.kind === 'horn' || (c.kind === 'driver' && c.horn !== undefined))
@@ -136,8 +136,8 @@ function bassFact(x: FactInput): Fact {
       avoidIf: deep ? '층간 소음에 민감한 집' : undefined,
     }
   }
-  const fExp = V > 0 ? ironLawF3(ETA_86, V) : NaN
-  const rel = Number.isFinite(fExp) ? Math.log2(fExp / m.f3Half) : 0
+  const oct = bassRelOctaves(m)
+  const rel = Number.isFinite(oct) ? oct : 0
   if (f6 <= 40 && V <= 0.03)
     return {
       id: 'bass.deepSmall',
@@ -306,6 +306,7 @@ function dirFacts(x: FactInput): Fact[] {
   const up = row(d.vertical, 15)
   const down = row(d.vertical, -15)
   const asym = meanOf(Float64Array.from(ii, (i) => Math.abs(up[i] - down[i])), [...ii.keys()])
+  const asymDb = asym < 0.005 ? '0.01 dB 미만' : `${num(asym, 2)} dB`
   const coax = m.drivers.some((x) => x.model.coaxial)
   const ways = m.sheet.crossoverHz.length + 1
   if (coax && asym < 0.5)
@@ -314,13 +315,13 @@ function dirFacts(x: FactInput): Fact[] {
       topic: 'dir',
       salience: 1.0,
       tone: 'good',
-      highlight: `위 15° 와 아래 15° 응답 차이: 평균 ${num(asym, 2)} dB (${hz(lo)}–${hz(hi)})`,
+      highlight: `위 15° 와 아래 15° 응답 차이: 평균 ${asymDb} (${hz(lo)}–${hz(hi)})`,
       lines: [
-        `동축이라 위아래가 대칭입니다: 위 15° 와 아래 15° 가 평균 ${num(asym, 2)} dB 차이. 의자 높이를 신경 쓸 필요가 없습니다.`,
-        `마이크를 위로 15°, 아래로 15° 옮겨도 곡선이 같습니다 (차이 ${num(asym, 2)} dB) — 트위터가 우퍼 한가운데 있는 덕입니다.`,
+        `동축이라 위아래가 대칭입니다: 위 15° 와 아래 15° 가 평균 ${asymDb} 차이. 의자 높이를 신경 쓸 필요가 없습니다.`,
+        `마이크를 위로 15°, 아래로 15° 옮겨도 곡선이 같습니다 (차이 ${asymDb}) — 트위터가 우퍼 한가운데 있는 덕입니다.`,
       ],
-      headlines: [`${q} 위에서 들어도 아래에서 들어도 (차이 ${num(asym, 2)} dB)`, `${q} 동축의 위아래 대칭, ${num(asym, 2)} dB`],
-      pro: `위아래 대칭 지향성 (동축, 차이 ${num(asym, 2)} dB)`,
+      headlines: [`${q} 위에서 들어도 아래에서 들어도 (차이 ${asymDb})`, `${q} 동축의 위아래 대칭, ${asymDb}`],
+      pro: `위아래 대칭 지향성 (동축, 차이 ${asymDb})`,
       forWhom: '서서도 앉아서도 듣는 분, 모니터를 눕혀 쓸 분',
     })
   else if (!coax && ways >= 2 && asym >= 3)
@@ -329,10 +330,10 @@ function dirFacts(x: FactInput): Fact[] {
       topic: 'dir',
       salience: 0.35 + Math.min(0.3, (asym - 3) / 10),
       tone: 'bad',
-      highlight: `위 15° 와 아래 15° 응답 차이: 평균 ${num(asym, 2)} dB`,
-      lines: [`위 15° 와 아래 15° 가 평균 ${num(asym, 2)} dB 다릅니다. 귀 높이를 트위터에 맞추십시오.`],
+      highlight: `위 15° 와 아래 15° 응답 차이: 평균 ${asymDb}`,
+      lines: [`위 15° 와 아래 15° 가 평균 ${asymDb} 다릅니다. 귀 높이를 트위터에 맞추십시오.`],
       headlines: [`${q} 귀 높이가 맞아야 들린다`],
-      con: `위아래로 고개를 움직이면 소리가 달라짐 (${num(asym, 2)} dB)`,
+      con: `위아래로 고개를 움직이면 소리가 달라짐 (${asymDb})`,
     })
   if (ways >= 2) {
     let dip = 0
@@ -460,7 +461,7 @@ function limitFacts(x: FactInput): Fact[] {
     highlight: `1 m 연속 최대 ${num(ms)} dB — ${limBare}`,
     lines: [
       `1 m 연속 최대 음압은 ${num(ms)} dB 입니다.${rel} 어디서 막히나: ${lim}.`,
-      `볼륨을 끝까지 돌려 봤습니다. ${lim} — 대역 평균 ${num(ms)} dB.${rel}`,
+      `볼륨을 끝까지 돌려 보니 ${lim} — 대역 평균 ${num(ms)} dB.${rel}`,
     ],
     headlines:
       tone === 'good'
