@@ -435,16 +435,14 @@ describe('혼 예제', () => {
 
   /*
    * (a) 혼 모니터 (examples.ts HORN_MONITOR_DESIGN). 고정값 (측정 → 허용):
-   *   halfSpace 100 Hz–15 kHz 폭 ≈ 2.13 dB (< 2.3, 아래 주석), 음향 교차 ≈ 1.25 kHz (1.1–1.45 kHz).
+   *   halfSpace 100 Hz–15 kHz 폭 ≈ 1.42 dB (< 1.8), 음향 교차 ≈ 1.25 kHz (1.1–1.45 kHz).
    *   스피노라마 (freeSpace + 회절, 2 m → 1 m) SP DI: 1 kHz ≈ 7.0, 3 kHz ≈ 10.3, 8 kHz ≈ 10.6 dB (±0.7 dB)
    *   — 15" 콘이 1 kHz 에서 이미 좁고 혼이 3 kHz 위를 90°×50° 로 이어받는 혼 모니터의 전형 (DI 가 교차에서 매끈).
    */
   it('(a) 혼 모니터: 축상 평탄, 교차 ≈ 1.25 kHz, SP DI', () => {
     const f = logFrequencies(100, 15000, 24)
     const r = simulateScene(HORN_MONITOR, f, air)
-    // 2.13 dB: 혼 빔을 평평한 꼭대기로 바꾼 뒤 (directivity.hornBeamShape) 혼 DI 가 ≈ 1 dB 내려가 3–15 kHz 축상이
-    // 우퍼 대역보다 ≈ 1 dB 낮다 (예제 HF 이득·셸프는 가우스 빔에 맞춰 둔 값 — 다시 맞추기 전까지 여유 2.3)
-    expect(spread(r.splDb)).toBeLessThan(2.3)
+    expect(spread(r.splDb)).toBeLessThan(1.8)
     const xo = crossover(simulateScene(HORN_MONITOR, logFrequencies(600, 3000, 96), air), 'woofer', 'hf')
     expect(xo).toBeGreaterThan(1100)
     expect(xo).toBeLessThan(1450)
