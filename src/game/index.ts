@@ -20,3 +20,4 @@ export {
 } from './scores'
 export { judgeClaim, PENALTY, HIDDEN_GRAPH_PENALTY, MISSING_CLAIM_PENALTY, EMPTY_SHEET_PENALTY, coreClaimKinds } from './verdicts'
 export { reputationWeight } from './company'
+export { designSimilarity, LINEAGE_SIMILARITY } from './reviewCompare'

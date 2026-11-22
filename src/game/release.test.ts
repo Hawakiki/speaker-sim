@@ -6,7 +6,9 @@ import {
   AD_JUDGES,
   addRelease,
   autoSheet,
+  designSimilarity,
   estimateCost,
+  LINEAGE_SIMILARITY,
   exportCompany,
   importCompany,
   JUDGE_STEPS,
@@ -244,7 +246,10 @@ describe('리뷰 글감·정보 숨김', () => {
     let company = newCompany('비교 음향')
     company = addRelease(company, { id: 'a', releasedAt: '2026-11-22T00:00:00Z', draft: { ...draft, name: '1호기' }, scene: TWO_WAY_SEALED, report: first })
     const r = honestRelease(HIDDEN_WOOFER_COAX, pastReleases(company))
-    expect(r.review.paragraphs.join(' ')).toMatch(/지난번 제품 「1호기」 에서 설계를 바꿨습니다: .*(좋아진 것|나빠진 것) — .*→/)
+    // 유닛이 다 다른 제품이라 후속작처럼 말하지 않고 (설계를 바꿨다 X), 계열이 다른 직전 출시작과 숫자만 견준다
+    const t = r.review.paragraphs.join(' ')
+    expect(t).toMatch(/계열이 다른 직전 출시작 「1호기」.*(좋아진 것|나빠진 것) — .*→/)
+    expect(t).not.toMatch(/설계를 바꿨습니다/)
     expect(pastReleases(null)).toEqual([])
   })
 
@@ -261,7 +266,7 @@ describe('리뷰 글감·정보 숨김', () => {
     const r = judgeRelease(sigma2, d2, { measurement: m2, history: pastReleases(company) })
     const t = r.review.paragraphs.join(' ')
     console.log(`[SIGMA 2세대] ${r.review.headline} / ${r.review.verdictLine}\n${r.review.paragraphs.join('\n')}`)
-    expect(t).toMatch(/지난번 제품 「HAWAKIKI 6767676 SIGMA SIGMA SIGMA」 에서 설계를 바꿨습니다/)
+    expect(t).toMatch(/같은 계열 전작 「HAWAKIKI 6767676 SIGMA SIGMA SIGMA」 에서 설계를 바꿨습니다/)
     expect(t).not.toMatch(/숨은 우퍼 동축 모니터/)
     expect(t).toMatch(/포트 「슬롯」을 없앰 \(밀폐형으로\)/)
     expect(t).toMatch(/숨은 우퍼 1·숨은 우퍼 2 자리를 옮김/)
@@ -277,7 +282,7 @@ describe('리뷰 글감·정보 숨김', () => {
     const again = judgeRelease(sigma2, { ...d2, name: 'ULTRA SIGMA 리마스터', price: 1_290_000 }, { measurement: m2, history: pastReleases(company) })
     const t2 = again.review.paragraphs.join(' ')
     expect(t2).toMatch(/「HAWAKIKI ULTRA SIGMA 6767 AURA FARMING」(과|와) 설계가 똑같습니다 — 이름·스펙표·가격만 바꿔 다시 냈군요 \(판매가 99만 원 → 129만 원\)/)
-    expect(t2).toMatch(/설계가 다른 그 전 제품 「HAWAKIKI 6767676 SIGMA SIGMA SIGMA」 에서 설계를 바꿨습니다/)
+    expect(t2).toMatch(/설계가 다른 같은 계열 전작 「HAWAKIKI 6767676 SIGMA SIGMA SIGMA」 에서 설계를 바꿨습니다/)
     // 장면 없는 예전 기록 + 숫자가 같으면 "거의 같다" 만 (비난 없음)
     const old = pastReleases(company).map((p) => ({ ...p, scene: undefined, costTotal: undefined }))
     const t3 = judgeRelease(sigma2, d2, { measurement: m2, history: old }).review.paragraphs.join(' ')
@@ -670,5 +675,30 @@ describe('회사', () => {
     delete raw2.releases[0].scene.connectors
     expect(importCompany(JSON.stringify(raw2))).toBeNull()
     expect(loadCompany(memStore())).toBeNull()
+  })
+})
+
+describe('지난 제품 비교: 가장 닮은 같은 계열 전작', () => {
+  it('닮음: 같은 유닛으로 슬롯만 없앤 2세대는 같은 계열, 유닛이 다 다른 제품은 아님', () => {
+    expect(designSimilarity(HIDDEN_WOOFER_COAX, SIGMA_SEALED)).toBeGreaterThanOrEqual(LINEAGE_SIMILARITY)
+    expect(designSimilarity(TWO_WAY_SEALED, SIGMA_SEALED)).toBeLessThan(LINEAGE_SIMILARITY)
+    expect(designSimilarity(SIGMA_SEALED, SIGMA_SEALED)).toBeCloseTo(1, 12)
+  })
+
+  it('사용자 상황: 1세대 (슬롯) → 다른 계열 제품 → 2세대 출시면 바로 앞 제품이 아니라 1세대와 비교', () => {
+    const slot = HIDDEN_WOOFER_COAX
+    const other = TWO_WAY_SEALED // 사이에 낸 다른 계열 (사용자: 드비알레 개짭)
+    const m1 = measured(slot)
+    const mo = measured(other)
+    let company = newCompany('HAWAKIKI')
+    const d1 = { ...draftOf(autoSheet(slot, m1.sheet), 300_000), name: 'SIGMA 1세대' }
+    company = addRelease(company, { id: 'a', releasedAt: '2026-11-22T00:00:00Z', draft: d1, scene: slot, report: judgeRelease(slot, d1, { measurement: m1 }) })
+    const d2 = { ...draftOf(autoSheet(other, mo.sheet), 3_000_000), name: '잼미니알레알레' }
+    company = addRelease(company, { id: 'b', releasedAt: '2026-11-22T01:00:00Z', draft: d2, scene: other, report: judgeRelease(other, d2, { measurement: mo }) })
+    const m3 = measured(SIGMA_SEALED)
+    const d3 = { ...draftOf(autoSheet(SIGMA_SEALED, m3.sheet), 300_000), name: 'SIGMA 2세대' }
+    const t = judgeRelease(SIGMA_SEALED, d3, { measurement: m3, history: pastReleases(company) }).review.paragraphs.join(' ')
+    expect(t).toMatch(/같은 계열 전작 「SIGMA 1세대」 에서 설계를 바꿨습니다/)
+    expect(t).not.toMatch(/잼미니알레알레/)
   })
 })

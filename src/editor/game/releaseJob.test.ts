@@ -24,6 +24,9 @@ describe('출시 계산 요청', () => {
     const history = [{ name: '시험 북쉘프 1', price: 250_000, units: 2 as const, measured: first.report.measured, overall: 40 }]
     const r = runReleaseJob({ id: 2, kind: 'judge', scene: TWO_WAY_SEALED, draft, history })
     if (r.kind !== 'judge') throw new Error(r.kind)
-    expect(r.report.review.paragraphs.join(' ')).toMatch(/지난번 제품 「시험 북쉘프 1」/)
+    // 설계 기록이 없는 지난 출시는 계열을 모르니 중립으로
+    const t = r.report.review.paragraphs.join(' ')
+    expect(t).toMatch(/직전 출시작 「시험 북쉘프 1」/)
+    expect(t).not.toMatch(/계열이 다른 직전 출시작/)
   })
 })
