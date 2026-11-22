@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "name": "깊은 저음 알루미늄 2웨이 (뒤 포트)",
+  "enclosures": [
+    {
+      "id": "box",
+      "name": "본체",
+      "size": [
+        0.2,
+        0.34,
+        0.575
+      ],
+      "position": [
+        0,
+        0.17,
+        -0.16749999999999998
+      ],
+      "yawDeg": 0,
+      "wall": 0.018,
+      "dividers": []
+    }
+  ],
+  "chambers": [
+    {
+      "id": "main",
+      "enclosureId": "box",
+      "cell": 0,
+      "fill": {
+        "material": "polyester",
+        "packingDensity": 10,
+        "fraction": 0.5
+      }
+    }
+  ],
+  "connectors": [
+    {
+      "id": "tweeter",
+      "name": "트위터",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          0,
+          0.1
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "kind": "driver",
+      "modelId": "tw25",
+      "reversed": false,
+      "terminals": {
+        "plus": "gnd",
+        "minus": "tweeter.3"
+      }
+    },
+    {
+      "id": "driver",
+      "name": "내 우퍼 2",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          0,
+          -0.065
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "kind": "driver",
+      "modelId": "my-woofer-2",
+      "reversed": false,
+      "terminals": {
+        "plus": "driver.2",
+        "minus": "gnd"
+      }
+    },
+    {
+      "id": "port",
+      "name": "포트",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "-z",
+        "uv": [
+          0,
+          0.045
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "kind": "port",
+      "crossSection": {
+        "shape": "round",
+        "diameter": 0.075
+      },
+      "length": 0.45
+    }
+  ],
+  "network": {
+    "ampNode": "amp",
+    "parts": [
+      {
+        "id": "driver-L1",
+        "a": "amp",
+        "b": "driver.2",
+        "kind": "L",
+        "henries": 0.00299230720877874,
+        "dcr": 1.196922883511496
+      },
+      {
+        "id": "driver-C2",
+        "a": "driver.2",
+        "b": "gnd",
+        "kind": "C",
+        "farads": 0.0000016002152776418326,
+        "esr": 0.02
+      },
+      {
+        "id": "tweeter-C1",
+        "a": "amp",
+        "b": "tweeter.1",
+        "kind": "C",
+        "farads": 0.000010193798869532453,
+        "esr": 0.02
+      },
+      {
+        "id": "tweeter-L2",
+        "a": "tweeter.1",
+        "b": "gnd",
+        "kind": "L",
+        "henries": 0.00046973025190805536,
+        "dcr": 0.18789210076322213
+      },
+      {
+        "id": "tweeter-Rs",
+        "a": "tweeter.1",
+        "b": "tweeter.3",
+        "kind": "R",
+        "ohms": 4.1957158023388
+      },
+      {
+        "id": "tweeter-Rp",
+        "a": "tweeter.3",
+        "b": "gnd",
+        "kind": "R",
+        "ohms": 0.6913156861475013
+      }
+    ]
+  },
+  "drive": {
+    "voltage": 2.83,
+    "amplifier": {
+      "dampingFactor": 1000000
+    },
+    "cable": null
+  },
+  "listening": {
+    "position": [
+      0,
+      0.27,
+      1
+    ]
+  },
+  "driverModels": [
+    {
+      "id": "tw25",
+      "name": "TW-25 알루미늄 돔 트위터 1\"",
+      "role": "tweeter",
+      "ts": {
+        "Re": 4.8,
+        "Le": 0.00005,
+        "Fs": 650,
+        "Qms": 1.4,
+        "Qes": 0.9,
+        "Vas": 0.00003,
+        "Sd": 0.00085,
+        "Xmax": 0.0003
+      },
+      "sealedRear": true,
+      "material": {
+        "material": "aluminum",
+        "thickness": 0.00004
+      },
+      "geometry": {
+        "frameDiameter": 0.104,
+        "cutoutDiameter": 0.075,
+        "depth": 0.03,
+        "displacement": 0.00008,
+        "acousticCenterDepth": 0.002,
+        "diaphragm": "dome"
+      }
+    },
+    {
+      "id": "my-woofer-2",
+      "name": "내 우퍼 2",
+      "role": "woofer",
+      "ts": {
+        "Re": 10.679653546299221,
+        "Le": 0.0007563937895418274,
+        "Fs": 30.049033443468524,
+        "Qms": 4.622700981674237,
+        "Qes": 0.9429196918476854,
+        "Vas": 0.024991816304807776,
+        "Sd": 0.013273228961416876,
+        "Xmax": 0.007739975286451551
+      },
+      "material": {
+        "material": "aluminum",
+        "thickness": 0.0003
+      },
+      "surround": {
+        "mass": 0.005902023431851436,
+        "area": 0.004084070449666731,
+        "stiffness": 2713114.607415097,
+        "loss": 0.25
+      },
+      "nonlinear": {
+        "bl": [
+          1,
+          -0.019780845952966312,
+          0.131532774172281,
+          -0.026167753764941355,
+          -0.29932777354285756,
+          0.012372552997238584,
+          0.0758807401243467,
+          -0.0013350245021543508,
+          -0.005871472634396512
+        ],
+        "kms": [
+          1,
+          -0.0053379139906562425,
+          0.15044476007427846,
+          -0.006083796891071309,
+          0.17146686237732736
+        ],
+        "le": [
+          1,
+          -0.02491991772837103,
+          -0.0000698632379188408,
+          0.0019737540830361638,
+          -0.002000429617955812
+        ],
+        "xmech": 0.0145,
+        "powerRating": 26.005998646534465,
+        "thermal": {
+          "rthVc": 2.534614602017394,
+          "cthVc": 4.104226532108031,
+          "rthMag": 3.617812081328659,
+          "cthMag": 618.7515889290463
+        }
+      },
+      "geometry": {
+        "frameDiameter": 0.1618,
+        "cutoutDiameter": 0.152,
+        "depth": 0.11507168762489799,
+        "displacement": 0.0003468887125706766,
+        "acousticCenterDepth": 0.011208334443618283,
+        "diaphragm": "cone"
+      },
+      "design": {
+        "version": 1,
+        "role": "woofer",
+        "diaphragm": {
+          "shape": "cone",
+          "effectiveDiameter": 0.13,
+          "material": "aluminum",
+          "thickness": 0.0003
+        },
+        "suspension": {
+          "surround": "rubber",
+          "surroundProfile": "multiRoll",
+          "surroundWidth": 0.02,
+          "surroundThickness": 0.0012,
+          "stiffness": 1000,
+          "travel": 0.0145
+        },
+        "coil": {
+          "diameter": 0.039,
+          "windingHeight": 0.023,
+          "layers": 2,
+          "wire": "ccaw",
+          "wireDiameter": 0.00025,
+          "former": "glassFiber"
+        },
+        "motor": {
+          "magnet": "neodymium",
+          "magnetMass": 0.55,
+          "gapHeight": 0.008,
+          "shortingRing": true,
+          "ferrofluid": false
+        }
+      }
+    }
+  ]
+}

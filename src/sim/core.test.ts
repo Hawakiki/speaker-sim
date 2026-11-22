@@ -102,3 +102,13 @@ describe('Circuit (MNA)', () => {
     expect(() => c.solve(1)).toThrow(/singular/)
   })
 })
+
+describe('주파수 의존 전압원', () => {
+  it('V(ω) 함수를 주면 주파수마다 그 값으로 구동', () => {
+    const c = new Circuit()
+    c.voltageSource('in', GND, (w) => new Complex(w / 100, 0))
+    c.resistor('in', GND, 10)
+    expect(c.solve(100).voltage('in').re).toBeCloseTo(1, 12)
+    expect(c.solve(500).voltage('in').re).toBeCloseTo(5, 12)
+  })
+})

@@ -8,6 +8,9 @@ pnpm dev        # 개발 서버
 pnpm check      # lint + typecheck + test
 pnpm build      # dist/ 정적 빌드
 pnpm preview    # 빌드 결과 미리보기
+
+# 설계 JSON 분석 보고서 (옵션은 tools/analyze.run.ts 머리 주석)
+ANALYZE_FILE="설계.json" pnpm analyze
 ```
 
 ## 배포

@@ -1,6 +1,16 @@
-import { useState } from 'react'
-import type { BoxType, DesignParams, Evaluation } from './design'
+import { useId, useMemo } from 'react'
+import { evaluateRealism } from '../realism/evaluate'
+import type { Finding } from '../realism/types'
+import { CableSection } from './CableSection'
+import type { DesignParams, Evaluation } from './design'
+import { EnclosureSection } from './EnclosureSection'
+import { Derived, NumberField } from './fields'
+import { formatDbDelta } from './format'
+import { HelpTip } from './help/HelpTip'
+import { HELP_TEXT, type HelpKey } from './help/helpText'
 import { CUSTOM_DRIVER, DRIVER_PRESETS } from './presets'
+import { RealismContext, realismInputFromDesign, targetTopic } from './realism'
+import { RealismPanel } from './RealismPanel'
 
 interface Props {
   params: DesignParams
@@ -9,143 +19,117 @@ interface Props {
 }
 
 export function ParamPanel({ params, onChange, evaluation }: Props) {
-  const set = <K extends keyof DesignParams>(key: K) => (v: DesignParams[K]) => onChange({ ...params, [key]: v })
+  const patch = (p: Partial<DesignParams>) => onChange({ ...params, ...p })
   // 드라이버 값을 직접 고치면 프리셋 이름을 떼어 '직접 입력' 으로
   const setDriver = <K extends keyof DesignParams>(key: K) => (v: DesignParams[K]) =>
     onChange({ ...params, [key]: v, driverName: CUSTOM_DRIVER })
   const presetIndex = DRIVER_PRESETS.findIndex((d) => d.driverName === params.driverName)
+  const presetId = useId()
+
+  // 현실성: 입력이 바뀔 때마다 다시 계산 (규칙 표 훑기 + 응답 배열 한 번 → 가벼움)
+  const realism = useMemo(() => evaluateRealism(realismInputFromDesign(params, evaluation)), [params, evaluation])
+  const byTopic = useMemo(() => {
+    const m = new Map<HelpKey, Finding[]>()
+    for (const f of realism.findings) {
+      const t = targetTopic(f.target, params)
+      if (t) m.set(t, [...(m.get(t) ?? []), f])
+    }
+    return m
+  }, [realism, params])
 
   return (
-    <aside className="panel">
-      <section>
-        <h2>드라이버</h2>
-        <label className="field field-wide">
-          <span>프리셋</span>
-          <select
-            value={presetIndex}
-            onChange={(e) => {
-              const d = DRIVER_PRESETS[Number(e.target.value)]
-              if (d) onChange({ ...params, ...d })
-            }}
-          >
-            {presetIndex < 0 && <option value={-1}>직접 입력</option>}
-            {DRIVER_PRESETS.map((d, i) => (
-              <option key={d.driverName} value={i}>
-                {d.driverName}
-              </option>
-            ))}
-          </select>
-        </label>
-        <NumberField label="Fs" unit="Hz" value={params.Fs} onChange={setDriver('Fs')} />
-        <NumberField label="Qms" unit="" value={params.Qms} onChange={setDriver('Qms')} />
-        <NumberField label="Qes" unit="" value={params.Qes} onChange={setDriver('Qes')} />
-        <NumberField label="Vas" unit="L" value={params.VasL} onChange={setDriver('VasL')} />
-        <NumberField label="Re" unit="Ω" value={params.Re} onChange={setDriver('Re')} />
-        <NumberField label="Le" unit="mH" value={params.LeMH} onChange={setDriver('LeMH')} allowZero />
-        <NumberField label="Sd" unit="cm²" value={params.SdCm2} onChange={setDriver('SdCm2')} />
-        <NumberField label="Xmax" unit="mm" value={params.XmaxMm} onChange={setDriver('XmaxMm')} />
-      </section>
-
-      <section>
-        <h2>인클로저</h2>
-        <div className="segmented" role="radiogroup" aria-label="인클로저 형식">
-          {(
-            [
-              ['sealed', '밀폐형'],
-              ['ib', '무한 배플'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={params.box === value}
-              className={params.box === value ? 'on' : ''}
-              onClick={() => set('box')(value as BoxType)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {params.box === 'sealed' && (
-          <NumberField label="Vb" unit="L" value={params.VbL} onChange={set('VbL')} />
-        )}
-      </section>
-
-      <section>
-        <h2>앰프 · 케이블</h2>
-        <NumberField label="입력" unit="V" value={params.Vg} onChange={set('Vg')} />
-        <NumberField label="Rg" unit="Ω" value={params.Rg} onChange={set('Rg')} allowZero />
-      </section>
-
-      {evaluation && (
+    <RealismContext value={byTopic}>
+      <aside className="panel">
+        <RealismPanel report={realism} params={params} />
         <section>
-          <h2>계산값</h2>
-          <dl className="derived">
-            <dt>Qts</dt>
-            <dd>{evaluation.ts.Qts.toFixed(3)}</dd>
-            <dt>η₀</dt>
-            <dd>{(evaluation.ts.eta0 * 100).toFixed(2)} %</dd>
-            <dt>감도</dt>
-            <dd>{evaluation.ts.sensitivity2V83.toFixed(1)} dB (2.83 V/1 m)</dd>
-            <dt>Bl</dt>
-            <dd>{evaluation.driver.Bl.toFixed(2)} T·m</dd>
-            <dt>Mms</dt>
-            <dd>{(evaluation.driver.Mms * 1000).toFixed(1)} g</dd>
-            {evaluation.closed && (
-              <>
-                <dt>α</dt>
-                <dd>{evaluation.closed.alpha.toFixed(2)}</dd>
-                <dt>fc</dt>
-                <dd>{evaluation.closed.fc.toFixed(1)} Hz</dd>
-                <dt>Qtc</dt>
-                <dd>{evaluation.closed.Qtc.toFixed(3)}</dd>
-              </>
+          <h2>드라이버</h2>
+          <HelpTip topic="preset">
+            {({ button, panel }) => (
+              <div className="field field-wide">
+                <span className="field-label">
+                  <label htmlFor={presetId}>{HELP_TEXT.preset.term}</label>
+                  {button}
+                </span>
+                <select
+                  id={presetId}
+                  value={presetIndex}
+                  onChange={(e) => {
+                    const d = DRIVER_PRESETS[Number(e.target.value)]
+                    if (d) onChange({ ...params, ...d })
+                  }}
+                >
+                  {presetIndex < 0 && <option value={-1}>직접 입력</option>}
+                  {DRIVER_PRESETS.map((d, i) => (
+                    <option key={d.driverName} value={i}>
+                      {d.driverName}
+                    </option>
+                  ))}
+                </select>
+                {panel}
+              </div>
             )}
-          </dl>
+          </HelpTip>
+          <NumberField topic="Fs" unit="Hz" value={params.Fs} onChange={setDriver('Fs')} />
+          <NumberField topic="Qms" unit="" value={params.Qms} onChange={setDriver('Qms')} />
+          <NumberField topic="Qes" unit="" value={params.Qes} onChange={setDriver('Qes')} />
+          <NumberField topic="Vas" unit="L" value={params.VasL} onChange={setDriver('VasL')} />
+          <NumberField topic="Re" unit="Ω" value={params.Re} onChange={setDriver('Re')} />
+          <NumberField topic="Le" unit="mH" value={params.LeMH} onChange={setDriver('LeMH')} allowZero />
+          <NumberField topic="Sd" unit="cm²" value={params.SdCm2} onChange={setDriver('SdCm2')} />
+          <NumberField topic="Xmax" unit="mm" value={params.XmaxMm} onChange={setDriver('XmaxMm')} />
         </section>
-      )}
-    </aside>
+
+        <EnclosureSection params={params} onChange={patch} />
+        <CableSection params={params} onChange={patch} />
+
+        {evaluation && (
+          <section>
+            <h2>계산값</h2>
+            <dl className="derived">
+              <Derived topic="Qts">{evaluation.ts.Qts.toFixed(3)}</Derived>
+              <Derived topic="eta0">{(evaluation.ts.eta0 * 100).toFixed(2)} %</Derived>
+              <Derived topic="sensitivity">{evaluation.ts.sensitivity2V83.toFixed(1)} dB (2.83 V/1 m)</Derived>
+              <Derived topic="Bl">{evaluation.driver.Bl.toFixed(2)} T·m</Derived>
+              <Derived topic="Mms">{(evaluation.driver.Mms * 1000).toFixed(1)} g</Derived>
+              {evaluation.closed && (
+                <>
+                  <Derived topic="alpha">{evaluation.closed.alpha.toFixed(2)}</Derived>
+                  <Derived topic="fc">{evaluation.closed.fc.toFixed(1)} Hz</Derived>
+                  <Derived topic="Qtc">{evaluation.closed.Qtc.toFixed(3)}</Derived>
+                </>
+              )}
+              {evaluation.vented && <Derived topic="fb">{evaluation.vented.fb.toFixed(1)} Hz</Derived>}
+              {evaluation.pr && (
+                <>
+                  <Derived topic="fsPr">{evaluation.pr.fsPr.toFixed(1)} Hz</Derived>
+                  <Derived topic="fp">{evaluation.pr.fp.toFixed(1)} Hz</Derived>
+                </>
+              )}
+              <Derived topic="ampRout">{evaluation.cable.ampRout.toPrecision(3)} Ω</Derived>
+              <Derived topic="cableRdc">{evaluation.cable.loopRdc.toPrecision(4)} Ω</Derived>
+            </dl>
+
+            <h3>케이블 효과 (SPL 차이)</h3>
+            <dl className="derived">
+              <Derived topic="cableVsIdeal">
+                <DeltaPair d={evaluation.cable.vsIdeal} />
+              </Derived>
+              <Derived topic="cableVsCopper">
+                <DeltaPair d={evaluation.cable.vsCopper} />
+              </Derived>
+            </dl>
+          </section>
+        )}
+      </aside>
+    </RealismContext>
   )
-
 }
 
-interface FieldProps {
-  label: string
-  unit: string
-  value: number
-  onChange: (v: number) => void
-  allowZero?: boolean
-}
-
-function NumberField({ label, unit, value, onChange, allowZero = false }: FieldProps) {
-  const [text, setText] = useState(String(value))
-  const [shown, setShown] = useState(value)
-  // 바깥에서 값이 바뀌면 (프리셋 선택 등) 입력칸도 갱신
-  if (value !== shown) {
-    setShown(value)
-    setText(String(value))
-  }
-  const isValid = (v: number) => Number.isFinite(v) && (allowZero ? v >= 0 : v > 0)
-  const invalid = text.trim() === '' || !isValid(Number(text))
-
+function DeltaPair({ d }: { d: Evaluation['cable']['vsIdeal'] }) {
   return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        inputMode="decimal"
-        value={text}
-        aria-invalid={invalid}
-        onChange={(e) => {
-          setText(e.target.value)
-          const v = Number(e.target.value)
-          if (e.target.value.trim() !== '' && isValid(v)) {
-            setShown(v)
-            onChange(v)
-          }
-        }}
-      />
-      <span className="unit">{unit}</span>
-    </label>
+    <span className="delta-pair">
+      <span>1 kHz {formatDbDelta(d.f1k)}</span>
+      <span>20 kHz {formatDbDelta(d.f20k)}</span>
+    </span>
   )
 }

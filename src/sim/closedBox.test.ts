@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { P_REF, STANDARD_AIR as air } from './air'
 import { Complex } from './complex'
 import { driverFromTS, movingMassWithoutAir, thieleSmall, coneRadius, type TSParams } from './driver'
-import { pistonAirMassMechanical } from './radiation'
+import { Circuit, GND } from './mna'
+import { pistonAirMassMechanical, pistonRadiationImpedance } from './radiation'
 import { logFrequencies } from './sweep'
 import { simulateClosedBox } from './systems/closedBox'
+import { addDriver } from './systems/driverCircuit'
 
 /** 가상의 6.5" 우퍼 (Le = 0 → 해석해와 직접 비교) */
 const TS: TSParams = { name: 'test65', Re: 5.6, Fs: 40, Qms: 4, Qes: 0.45, Vas: 0.02, Sd: 0.0132 }
@@ -95,5 +97,24 @@ describe('밀폐형', () => {
     const r = simulateClosedBox({ driver: withLe, Vb }, f)
     const zc = Math.hypot(TS.Re, 2 * Math.PI * 10000 * 0.5e-3)
     expect(r.impedanceMag[0] / zc).toBeCloseTo(1, 2)
+  })
+})
+
+describe('드라이버 − 단자 노드', () => {
+  it('+/− 를 바꿔 배선하면 음압 위상이 180° 뒤집히고 크기는 같다', () => {
+    const w = 2 * Math.PI * 200
+    const run = (plus: string, minus: string) => {
+      const c = new Circuit()
+      c.voltageSource('amp', GND, 1)
+      const a = coneRadius(drv)
+      addDriver(c, drv, air, { elecPlus: plus, elecMinus: minus, front: 'f', rear: 'r' }, 'd')
+      const front = c.impedance('f', GND, pistonRadiationImpedance(a, air))
+      c.impedance('r', GND, pistonRadiationImpedance(a, air))
+      return c.solve(w).current(front)
+    }
+    const normal = run('amp', GND)
+    const flipped = run(GND, 'amp')
+    expect(flipped.abs() / normal.abs()).toBeCloseTo(1, 12)
+    expect(flipped.add(normal).abs() / normal.abs()).toBeLessThan(1e-12)
   })
 })

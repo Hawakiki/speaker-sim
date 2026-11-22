@@ -1,0 +1,956 @@
+/* ---- 유닛 설계 창 (editor/design) — 편집기 테마 변수 (editor.css) 위에 부품 색만 더함 ---- */
+.editor {
+  --ds-paper: color-mix(in srgb, var(--surface-2) 86%, #3a5a80 14%);
+  --ds-grid: color-mix(in srgb, var(--text-muted) 16%, transparent);
+  --ds-ink: var(--text-secondary);
+  --ds-steel: #7d8894;
+  --ds-steel-edge: #3d444c;
+  --ds-frame: #5d6168;
+  --ds-frame-edge: #2c2e31;
+  --ds-ferrite: #3b3a3f;
+  --ds-neo: #c4cad3;
+  --ds-alnico: #a9744f;
+  --ds-copper: #d2793b;
+  --ds-ccaw: #e09a63;
+  --ds-alwire: #b9c1c9;
+  --ds-ring: #c76a2c;
+  --ds-ferro: rgb(90 60 20 / 0.75);
+  --ds-air: color-mix(in srgb, var(--ed-cat-1) 16%, var(--surface-2));
+  --ds-strain: var(--ed-motion-warn);
+  --ds-accent: var(--ed-accent);
+}
+
+@media (prefers-color-scheme: light) {
+  .editor {
+    --ds-paper: color-mix(in srgb, var(--surface-2) 90%, #9bb6d6 10%);
+    --ds-steel: #8e99a5;
+    --ds-steel-edge: #4b535c;
+    --ds-frame: #6d7178;
+    --ds-ferrite: #4a494f;
+    --ds-ferro: rgb(110 72 24 / 0.6);
+  }
+}
+
+.ds-window {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 100%;
+}
+
+.ds-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px 16px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ds-head-fields {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(130px, 1fr) minmax(130px, 1fr);
+  gap: 0 10px;
+  flex: 1 1 480px;
+}
+
+.ds-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ds-primary {
+  font-weight: 600;
+  border-color: var(--ds-accent) !important;
+}
+
+.ds-target {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.ds-block {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 4px 8px;
+  border-left: 3px solid var(--ed-error);
+  color: var(--ed-error);
+}
+
+.ds-head .ed-status {
+  flex-basis: 100%;
+  margin: 0;
+  min-height: 1.2em;
+}
+
+.ds-cols {
+  display: grid;
+  grid-template-columns: minmax(250px, 290px) minmax(380px, 1fr) minmax(320px, 380px);
+  gap: 12px;
+  align-items: start;
+}
+
+@container (max-width: 1100px) {
+  .ds-cols {
+    grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+  }
+  .ds-results {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 10px;
+  }
+}
+
+@container (max-width: 700px) {
+  .ds-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ds-head-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ds-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ds-group {
+  position: relative;
+  padding-left: 12px;
+}
+
+/* 묶음 왼쪽 띠: 그림의 부품 색과 같은 계열 */
+.ds-group::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+}
+
+.ds-g-dia::before {
+  background: #c9a26a;
+}
+
+.ds-g-sus::before {
+  background: #8f8a84;
+}
+
+.ds-g-coil::before {
+  background: var(--ds-copper);
+}
+
+.ds-g-motor::before {
+  background: var(--ds-steel);
+}
+
+.ds-g-rear::before {
+  background: var(--ed-cat-1);
+}
+
+.ed-field-note {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ds-issue {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  padding: 2px 6px;
+  border-left: 3px solid;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.ds-center {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.ds-h > .helptip-slot:not(:empty) {
+  flex-basis: 100%;
+}
+
+.ds-muted {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* ---- 단면도 ---- */
+.ds-section {
+  width: 100%;
+}
+
+.ds-section svg {
+  display: block;
+}
+
+.ds-paper {
+  fill: var(--ds-paper);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.ds-dim-copper line,
+.ds-dim-copper .ds-arrow {
+  stroke: var(--ds-copper);
+  fill: var(--ds-copper);
+}
+
+.ds-dim-copper text {
+  fill: var(--ds-copper);
+}
+
+.ds-grid line {
+  stroke: var(--ds-grid);
+  stroke-width: 1;
+}
+
+.ds-axis {
+  stroke: var(--ds-ink);
+  stroke-width: 1;
+  stroke-dasharray: 14 3 2 3;
+  opacity: 0.8;
+}
+
+.ds-axis-faint {
+  stroke: var(--ds-ink);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 3;
+  opacity: 0.6;
+}
+
+.ds-mount {
+  stroke: var(--ds-ink);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.55;
+}
+
+.ds-front line {
+  stroke: var(--ds-accent);
+  stroke-width: 1.5;
+}
+
+.ds-front text {
+  fill: var(--ds-accent);
+  font-size: 11px;
+}
+
+.ds-arrow {
+  fill: currentColor;
+}
+
+.ds-front .ds-arrow,
+.ds-front {
+  color: var(--ds-accent);
+}
+
+.ds-section text {
+  font-family: inherit;
+}
+
+.ds-note {
+  fill: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.ds-frame {
+  fill: var(--ds-frame);
+  stroke: var(--ds-frame-edge);
+  stroke-width: 0.8;
+}
+
+.ds-steel {
+  fill: var(--ds-steel);
+  stroke: var(--ds-steel-edge);
+  stroke-width: 0.8;
+}
+
+.ds-hatch {
+  stroke: none;
+  pointer-events: none;
+}
+
+.ds-hatch-line {
+  stroke: var(--ds-steel-edge);
+  stroke-width: 0.9;
+  opacity: 0.55;
+}
+
+.ds-mag {
+  stroke: #1d1d20;
+  stroke-width: 0.8;
+}
+
+.ds-mag-ferrite {
+  fill: var(--ds-ferrite);
+  background: var(--ds-ferrite);
+}
+
+.ds-mag-neodymium {
+  fill: var(--ds-neo);
+  background: var(--ds-neo);
+}
+
+.ds-mag-alnico {
+  fill: var(--ds-alnico);
+  background: var(--ds-alnico);
+}
+
+.ds-ring {
+  fill: var(--ds-ring);
+  stroke: #6d3412;
+  stroke-width: 0.6;
+  background: var(--ds-ring);
+}
+
+.ds-ferro {
+  fill: var(--ds-ferro);
+  background: var(--ds-ferro);
+}
+
+.ds-air {
+  fill: var(--ds-air);
+  stroke: none;
+  background: var(--ds-air);
+}
+
+.ds-coil {
+  stroke: #5b2a0c;
+  stroke-width: 0.6;
+}
+
+.ds-coil-copper {
+  fill: var(--ds-copper);
+  background: var(--ds-copper);
+}
+
+.ds-coil-ccaw {
+  fill: var(--ds-ccaw);
+  background: var(--ds-ccaw);
+}
+
+.ds-coil-aluminum {
+  fill: var(--ds-alwire);
+  background: var(--ds-alwire);
+}
+
+/* 틈 밖으로 나간 코일: 옅게 + 점선 테두리 */
+.ds-coil.ds-out {
+  opacity: 0.5;
+  stroke: var(--ds-strain);
+  stroke-dasharray: 2 1.5;
+  stroke-width: 1;
+}
+
+.ds-wires circle {
+  fill: none;
+  stroke: #4a2008;
+  stroke-width: 0.6;
+  opacity: 0.8;
+}
+
+.ds-former {
+  stroke: none;
+}
+
+.ds-former-kapton {
+  fill: #d99a2b;
+  background: #d99a2b;
+}
+
+.ds-former-paper {
+  fill: #c9b088;
+  background: #c9b088;
+}
+
+.ds-former-glassFiber {
+  fill: #dcd8c6;
+  background: #dcd8c6;
+}
+
+.ds-former-aluminum {
+  fill: #b3bcc5;
+  background: #b3bcc5;
+}
+
+.ds-spider {
+  fill: none;
+  stroke: #c8a24f;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.ds-spider-sw {
+  background: #c8a24f;
+}
+
+.ds-cap {
+  fill: none;
+  stroke: #2a2a2c;
+  stroke-linecap: round;
+  background: #2a2a2c;
+}
+
+.ds-dia,
+.ds-sur {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ds-dome-fill {
+  stroke: none !important;
+  opacity: 0.22;
+}
+
+/* 진동판 재질 색 (stroke = 그림, background = 범례 견본) */
+.ds-dia-paper { stroke: #b48a55; fill: #b48a55; background: #b48a55; }
+.ds-dia-polypropylene { stroke: #4b5560; fill: #4b5560; background: #4b5560; }
+.ds-dia-kevlar { stroke: #d6b23c; fill: #d6b23c; background: #d6b23c; }
+.ds-dia-carbon { stroke: #2b2d30; fill: #2b2d30; background: #2b2d30; }
+.ds-dia-aluminum { stroke: #c2c8cf; fill: #c2c8cf; background: #c2c8cf; }
+.ds-dia-magnesium { stroke: #a7aeb4; fill: #a7aeb4; background: #a7aeb4; }
+.ds-dia-titanium { stroke: #8f96a3; fill: #8f96a3; background: #8f96a3; }
+.ds-dia-beryllium { stroke: #d9c8a0; fill: #d9c8a0; background: #d9c8a0; }
+.ds-dia-ceramic { stroke: #e9e6df; fill: #e9e6df; background: #e9e6df; }
+.ds-dia-diamond { stroke: #9fd6e8; fill: #9fd6e8; background: #9fd6e8; }
+.ds-dia-silk { stroke: #efe3c8; fill: #efe3c8; background: #efe3c8; }
+
+@media (prefers-color-scheme: light) {
+  .ds-dia-ceramic { stroke: #b9b5aa; fill: #b9b5aa; background: #b9b5aa; }
+  .ds-dia-silk { stroke: #c8b48a; fill: #c8b48a; background: #c8b48a; }
+  .ds-dia-aluminum { stroke: #8f979f; fill: #8f979f; background: #8f979f; }
+}
+
+.ds-sur-rubber { stroke: #1f1f21; background: #1f1f21; }
+.ds-sur-foam { stroke: #6f6a5f; background: #6f6a5f; }
+.ds-sur-cloth { stroke: #8a7a5c; background: #8a7a5c; }
+
+/* 어두운 화면: 검은 부품 (고무·카본·더스트 캡·페라이트) 을 배경과 구분되게 밝힘 */
+@media (prefers-color-scheme: dark) {
+  .ds-sur-rubber { stroke: #8b9097; background: #8b9097; }
+  .ds-sur-foam { stroke: #a39d90; background: #a39d90; }
+  .ds-dia-carbon { stroke: #7a7f87; fill: #7a7f87; background: #7a7f87; }
+  .ds-dia-polypropylene { stroke: #7d8996; fill: #7d8996; background: #7d8996; }
+  .ds-cap,
+  .ds-swatch.ds-cap { stroke: #a7abb2; background: #a7abb2; }
+  .editor {
+    --ds-ferrite: #5b5a63;
+    --ds-frame: #6e737b;
+    --ds-steel: #8d98a4;
+  }
+}
+
+.ds-strain {
+  stroke: var(--ds-strain) !important;
+}
+
+/* 풍선·지시선 */
+.ds-leader {
+  fill: none;
+  stroke: var(--ds-ink);
+  stroke-width: 0.8;
+  opacity: 0.7;
+}
+
+.ds-dot {
+  fill: var(--ds-ink);
+}
+
+.ds-balloon {
+  fill: var(--surface-1);
+  stroke: var(--ds-ink);
+  stroke-width: 1;
+}
+
+.ds-balloon-n {
+  fill: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+/* 치수 */
+.ds-dim line {
+  stroke: var(--ds-ink);
+  stroke-width: 0.9;
+  color: var(--ds-ink);
+}
+
+.ds-dim .ds-arrow {
+  fill: var(--ds-ink);
+}
+
+.ds-dim text {
+  fill: var(--text-secondary);
+  font-size: 11px;
+}
+
+.ds-dim-accent line,
+.ds-dim-accent .ds-arrow {
+  stroke: var(--ds-accent);
+  fill: var(--ds-accent);
+}
+
+.ds-dim-accent text {
+  fill: var(--ds-accent);
+}
+
+.ds-dim-small text {
+  font-size: 10px;
+}
+
+.ds-scale rect {
+  stroke: var(--ds-ink);
+  stroke-width: 0.8;
+}
+
+.ds-scale-a {
+  fill: var(--ds-ink);
+}
+
+.ds-scale-b {
+  fill: var(--surface-1);
+}
+
+.ds-scale text {
+  fill: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.ds-detail-mark {
+  fill: none;
+  stroke: var(--ds-accent);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.ds-detail-letter {
+  fill: var(--ds-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ds-inset-bg {
+  fill: var(--surface-1);
+  stroke: var(--ds-accent);
+  stroke-width: 1;
+}
+
+.ds-inset-title {
+  fill: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ds-ruler-base {
+  stroke: var(--ds-ink);
+  stroke-width: 1;
+}
+
+.ds-ruler-mech {
+  fill: color-mix(in srgb, var(--ds-strain) 35%, transparent);
+}
+
+.ds-ruler-lin {
+  fill: color-mix(in srgb, var(--ed-ok) 55%, transparent);
+}
+
+.ds-ruler-zero {
+  stroke: var(--ds-ink);
+  stroke-width: 1;
+}
+
+.ds-ruler-now {
+  fill: var(--ds-accent);
+}
+
+.ds-key-lin {
+  fill: color-mix(in srgb, var(--ed-ok) 70%, transparent);
+}
+
+.ds-key-mech {
+  fill: color-mix(in srgb, var(--ds-strain) 60%, transparent);
+}
+
+/* 범례 */
+.ds-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 2px 12px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.ds-legend li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-legend-n {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--ds-ink);
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.ds-swatch {
+  flex: none;
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  align-self: center;
+}
+
+.ds-swatch.ds-frame {
+  background: var(--ds-frame);
+}
+
+.ds-swatch.ds-steel {
+  background: var(--ds-steel);
+}
+
+.ds-legend-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ds-legend-spec {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 움직여 보기 ---- */
+.ds-motion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-motion-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-motion-row input[type='range'] {
+  flex: 1 1 200px;
+  accent-color: var(--ds-accent);
+}
+
+.ds-motion-val {
+  min-width: 82px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-jumps button {
+  min-width: 58px;
+}
+
+.ds-play button[aria-pressed='true'] {
+  border-color: var(--ds-accent);
+  background: var(--ed-current-bg);
+}
+
+.ds-motion-state {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.ds-motion-meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.ds-motion-meters > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ds-motion-meters dt {
+  min-width: 96px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.ds-motion-meters dd {
+  flex: 1;
+  margin: 0;
+}
+
+.ds-meter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-meter-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.ds-meter-fill {
+  display: block;
+  height: 100%;
+}
+
+.ds-meter-text {
+  min-width: 42px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.ds-ok {
+  background: var(--ed-ok);
+}
+
+.ds-warn {
+  background: var(--ed-accent);
+}
+
+.ds-bad {
+  background: var(--ed-error);
+}
+
+.ds-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+/* ---- 결과 ---- */
+.ds-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ds-card {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  min-width: 0;
+}
+
+.ds-ts {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-ts th,
+.ds-ts td {
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.ds-ts thead th {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 11px;
+}
+
+.ds-ts tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ds-num {
+  text-align: right !important;
+  white-space: nowrap;
+}
+
+.ds-unit {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.ds-delta {
+  width: 16px;
+  font-size: 10px;
+  text-align: center !important;
+}
+
+.ds-delta-up {
+  color: var(--ed-cat-1);
+}
+
+.ds-delta-down {
+  color: var(--ed-cat-2);
+}
+
+.ds-massbar {
+  display: flex;
+  height: 14px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.ds-mass-seg {
+  flex-basis: 0;
+  min-width: 0;
+}
+
+.ds-mass-1 { background: #c9a26a; }
+.ds-mass-2 { background: var(--ds-copper); }
+.ds-mass-3 { background: #d99a2b; opacity: 0.85; }
+.ds-mass-4 { background: #8f8a84; }
+.ds-mass-5 { background: var(--text-muted); }
+
+.ds-mass-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 2px 10px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.ds-mass-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ds-boxmode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.ds-seg button[aria-checked='true'] {
+  border-color: var(--ds-accent);
+  background: var(--ed-current-bg);
+  font-weight: 600;
+}
+
+.ds-nl-xmax {
+  stroke: var(--ed-ok);
+  stroke-width: 1.2;
+}
+
+.ds-nl-xmech {
+  stroke: var(--ds-strain);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+
+.ds-nl-label {
+  fill: var(--ed-ok);
+  font-size: 10px;
+}
+
+.ds-nl-label-mech {
+  fill: var(--ds-strain);
+}
+
+.ds-nl-table {
+  width: 100%;
+  margin-top: 4px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-nl-table th,
+.ds-nl-table td {
+  padding: 1px 4px;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+}
+
+.ds-nl-table th[scope='row'],
+.ds-nl-table thead th:first-child {
+  text-align: left;
+}
+
+/* ---- 라이브러리 내 유닛 ---- */
+.ed-lib-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.ed-lib-unit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-basis: 100%;
+}
+
+.ed-lib-rename {
+  display: flex;
+  gap: 4px;
+  flex-basis: 100%;
+}
+
+.ed-lib-rename input {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-meter-fill {
+    transition: none;
+  }
+}

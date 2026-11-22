@@ -45,6 +45,8 @@ dist/
 *.tsbuildinfo
 *.log
 *.local
+# vitest 리포터 출력 (--reporter=json 등)
+.vitest/
 
 # --- 에디터 ---
 .vscode/*

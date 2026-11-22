@@ -1,0 +1,392 @@
+{
+  "version": 1,
+  "name": "베릴륨 3웨이 밀폐형 모니터",
+  "enclosures": [
+    {
+      "id": "box",
+      "name": "본체",
+      "size": [
+        0.375,
+        0.675,
+        0.326
+      ],
+      "position": [
+        0,
+        0.3375,
+        0
+      ],
+      "yawDeg": 0,
+      "wall": 0.018,
+      "dividers": []
+    }
+  ],
+  "chambers": [
+    {
+      "id": "main",
+      "enclosureId": "box",
+      "cell": 0,
+      "fill": {
+        "material": "polyester",
+        "packingDensity": 10,
+        "fraction": 0.5
+      }
+    }
+  ],
+  "connectors": [
+    {
+      "id": "driver",
+      "name": "서브우퍼",
+      "kind": "driver",
+      "modelId": "sb1000",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          0.03,
+          -0.155
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "reversed": false,
+      "terminals": {
+        "plus": "driver.3",
+        "minus": "gnd"
+      }
+    },
+    {
+      "id": "driver-2",
+      "name": "미드레인지",
+      "kind": "driver",
+      "modelId": "md75",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          -0.065,
+          0.1
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "reversed": false,
+      "terminals": {
+        "plus": "gnd",
+        "minus": "driver-2.6"
+      }
+    },
+    {
+      "id": "driver-3",
+      "name": "트위터",
+      "kind": "driver",
+      "modelId": "be25",
+      "mount": {
+        "kind": "face",
+        "enclosureId": "box",
+        "face": "+z",
+        "uv": [
+          -0.065,
+          0.25
+        ]
+      },
+      "sideA": {
+        "kind": "outside"
+      },
+      "sideB": {
+        "kind": "chamber",
+        "chamberId": "main"
+      },
+      "reversed": false,
+      "terminals": {
+        "plus": "driver-3.3",
+        "minus": "gnd"
+      }
+    }
+  ],
+  "network": {
+    "ampNode": "amp",
+    "parts": [
+      {
+        "id": "driver-2-C1",
+        "kind": "C",
+        "a": "amp",
+        "b": "driver-2.1",
+        "farads": 0.000027227307948299587,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-2-L2",
+        "kind": "L",
+        "a": "driver-2.1",
+        "b": "gnd",
+        "henries": 0.0012404358133720128,
+        "dcr": 0.4961743253488051
+      },
+      {
+        "id": "driver-2-C3",
+        "kind": "C",
+        "a": "driver-2.1",
+        "b": "driver-2.2",
+        "farads": 0.00005445461589659916,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-2-L4",
+        "kind": "L",
+        "a": "driver-2.2",
+        "b": "gnd",
+        "henries": 0.005581961160174058,
+        "dcr": 2.2327844640696233
+      },
+      {
+        "id": "driver-2-L5",
+        "kind": "L",
+        "a": "driver-2.2",
+        "b": "driver-2.3",
+        "henries": 0.00031010895334300314,
+        "dcr": 0.12404358133720125
+      },
+      {
+        "id": "driver-2-C6",
+        "kind": "C",
+        "a": "driver-2.3",
+        "b": "gnd",
+        "farads": 0.000006806826987074896,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-2-L7",
+        "kind": "L",
+        "a": "driver-2.3",
+        "b": "driver-2.4",
+        "henries": 0.00015505447667150162,
+        "dcr": 0.06202179066860065
+      },
+      {
+        "id": "driver-2-C8",
+        "kind": "C",
+        "a": "driver-2.4",
+        "b": "gnd",
+        "farads": 0.0000015126282193499768,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-2-Rs",
+        "kind": "R",
+        "a": "driver-2.4",
+        "b": "driver-2.6",
+        "ohms": 5.504348558332783
+      },
+      {
+        "id": "driver-2-Rp",
+        "kind": "R",
+        "a": "driver-2.6",
+        "b": "gnd",
+        "ohms": 0.7835693711306555
+      },
+      {
+        "id": "driver-L1",
+        "kind": "L",
+        "a": "amp",
+        "b": "driver.1",
+        "henries": 0.0017005974860745334,
+        "dcr": 0.6802389944298134
+      },
+      {
+        "id": "driver-C2",
+        "kind": "C",
+        "a": "driver.1",
+        "b": "gnd",
+        "farads": 0.0001241244921172481,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-L3",
+        "kind": "L",
+        "a": "driver.1",
+        "b": "driver.2",
+        "henries": 0.0008502987430372669,
+        "dcr": 0.34011949721490675
+      },
+      {
+        "id": "driver-C4",
+        "kind": "C",
+        "a": "driver.2",
+        "b": "gnd",
+        "farads": 0.000027583220470499577,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-Rs",
+        "kind": "R",
+        "a": "driver.2",
+        "b": "driver.3",
+        "ohms": 2.545958613286743
+      },
+      {
+        "id": "driver-Rp",
+        "kind": "R",
+        "a": "driver.3",
+        "b": "gnd",
+        "ohms": 1.1405294256046243
+      },
+      {
+        "id": "driver-3-C1",
+        "kind": "C",
+        "a": "amp",
+        "b": "driver-3.1",
+        "farads": 0.0000029307171749905805,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-3-L2",
+        "kind": "L",
+        "a": "driver-3.1",
+        "b": "gnd",
+        "henries": 0.00008002811699174275,
+        "dcr": 0.0320112467966971
+      },
+      {
+        "id": "driver-3-C3",
+        "kind": "C",
+        "a": "driver-3.1",
+        "b": "driver-3.2",
+        "farads": 0.00000586143434998116,
+        "esr": 0.02
+      },
+      {
+        "id": "driver-3-L4",
+        "kind": "L",
+        "a": "driver-3.2",
+        "b": "gnd",
+        "henries": 0.00036012652646284245,
+        "dcr": 0.144050610585137
+      },
+      {
+        "id": "driver-3-Rs",
+        "kind": "R",
+        "a": "driver-3.2",
+        "b": "driver-3.3",
+        "ohms": 4.418722447332344
+      },
+      {
+        "id": "driver-3-Rp",
+        "kind": "R",
+        "a": "driver-3.3",
+        "b": "gnd",
+        "ohms": 0.41417678404074126
+      }
+    ]
+  },
+  "drive": {
+    "voltage": 2.83,
+    "amplifier": {
+      "dampingFactor": 1000000
+    },
+    "cable": null
+  },
+  "listening": {
+    "position": [
+      -0.065,
+      0.5875,
+      1.0604177283109333
+    ]
+  },
+  "driverModels": [
+    {
+      "id": "sb1000",
+      "name": "SB-1000 서브 10\"",
+      "role": "subwoofer",
+      "ts": {
+        "Re": 3.4,
+        "Le": 0.0016,
+        "Fs": 24,
+        "Qms": 5.2,
+        "Qes": 0.45,
+        "Vas": 0.06,
+        "Sd": 0.033,
+        "Xmax": 0.012
+      },
+      "geometry": {
+        "frameDiameter": 0.262,
+        "cutoutDiameter": 0.232,
+        "depth": 0.13,
+        "displacement": 0.0022,
+        "acousticCenterDepth": 0.045,
+        "diaphragm": "cone"
+      },
+      "material": {
+        "material": "polypropylene",
+        "thickness": 0.0006
+      }
+    },
+    {
+      "id": "md75",
+      "name": "MD-75 소프트 돔 미드 3\"",
+      "role": "midrange",
+      "ts": {
+        "Re": 6.2,
+        "Le": 0.00015,
+        "Fs": 380,
+        "Qms": 2,
+        "Qes": 0.62,
+        "Vas": 0.000084,
+        "Sd": 0.0045,
+        "Xmax": 0.0015
+      },
+      "geometry": {
+        "frameDiameter": 0.15,
+        "cutoutDiameter": 0.11,
+        "depth": 0.09,
+        "displacement": 0.0007,
+        "acousticCenterDepth": 0.008,
+        "diaphragm": "dome"
+      },
+      "sealedRear": true,
+      "material": {
+        "material": "beryllium",
+        "thickness": 0.00006
+      }
+    },
+    {
+      "id": "be25",
+      "name": "BE-25 베릴륨 돔 트위터 1\"",
+      "role": "tweeter",
+      "ts": {
+        "Re": 4.8,
+        "Le": 0.00005,
+        "Fs": 753.7,
+        "Qms": 1.207,
+        "Qes": 0.776,
+        "Vas": 0.00003,
+        "Sd": 0.00085,
+        "Xmax": 0.0003
+      },
+      "geometry": {
+        "frameDiameter": 0.104,
+        "cutoutDiameter": 0.075,
+        "depth": 0.03,
+        "displacement": 0.00008,
+        "acousticCenterDepth": 0.002,
+        "diaphragm": "dome"
+      },
+      "sealedRear": true,
+      "material": {
+        "material": "beryllium",
+        "thickness": 0.000025
+      }
+    }
+  ]
+}

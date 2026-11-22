@@ -28,6 +28,50 @@ export interface Driver {
   readonly Sd: number
   /** 선형 최대 편심 (한쪽, peak) [m] */
   readonly Xmax: number
+  /** 분할 진동(브레이크업) 동심 링 모델. 없으면 강체 피스톤 (materials.ts withBreakup 이 채움) */
+  readonly breakup?: BreakupParams
+}
+
+/**
+ * 분할 진동 동심 링 사다리 (공기 제외 질량 기준).
+ *   링 0 = 코일 링 (코일·보빈 + 코일 쪽 진동판 몫): 질량 Mmd − Σm_i, 면적 Sd − ΣS_i
+ *   링 i (i ≥ 1) = rings[i − 1]: 질량 m_i, 방사 면적 S_i, 링 i−1 과 스프링 Zk_i = k_i(1 + jη_i)/(jω) 로 연결
+ * 저주파 (Zk → ∞) 에서 모든 링이 같이 움직여 강체 피스톤 (Mmd, Sd) 과 같다. 링 1개 = 예전 2질량 (m2, S2, k, η).
+ */
+export interface BreakupParams {
+  /** 코일에서 먼 쪽으로 차례대로 (콘: 안쪽 → 서라운드, 돔: 테두리 → 꼭지) */
+  readonly rings: readonly BreakupRing[]
+  /** 서스펜션 (1/Cms, Rms) 중 마지막 링에 걸리는 몫 0~1 (콘의 서라운드). 없으면 0 = 모두 코일 링 */
+  readonly outerSuspensionShare?: number
+  /** 서라운드 자체 진동 마디 (없으면 서라운드는 위 강성 몫뿐 — 예전 결과 그대로) */
+  readonly surround?: SurroundNode
+}
+
+/**
+ * 서라운드 마디: 질량 m·방사 면적 S 가 굽힘 스프링 k(1 + jη)/(jω) 하나로 붙음 마디에 매달린 동흡진기 꼴.
+ *   붙음 마디 = 콘이면 마지막 링 (콘 끝), 돔이면 링 0 (코일 테두리 — 돔 서라운드는 코일 쪽 끝에 붙음).
+ * 저주파에서는 붙음 마디와 같이 움직여 m 은 Mmd 에, S 는 Sd 에 이미 들어 있다 (링 0 이 그만큼 덜 가짐).
+ * 서라운드의 정적 강성 (Kms 몫) 은 여기 없고 outerSuspensionShare·코일 쪽 서스펜션에 그대로 있다.
+ * 자체 공진 √(k/m)/2π 위로 마디가 붙음 마디와 반대 위상 → 체적속도 상쇄 = 서라운드 딥.
+ */
+export interface SurroundNode {
+  readonly m: number
+  readonly S: number
+  readonly k: number
+  readonly eta: number
+  /** true = 링 0 (코일) 에 붙음 (돔), false = 마지막 링 (콘 끝) */
+  readonly atCoil: boolean
+}
+
+export interface BreakupRing {
+  /** 링 질량 [kg] */
+  readonly m: number
+  /** 링 방사 면적 [m²] */
+  readonly S: number
+  /** 안쪽 이웃 링과의 결합 강성 [N/m] */
+  readonly k: number
+  /** 결합 손실계수 (구조 감쇠) */
+  readonly eta: number
 }
 
 /** 데이터시트식 T/S 파라미터 (SI 단위, Vas [m³]). */

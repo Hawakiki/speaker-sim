@@ -1,6 +1,6 @@
 import { P_REF, type Air } from '../air'
 import { Complex } from '../complex'
-import type { Branch, Circuit } from '../mna'
+import { GND, type Branch, type Circuit, type ImpedanceFn } from '../mna'
 
 /** 청취 위치로 방사하는 체적속도 분기 (분기 전류 = 바깥으로 나가는 U). */
 export interface Radiator {
@@ -21,13 +21,22 @@ export interface Probes {
 export interface DriveConditions {
   /** 앰프 출력 전압 [V RMS] */
   readonly Vg: number
-  /** 앰프 출력 임피던스 + 케이블 저항 [Ω] */
+  /** 앰프 출력 임피던스 + 케이블 저항 [Ω] (sourceImpedance 가 없을 때) */
   readonly Rg: number
+  /** 주파수 의존 소스 임피던스 (앰프 + 케이블, cable.sourceImpedance 등). 있으면 Rg 대신 사용 */
+  readonly sourceImpedance?: ImpedanceFn
   /** 측정 거리 [m] */
   readonly distance: number
 }
 
 export const DEFAULT_DRIVE: DriveConditions = { Vg: 2.83, Rg: 0, distance: 1 }
+
+/** 앰프(전압원 Vg) ─ 소스 임피던스 ─ 'spk+' 를 회로에 추가. 반환: 전압원 분기. */
+export function addAmplifier(c: Circuit, drive: DriveConditions): Branch {
+  const source = c.voltageSource('amp', GND, drive.Vg, 'Vg')
+  c.impedance('amp', 'spk+', drive.sourceImpedance ?? drive.Rg, 'Zsource')
+  return source
+}
 
 export interface FrequencyResponse {
   readonly freqs: Float64Array
