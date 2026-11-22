@@ -60,6 +60,8 @@ export interface InspectorProps {
   readonly onSelect: (sel: Selection) => void
   /** 연결체 삭제 요청 (드라이버면 전용 크로스오버 정리 확인창). 없으면 바로 지움 */
   readonly onDeleteConnector?: (id: string) => void
+  /** 설계 창에서 만든 모델이면 그 설계 창 열기 */
+  readonly onOpenDesign?: (modelId: string, opener: HTMLElement) => void
 }
 
 export function Inspector(p: InspectorProps) {
@@ -392,8 +394,27 @@ function ConnectorInspector(p: InspectorProps & { connector: Connector }) {
             onChange={() => ap((s) => flipConnector(s, id), c.reversed ? '바로 장착으로 돌렸습니다' : '뒤집어 장착했습니다')}
           />
           <DriverModelInfo scene={p.scene} connector={c} />
+          {p.scene.driverModels.find((m) => m.id === c.modelId)?.design && (
+            <EditorHelpTip topic="designOpenFromModel">
+              {(h) => (
+                <div className="ed-field">
+                  <span className="ed-field-label">
+                    <span>직접 설계한 유닛</span>
+                    {h.button}
+                  </span>
+                  <span className="ed-field-input">
+                    <button type="button" disabled={!p.onOpenDesign} onClick={(e) => p.onOpenDesign?.(c.modelId, e.currentTarget)}>
+                      설계 열기
+                    </button>
+                  </span>
+                  {h.panel}
+                </div>
+              )}
+            </EditorHelpTip>
+          )}
           <DriverHornSection scene={p.scene} connector={c} apply={ap} />
-          <DiaphragmFields scene={p.scene} apply={ap} modelId={c.modelId} way="lf" />
+          {/* 설계 유닛의 진동판은 설계 창에서 (여기서 고치면 설계와 어긋남) */}
+          {!p.scene.driverModels.find((m) => m.id === c.modelId)?.design && <DiaphragmFields scene={p.scene} apply={ap} modelId={c.modelId} way="lf" />}
           {p.scene.driverModels.find((m) => m.id === c.modelId)?.coaxial && (
             <DiaphragmFields scene={p.scene} apply={ap} modelId={c.modelId} way="hf" />
           )}

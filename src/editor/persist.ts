@@ -46,6 +46,8 @@ import type { BoxFill, FillMaterial } from '../sim/boxFill'
 import { DIAPHRAGM_MATERIALS } from '../sim/materials'
 import type { CableSpec, Stranding } from '../sim/cable'
 import type { PortCrossSection } from '../sim/systems/vented'
+import type { DriverDesign } from '../scene/types'
+import { parseDriverDesign } from './design/designPersist'
 
 /** 가져오기 파일 최대 크기 [바이트] */
 export const MAX_IMPORT_BYTES = 1_000_000
@@ -53,7 +55,10 @@ export const MAX_IMPORT_BYTES = 1_000_000
 const MAX_ITEMS = 500
 const MAX_STR = 200
 
-export type ParseResult = { readonly ok: true; readonly scene: SpeakerScene } | { readonly ok: false; readonly errors: string[] }
+/** ok 의 warnings = 읽기는 했지만 일부를 버린 것 (예: 읽을 수 없는 설계 형식 버전) */
+export type ParseResult =
+  | { readonly ok: true; readonly scene: SpeakerScene; readonly warnings?: readonly string[] }
+  | { readonly ok: false; readonly errors: string[] }
 
 /** 장면 → JSON 문자열 (2칸 들여쓰기) */
 export function exportScene(scene: SpeakerScene): string {
@@ -414,6 +419,18 @@ function ribbonAperture(v: unknown, p: string, diaphragm: DriverModel['geometry'
   return { width, height }
 }
 
+/** 버려도 되는 문제 (설계만 버리고 모델은 유지 등) 를 모으는 곳 — parseScene 이 연다 */
+let warnSink: string[] | null = null
+
+/** 모델 안 유닛 설계 (검증은 design/designPersist): 버전이 다르면 설계만 버리고 경고, 다른 문제는 실패 */
+function modelDesign(v: unknown, p: string): { design: DriverDesign } | Record<string, never> {
+  const r = parseDriverDesign(v, p)
+  if (r.ok) return { design: r.design }
+  if (!r.versionMismatch) throw new Bad(r.error)
+  warnSink?.push(`${r.error}. 설계 정보만 버렸고 유닛 값은 그대로입니다`)
+  return {}
+}
+
 function driverModel(v: unknown, p: string): DriverModel {
   const o = obj(v, p)
   const g = obj(o.geometry, `${p}.geometry`)
@@ -438,6 +455,7 @@ function driverModel(v: unknown, p: string): DriverModel {
       diaphragm,
       ...(g.ribbon !== undefined ? { ribbon: ribbonAperture(g.ribbon, `${p}.geometry.ribbon`, diaphragm, frameDiameter) } : {}),
     },
+    ...(o.design !== undefined ? modelDesign(o.design, `${p}.design`) : {}),
   }
 }
 
@@ -609,15 +627,20 @@ function grille(v: unknown, p: string): Grille {
  */
 export function parseScene(v: unknown, strict = true): ParseResult {
   let scene: SpeakerScene
+  const warnings: string[] = []
+  warnSink = warnings
   try {
     scene = sceneShape(v)
   } catch (e) {
     if (e instanceof Bad) return { ok: false, errors: [`모양이 맞지 않습니다 — ${e.message}`] }
     throw e
+  } finally {
+    warnSink = null
   }
+  const ok = (s: SpeakerScene): ParseResult => (warnings.length > 0 ? { ok: true, scene: s, warnings } : { ok: true, scene: s })
   const refs = validateSceneRefs(scene)
   if (refs.length > 0) return { ok: false, errors: refs.map((m) => `참조 문제 — ${m}`) }
-  if (!strict) return { ok: true, scene }
+  if (!strict) return ok(scene)
   let geo: string[]
   try {
     geo = [...geometryIssues(scene), ...(scene.grilles ?? []).flatMap((g) => grilleIssues(scene, g)), ...hornProblems(scene)]
@@ -625,7 +648,7 @@ export function parseScene(v: unknown, strict = true): ParseResult {
     geo = [(e as Error).message]
   }
   if (geo.length > 0) return { ok: false, errors: geo.map((m) => `형상 문제 — ${m}`) }
-  return { ok: true, scene }
+  return ok(scene)
 }
 
 /** JSON 문자열을 장면으로 */
