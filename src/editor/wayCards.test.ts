@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DRIVER_LIBRARY, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_DESIGN, TWO_WAY_SEALED } from '../scene/examples'
+import { BERYLLIUM_THREE_WAY, DRIVER_LIBRARY, HIDDEN_WOOFER_COAX, ISOBARIC_TUNNEL_SUB, TWO_WAY_DESIGN, TWO_WAY_SEALED } from '../scene/examples'
 import { geometryIssues } from '../scene/geometry'
 import type { DriverConnector, SpeakerScene } from '../scene/types'
 import { validateSceneRefs } from '../scene/validate'
@@ -63,6 +63,38 @@ describe('웨이 카드: 패시브 망 읽기', () => {
       ['auto', 'none'],
       ['auto', 'none'],
     ])
+  })
+
+  it('손으로 옮긴 값 (유효숫자 3자리 반올림) 도 같은 카드로 읽고, 1 % 넘게 고친 값은 manual', () => {
+    // 사용자 사례: 다른 곳에서 계산한 L-pad·Zobel 을 4.24 Ω·138 µF 처럼 넣으면 세 카드가 모두 manual 이 됐다
+    const r3 = (x: number) => Number(x.toPrecision(3))
+    const rounded: SpeakerScene = {
+      ...BERYLLIUM_THREE_WAY,
+      network: {
+        ...BERYLLIUM_THREE_WAY.network,
+        parts: BERYLLIUM_THREE_WAY.network.parts.map((p) =>
+          p.kind === 'R' ? { ...p, ohms: r3(p.ohms) } : p.kind === 'L' ? { ...p, henries: r3(p.henries), dcr: r3(p.dcr) } : { ...p, farads: r3(p.farads), esr: r3(p.esr) },
+        ),
+      },
+    }
+    const before = wayCards(BERYLLIUM_THREE_WAY)
+    const after = wayCards(rounded)
+    expect(after.map((c) => c.status)).toEqual(['auto', 'auto', 'auto'])
+    // 템플릿 설계값 (600 Hz·500–6k·6 kHz, −12/−19/−22 dB) 이 깔끔한 값이라 반올림 망에서도 그대로 읽힘 (−18.95 dB 가 아님)
+    const norm = (c: (typeof before)[number]) => ({
+      ...c.settings,
+      fc: Number(c.settings.fc.toPrecision(9)),
+      fcHigh: Number(c.settings.fcHigh.toPrecision(9)),
+      levelDb: Number(c.settings.levelDb.toFixed(9)),
+    })
+    expect(after.map(norm)).toEqual(before.map(norm))
+    // 정확한 망은 첫 판 (정확 비교) 에서 원래 값 그대로
+    expect(before.map((c) => c.status)).toEqual(['auto', 'auto', 'auto'])
+    // 3 % 고친 코일은 설계값이 아니다
+    const L = BERYLLIUM_THREE_WAY.network.parts.find((p) => p.kind === 'L' && p.a === BERYLLIUM_THREE_WAY.network.ampNode)
+    if (!L || L.kind !== 'L') throw new Error('앰프 쪽 코일')
+    const tweaked = updatePart(BERYLLIUM_THREE_WAY, L.id, { henries: L.henries * 1.03 })
+    expect(wayCards(tweaked).map((c) => c.status)).toEqual(['manual', 'auto', 'auto'])
   })
 
   it('패시브 동축: LF·HF 카드 따로, HF 하이패스 적용', () => {
