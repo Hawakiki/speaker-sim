@@ -12,7 +12,7 @@ import { MOTION_PR, MOTION_VENTED } from '../motion/testScenes'
 import { ROOM_PRESETS } from '../room/presets'
 import { applyRoomPreset } from '../room/roomOps'
 import { computeIr, type IrSet } from './compute'
-import { COIL_TEMP_LIMIT, compressionAt, computeNonlinear, roomGroups, type NonlinearSet } from './nlCompute'
+import { compressionAt, computeNonlinear, roomGroups, type NonlinearSet } from './nlCompute'
 import { coilRows, engineMeterValues, nonlinearPathData, reduceFrames } from './nlMeters'
 import { CHUFF_AT_2X, CHUFF_GAIN, CHUFF_THRESHOLD, NonlinearRenderer, type RendererConfig } from './nlRenderer'
 import { DOME_600W_VOLTS, DOME_NO_XOVER, VENTED_SUB_2PORT, wattsVolts } from './nlScenes'
@@ -187,7 +187,7 @@ describe('설계 (16): 크로스오버 없는 돔 + 600 W', () => {
     for (const v of r.y) peak = Math.max(peak, Math.abs(v))
     console.info(
       `[설계 16] 50 Hz ${DOME_600W_VOLTS.toFixed(1)} V RMS: 최대 편심 ${(xm * 1000).toFixed(2)} mm = Xmax ${((xm / d.Xmax) * 100).toFixed(0)} % ` +
-        `(벽 xmech ${(d.xmech * 1000).toFixed(2)} mm), 2 s 뒤 코일 +${dT.toFixed(0)} K (${(20 + dT).toFixed(0)} °C, 한계 ${COIL_TEMP_LIMIT} °C) → 눌림 ${comp.toFixed(1)} dB, ` +
+        `(벽 xmech ${(d.xmech * 1000).toFixed(2)} mm), 2 s 뒤 코일 +${dT.toFixed(0)} K (${(20 + dT).toFixed(0)} °C, 사망 ${d.coilFailC} °C${r.meters.dead[0] > 0 ? ' — 죽음' : ''}) → 눌림 ${comp.toFixed(1)} dB, ` +
         `뉴턴 ${r.meters.iterations.toFixed(1)} 회/샘플, 예산 넘김 ${(r.meters.degraded * 100).toFixed(2)} %, 렌더 ${((r.ms / 2000) * 100).toFixed(0)} % 실시간`,
     )
     expect(xm).toBeGreaterThan(d.xmech)
@@ -234,7 +234,7 @@ describe('포트 바람 소리 (chuffing)', () => {
     expect(CHUFF_THRESHOLD).toBe(PORT_NOISE_VELOCITY)
     expect(CHUFF_GAIN * (2 ** 3 - 1)).toBeCloseTo(2 * CHUFF_AT_2X, 12)
     expect(EDITOR_HELP.listenChuff.effect).toContain(`${CHUFF_THRESHOLD} m/s`)
-    expect(EDITOR_HELP.listenMeterCoil.effect).toContain(`${COIL_TEMP_LIMIT} °C`)
+    expect(EDITOR_HELP.listenMeterCoil.effect).toContain('사망 온도')
   })
 
   it('벤트 서브 (포트 2개) 100 W: 문턱 아래는 끔과 비트 단위로 같고, 넘으면 광대역 잡음이 더해짐', () => {

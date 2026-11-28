@@ -91,16 +91,24 @@ function defaultSettings(w: WayInfo, active: boolean): CardSettings {
 }
 
 // ---------------------------------------------------------------------------
-// 패시브: 망이 같은 회로인지 (그래프 동형, 소자 값 상대 1e-6)
+// 패시브: 망이 같은 회로인지 (그래프 동형, 소자 값 상대 CARD_MATCH_TOL)
 // ---------------------------------------------------------------------------
 
-const close = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(Math.abs(a), Math.abs(b), 1e-30)
+/**
+ * 카드로 읽을 때 소자 값 허용 오차 (상대). 손으로 옮긴 값은 흔히 유효숫자 3자리 (4.24 Ω, 138 µF — 오차 ≤ 0.5 %)
+ * 이고 실제 부품 공차도 1 % 급. L·C 1 % → 차단 ≤ 1 %, L-pad R 1 % → 레벨 ≤ 0.1 dB 라 같은 설계로 본다.
+ * (예전 1e-6: 반올림만 해도 "직접 고친 망" 이 되어 카드를 못 씀)
+ */
+export const CARD_MATCH_TOL = 0.01
+/** 카드·예제가 만든 값 그대로인지 (부동소수 오차만) — 먼저 이걸로 읽어 원래 설계값을 그대로 보여 준다 */
+export const CARD_EXACT_TOL = 1e-6
+const close = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol * Math.max(Math.abs(a), Math.abs(b), 1e-30)
 
-function samePartValue(a: CrossoverPart, b: CrossoverPart): boolean {
+function samePartValue(a: CrossoverPart, b: CrossoverPart, tol: number): boolean {
   if (a.kind !== b.kind) return false
-  if (a.kind === 'R' && b.kind === 'R') return close(a.ohms, b.ohms)
-  if (a.kind === 'L' && b.kind === 'L') return close(a.henries, b.henries) && close(a.dcr, b.dcr)
-  if (a.kind === 'C' && b.kind === 'C') return close(a.farads, b.farads) && close(a.esr, b.esr)
+  if (a.kind === 'R' && b.kind === 'R') return close(a.ohms, b.ohms, tol)
+  if (a.kind === 'L' && b.kind === 'L') return close(a.henries, b.henries, tol) && close(a.dcr, b.dcr, tol)
+  if (a.kind === 'C' && b.kind === 'C') return close(a.farads, b.farads, tol) && close(a.esr, b.esr, tol)
   return false
 }
 
@@ -114,6 +122,7 @@ export function sameCircuit(
   b: readonly CrossoverPart[],
   tb: { plus: string; minus: string },
   fixed: readonly string[],
+  tol: number = CARD_EXACT_TOL,
 ): boolean {
   if (a.length !== b.length) return false
   const map = new Map<string, string>(fixed.map((n) => [n, n]))
@@ -143,7 +152,7 @@ export function sameCircuit(
     }
     const p = a[i]
     for (let j = 0; j < b.length; j++) {
-      if (used[j] || !samePartValue(p, b[j])) continue
+      if (used[j] || !samePartValue(p, b[j], tol)) continue
       for (const [x, y] of [
         [b[j].a, b[j].b],
         [b[j].b, b[j].a],
@@ -186,21 +195,25 @@ function readPassive(scene: SpeakerScene, w: WayInfo): WayCard {
   const atAmp = parts.filter((p) => (p.a === amp || p.b === amp) && p.a !== 'gnd' && p.b !== 'gnd')
   const seriesL = parts.filter((p) => p.kind === 'L' && p.a !== 'gnd' && p.b !== 'gnd')
   const seriesR = parts.filter((p) => p.kind === 'R' && p.a !== 'gnd' && p.b !== 'gnd')
-  const lpads = [0, ...seriesR.map((p) => (p.kind === 'R' && p.ohms < ts.Re ? -20 * Math.log10(1 - p.ohms / ts.Re) : NaN))].filter(
-    (x) => Number.isFinite(x) && x <= 30,
-  )
+  const shuntR = parts.filter((p) => p.kind === 'R' && (p.a === 'gnd' || p.b === 'gnd'))
+  const lpads = [
+    0,
+    ...seriesR.map((p) => (p.kind === 'R' && p.ohms < ts.Re ? -20 * Math.log10(1 - p.ohms / ts.Re) : NaN)),
+    // 병렬 R 로도 (Rp = Re·a/(1−a) → a = Rp/(Re + Rp)): 감쇠가 크면 직렬 R 로 읽은 값 (a = 1 − Rs/Re) 은 반올림에 민감
+    ...shuntR.map((p) => (p.kind === 'R' ? -20 * Math.log10(p.ohms / (ts.Re + p.ohms)) : NaN)),
+  ].filter((x) => Number.isFinite(x) && x <= 30)
   const round = (f: number) => Number(f.toPrecision(10))
   // 이 웨이 것이 아닌 소자 (다른 드라이버의 망). 설계 결과에서 "새로 만든 소자" 만 골라낼 때 쓴다.
   // 소자 id 접두어로 고르면 안 된다: 드라이버 id 가 'driver' 와 'driver-2' 처럼 겹치면
   // 'driver-' 로 시작하는 다른 드라이버 소자까지 딸려 와 카드가 '직접 고친 망' 으로 잘못 읽힌다.
   const keptIds = new Set(scene.network.parts.filter((p) => !owned.has(p.id)).map((p) => p.id))
   const madeBy = (sc: SpeakerScene) => sc.network.parts.filter((p) => !keptIds.has(p.id))
-  const tryDesign = (d: WayDesign): boolean => {
+  const tryDesign = (d: WayDesign, tol: number): boolean => {
     try {
       const next = designWay(scene, d)
       const nc = next.connectors.find((x) => x.id === c.id) as DriverConnector
       const made = madeBy(next)
-      return sameCircuit(parts, t, made, wayTerm(nc, w.way), [amp, 'gnd'])
+      return sameCircuit(parts, t, made, wayTerm(nc, w.way), [amp, 'gnd'], tol)
     } catch {
       return false
     }
@@ -217,37 +230,50 @@ function readPassive(scene: SpeakerScene, w: WayInfo): WayCard {
     zobel: d.zobel,
   })
   const common = { connectorId: w.connectorId, way: w.way, R: ts.Re, inverted }
-  for (const zobel of [false, true])
-    for (const lpadDb of lpads) {
-      const none: WayDesign = { ...common, filter: 'none', alignment: 'linkwitz-riley', order: 2, fc: 1000, fcHigh: 3000, lpadDb, zobel }
-      if (tryDesign(none)) return { ...base, settings: { ...settingsOf(none), fc: def.fc, fcHigh: def.fcHigh }, status: 'auto', parts }
-      for (const alignment of Object.keys(ORDERS) as Alignment[])
-        for (const order of ORDERS[alignment])
-          for (const filter of ['lowpass', 'highpass', 'bandpass'] as const) {
-            // 소자 값 ∝ 1/fc → 1 kHz 설계값과의 비로 fc
-            const ref = designWay(scene, { ...common, filter: filter === 'bandpass' ? 'highpass' : filter, alignment, order, fc: 1000, fcHigh: 3000, lpadDb: 0, zobel: false })
-            const r0 = madeBy(ref).find((p) => p.a === amp || p.b === amp)
-            if (!r0) continue
-            for (const p of atAmp) {
-              if (p.kind !== r0.kind) continue
-              const v = (x: CrossoverPart) => (x.kind === 'L' ? x.henries : x.kind === 'C' ? x.farads : x.ohms)
-              const fc = round((1000 * v(r0)) / v(p))
-              const highs =
-                filter === 'bandpass'
-                  ? seriesL.map((l) => {
-                      const lp = designWay(scene, { ...common, filter: 'lowpass', alignment, order, fc: 1000, fcHigh: 3000, lpadDb: 0, zobel: false })
-                      const l0 = madeBy(lp).find((q) => q.kind === 'L' && (q.a === amp || q.b === amp))
-                      return l0 && l0.kind === 'L' && l.kind === 'L' ? round((1000 * l0.henries) / l.henries) : NaN
-                    })
-                  : [def.fcHigh]
-              for (const fcHigh of highs) {
-                if (!Number.isFinite(fcHigh)) continue
-                const d: WayDesign = { ...common, filter, alignment, order, fc, fcHigh, lpadDb, zobel }
-                if (tryDesign(d)) return { ...base, settings: settingsOf(d), status: 'auto', parts }
+  // 두 번 읽는다: 먼저 정확히 (카드가 만든 값 그대로 → 원래 설계값), 없으면 CARD_MATCH_TOL 로 (손으로 옮긴 값).
+  // 둘째 판에서는 깔끔한 값 (레벨 0.1 dB, 차단 유효숫자 3자리) 을 먼저 — 4.24 Ω 에서 −18.95 dB 대신 −19 dB 로 읽게.
+  for (const [tol, nice] of [
+    [CARD_EXACT_TOL, false],
+    [CARD_MATCH_TOL, true],
+  ] as const) {
+    const cands = (x: number, snap: (v: number) => number) => (nice ? [...new Set([snap(x), x])] : [x])
+    const snapDb = (x: number) => Math.round(x * 10) / 10
+    // 유효숫자 2자리가 0.5 % 안이면 그것 (501.3 → 500), 아니면 3자리 (1234 → 1230)
+    const snapHz = (x: number) => {
+      const two = Number(x.toPrecision(2))
+      return Math.abs(two / x - 1) < 0.005 ? two : Number(x.toPrecision(3))
+    }
+    for (const zobel of [false, true])
+      for (const lpadDb of nice ? [...new Set([...lpads.map(snapDb), ...lpads])] : lpads) {
+        const none: WayDesign = { ...common, filter: 'none', alignment: 'linkwitz-riley', order: 2, fc: 1000, fcHigh: 3000, lpadDb, zobel }
+        if (tryDesign(none, tol)) return { ...base, settings: { ...settingsOf(none), fc: def.fc, fcHigh: def.fcHigh }, status: 'auto', parts }
+        for (const alignment of Object.keys(ORDERS) as Alignment[])
+          for (const order of ORDERS[alignment])
+            for (const filter of ['lowpass', 'highpass', 'bandpass'] as const) {
+              // 소자 값 ∝ 1/fc → 1 kHz 설계값과의 비로 fc
+              const ref = designWay(scene, { ...common, filter: filter === 'bandpass' ? 'highpass' : filter, alignment, order, fc: 1000, fcHigh: 3000, lpadDb: 0, zobel: false })
+              const r0 = madeBy(ref).find((p) => p.a === amp || p.b === amp)
+              if (!r0) continue
+              for (const p of atAmp) {
+                if (p.kind !== r0.kind) continue
+                const v = (x: CrossoverPart) => (x.kind === 'L' ? x.henries : x.kind === 'C' ? x.farads : x.ohms)
+                const highs =
+                  filter === 'bandpass'
+                    ? seriesL.map((l) => {
+                        const lp = designWay(scene, { ...common, filter: 'lowpass', alignment, order, fc: 1000, fcHigh: 3000, lpadDb: 0, zobel: false })
+                        const l0 = madeBy(lp).find((q) => q.kind === 'L' && (q.a === amp || q.b === amp))
+                        return l0 && l0.kind === 'L' && l.kind === 'L' ? round((1000 * l0.henries) / l.henries) : NaN
+                      })
+                    : [def.fcHigh]
+                for (const fc of cands(round((1000 * v(r0)) / v(p)), snapHz))
+                  for (const fcHigh of highs.filter(Number.isFinite).flatMap((x) => (filter === 'bandpass' ? cands(x, snapHz) : [x]))) {
+                    const d: WayDesign = { ...common, filter, alignment, order, fc, fcHigh, lpadDb, zobel }
+                    if (tryDesign(d, tol)) return { ...base, settings: settingsOf(d), status: 'auto', parts }
+                  }
               }
             }
-          }
-    }
+      }
+  }
   return {
     ...base,
     settings: { ...def, inverted },

@@ -14,6 +14,7 @@
  *   청취점 음압 = Σ_j K_j ⊗ u_j(t)  (u_j = 엔진 출력). 작은 신호에서 K_j·U_red,j = 전체 모델 기여 그대로 → simulateScene 과 같다.
  * 방사체 순서·정체는 buildSceneCircuit probes.radiators 와 같다 (wayId·side 로 맞춤).
  */
+import { designCoilFailC } from '../design/parts'
 import { STANDARD_AIR, type Air } from '../sim/air'
 import { fillRelaxationTime } from '../sim/boxFill'
 import { amplifierOutputResistance, sourceImpedance as cableSourceImpedance } from '../sim/cable'
@@ -580,7 +581,9 @@ export function createSceneEngine(scene: SpeakerScene, options: SceneEngineOptio
         const frontSide: 'A' | 'B' = con.reversed ? 'B' : 'A'
         const front = con.reversed ? nB : nA
         const rear = con.reversed ? nA : nB
-        const di = addDriver(d, netNode(con.terminals.plus), netNode(con.terminals.minus), front, rear, `drv:${con.id}`, m.nonlinear, m.compression !== undefined, ways, con.id)
+        // 유닛 설계로 만든 모델인데 저장본에 사망 온도가 없으면 (예전 파일) 설계의 보빈·선재로 채운다
+        const nlSpec = m.design && m.nonlinear?.coilFailC === undefined ? { ...m.nonlinear, coilFailC: designCoilFailC(m.design.coil) } : m.nonlinear
+        const di = addDriver(d, netNode(con.terminals.plus), netNode(con.terminals.minus), front, rear, `drv:${con.id}`, nlSpec, m.compression !== undefined, ways, con.id)
         for (const w of ways) lfIndex.set(w, di)
         const a = coneRadius(d)
         const loaded = con.horn !== undefined || m.compression !== undefined

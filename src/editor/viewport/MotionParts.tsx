@@ -3,11 +3,13 @@
  * 포트는 관 속 공기 덩어리가 들락날락 (관 밖으로 나가는 부분은 잘라서). Xmax 를 넘으면 띠 색 + "Xmax 140 %" 라벨 (색만으로 표시하지 않음).
  * 값은 motion/store 의 motionFrame() — 프레임마다 React 렌더 없이 useFrame 에서 객체 위치·크기만 바꾼다.
  * 부품 로컬 축 (meshes.tsx): +z = A면 법선. 드라이버 진동판은 reversed 그룹 안 (+z = 진동판 앞).
+ * 코일 사망 (motion/burnt): 진동판에 그을음 + 연기 (BurntMark) — 움직임 표시를 꺼도 보인다.
  */
 import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
+import { getBurntUnits, reducedMotion, subscribeBurnt } from '../motion/burnt'
 import { addMotionWork, getMotionSettings, getMotionSource, motionFrame, subscribeMotion, type MotionView } from '../motion/store'
 import type { EditorColors } from './colors'
 
@@ -41,9 +43,18 @@ function valuesOf(v: MotionView | null, id: string) {
 /**
  * 진동판: children (진동판 메시) 을 축 방향으로 움직이고 띠·라벨을 붙인다.
  * Xmax 라벨: 넘을 때만 보이고 (상태는 바뀔 때만 렌더), 글자 "Xmax 140 %" 는 ref 로 갱신.
- * @param radius 띠 반지름 [m]  @param z0 진동판 면 (띠 기준) z [m]
+ * @param radius 띠 반지름 [m]  @param z0 진동판 면 (띠 기준) z [m]  @param dome 돔이면 높이 / 반지름 (탄 표시 모양)
  */
-export function MotionDiaphragm(p: { id: string; radius: number; z0: number; colors: EditorColors; children: ReactNode }) {
+export function MotionDiaphragm(p: {
+  id: string
+  radius: number
+  z0: number
+  colors: EditorColors
+  children: ReactNode
+  dome?: number
+  /** 늘린 그룹 안이면 연기 높이 단위 [m] (리본) */
+  smokeDepth?: number
+}) {
   const active = useActive(p.id)
   const group = useRef<Group>(null)
   const band = useRef<Mesh>(null)
@@ -89,7 +100,10 @@ export function MotionDiaphragm(p: { id: string; radius: number; z0: number; col
   })
   return (
     <>
-      <group ref={group}>{p.children}</group>
+      <group ref={group}>
+        {p.children}
+        <BurntMark id={p.id} radius={p.radius} z0={p.z0} dome={p.dome} depth={p.smokeDepth} />
+      </group>
       {active && (
         <mesh ref={band} rotation={[Math.PI / 2, 0, 0]} scale={[p.radius, 1, p.radius]} visible={false} raycast={noRaycast}>
           <cylinderGeometry args={[1, 1, 1, 40, 1, true]} />
@@ -103,6 +117,65 @@ export function MotionDiaphragm(p: { id: string; radius: number; z0: number; col
           </span>
         </Html>
       )}
+    </>
+  )
+}
+
+/** 탄 진동판 색 (그을음) · 연기 색, 연기 알갱이 수 · 한 알갱이가 올라가는 시간 [s] · 높이 (진동판 반지름 배) */
+const CHAR_COLOR = '#2b1a10'
+const SMOKE_COLOR = '#9a9a9a'
+const SMOKE_PUFFS = 5
+const SMOKE_LIFE_S = 2.4
+const SMOKE_RISE = 2.2
+
+/**
+ * 코일 사망 표시 (motion/burnt): 진동판 앞에 그을린 원판 + 가벼운 연기 몇 알갱이 (진동판 앞 방향으로 피어오름).
+ * 움직임 줄이기면 연기는 제자리 (흐린 알갱이 고정). 알갱이 SMOKE_PUFFS 개라 프레임 비용은 작다.
+ */
+function BurntMark(p: { id: string; radius: number; z0: number; dome?: number; depth?: number }) {
+  // 연기가 오르는 축 (z) 의 길이 단위 [m]: 보통 반지름, 늘린 그룹 안 (리본) 이면 실제 크기
+  const zr = p.depth ?? p.radius
+  const burnt = useSyncExternalStore(subscribeBurnt, getBurntUnits).has(p.id)
+  const puffs = useRef<(Mesh | null)[]>([])
+  const still = useRef(reducedMotion())
+  useFrame((state) => {
+    if (!burnt) return
+    const t0 = performance.now()
+    const t = still.current ? 0.6 : state.clock.elapsedTime
+    puffs.current.forEach((m, i) => {
+      if (!m) return
+      const u = ((t / SMOKE_LIFE_S + i / SMOKE_PUFFS) % 1 + 1) % 1
+      const a = (i * 2.4) % (2 * Math.PI)
+      const front = p.z0 + 0.002 + (p.dome ?? 0) * p.radius
+      m.position.set(Math.cos(a) * p.radius * 0.35 * (1 + u), Math.sin(a) * p.radius * 0.35 * (1 + u), front + u * SMOKE_RISE * zr)
+      const k = 0.25 + 0.5 * u
+      m.scale.set(p.radius * k, p.radius * k, zr * k)
+      const mat = m.material as MeshBasicMaterial
+      mat.opacity = 0.35 * Math.sin(Math.PI * u)
+    })
+    addMotionWork(performance.now() - t0)
+  })
+  if (!burnt) return null
+  return (
+    <>
+      {p.dome ? (
+        // 돔: 같은 모양 반구를 조금 크게 덮음
+        <mesh position={[0, 0, p.z0]} rotation={[Math.PI / 2, 0, 0]} scale={[1.02, p.dome * 1.04, 1.02]} raycast={noRaycast}>
+          <sphereGeometry args={[p.radius, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshBasicMaterial color={CHAR_COLOR} transparent opacity={0.85} depthWrite={false} />
+        </mesh>
+      ) : (
+        <mesh position={[0, 0, p.z0 + 0.0008]} raycast={noRaycast}>
+          <circleGeometry args={[p.radius * 0.98, 40]} />
+          <meshBasicMaterial color={CHAR_COLOR} transparent opacity={0.85} depthWrite={false} />
+        </mesh>
+      )}
+      {Array.from({ length: SMOKE_PUFFS }, (_, i) => (
+        <mesh key={i} ref={(m) => void (puffs.current[i] = m)} raycast={noRaycast} renderOrder={12}>
+          <sphereGeometry args={[1, 10, 8]} />
+          <meshBasicMaterial color={SMOKE_COLOR} transparent opacity={0} depthWrite={false} />
+        </mesh>
+      ))}
     </>
   )
 }

@@ -11,6 +11,32 @@ const domeWoofer: DriverDesign = {
   coil: { ...w.coil, diameter: 0.05 },
 }
 
+describe('돔 모터 크기 판정', () => {
+  /** 3" 돔 미드 (코일 75 mm) — 사용자 SM75 류 */
+  const domeMid: DriverDesign = {
+    version: 1,
+    role: 'midrange',
+    diaphragm: { shape: 'dome', effectiveDiameter: 0.085, material: 'silk', thickness: 250e-6 },
+    suspension: { surround: 'cloth', surroundProfile: 'halfRoll', surroundWidth: 0.0055, surroundThickness: 0.0006, stiffness: 10000, travel: 0.005 },
+    coil: { diameter: 0.075, windingHeight: 0.0035, layers: 2, wire: 'ccaw', wireDiameter: 0.00025, former: 'kapton' },
+    motor: { magnet: 'ferrite', magnetMass: 2.5, gapHeight: 0.005, shortingRing: false, ferrofluid: false },
+    rearChamber: 400e-6,
+  }
+  const magnetIssues = (d: DriverDesign) => designDriver(d, { id: 'x', name: 'x' }).issues.filter((i) => i.field === 'motor.magnetMass')
+
+  it('큰 코일 돔 미드: 모터가 앞판을 키우는 건 정보일 뿐 (예전엔 늘 "비현실적")', () => {
+    const is = magnetIssues(domeMid)
+    expect(is.some((i) => i.severity === 'major')).toBe(false)
+    expect(is.some((i) => i.severity === 'info' && /앞판/.test(i.text))).toBe(true)
+  })
+
+  it('1" 트위터에 3 kg 페라이트는 여전히 터무니없음, 콘 우퍼의 거대 자석도 그대로 잡음', () => {
+    const t = DESIGN_PRESETS.tweeter
+    expect(magnetIssues({ ...t, motor: { ...t.motor, magnet: 'ferrite', magnetMass: 3 } }).some((i) => i.severity === 'major')).toBe(true)
+    expect(magnetIssues({ ...w, motor: { ...w.motor, magnetMass: 8 } }).some((i) => i.severity === 'major')).toBe(true)
+  })
+})
+
 describe('큰 돔 (돔 우퍼·미드 돔)', () => {
   it('앞판이 크기에 비례해 부풀지 않는다: 16 cm 돔 우퍼 프레임 < 25 cm, 1" 트위터는 예전처럼 테두리의 2.2 배', () => {
     const r = designDriver(domeWoofer, { id: 'dw', name: '돔 우퍼' })

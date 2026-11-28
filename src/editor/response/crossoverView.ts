@@ -138,6 +138,14 @@ function bandSignature(scene: SpeakerScene, card: WayCard): string {
   return s.filter === 'bandpass' ? `${base}|${sig(s.fcHigh)}` : base
 }
 
+/**
+ * 이웃 교차에 맞댄 설계 차단: 아래 그룹은 위쪽 끝 (LP·BP 윗값), 위 그룹은 아래쪽 끝 (HP·BP 아랫값).
+ * 좁은 대역통과 (예: 미드 870 Hz–3 kHz) 의 먼 끝은 이 교차의 설계가 아니다 — 섞으면 870 Hz 교차에 "설계 3k 와 다름".
+ */
+export function facingCutoffs(lower: readonly number[], upper: readonly number[]): number[] {
+  return [...(lower.length ? [Math.max(...lower)] : []), ...(upper.length ? [Math.min(...upper)] : [])]
+}
+
 /** 웨이 카드 + 응답 → 크로스오버 그래프 데이터 */
 export function crossoverView(scene: SpeakerScene, r: SceneResponse, cards: readonly WayCard[], slots: ReadonlyMap<string, number>): CrossoverView {
   const n = r.freqs.length
@@ -294,7 +302,7 @@ export function crossoverView(scene: SpeakerScene, r: SceneResponse, cards: read
     // 합계보다 한참 아래에서 만나는 곳은 경계가 아니다 (XO_MIN_CROSS_DB 근거)
     if (Math.min(...levelsDb) < XO_MIN_CROSS_DB) continue
     const dev = T - (at(r.splDb, fx / 2) + at(r.splDb, fx * 2)) / 2
-    const designs = [...A.designCutoffs, ...B.designCutoffs].filter((f) => f > fx / 4 && f < fx * 4)
+    const designs = facingCutoffs(A.designCutoffs, B.designCutoffs).filter((f) => f > fx / 4 && f < fx * 4)
     crosses.push({
       f: fx,
       lower: A.key,

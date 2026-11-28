@@ -45,6 +45,16 @@ const REQUIRED: readonly EditorHelpKey[] = [
   // 진동판 재질 · 초음파 범위
   'diaphragmMaterial', 'diaphragmThickness', 'diaphragmMass', 'breakupFreq', 'breakupPeak', 'diaphragmReset', 'freqRange',
   'realismDiaphragmMass', 'realismDiaphragmThickness', 'realismBreakup',
+  // 게임: 출시 창 · 리뷰 · 회사 창
+  'releaseOpen', 'companyOpen', 'companyName', 'companyCreate', 'productName', 'productPrice', 'productUnits',
+  'specSheet', 'honestMark', 'sheetResetHonest', 'sheetRemeasure', 'claimAdd', 'claimRemove', 'claimResetOne',
+  'claimFreqLow', 'claimFreqHigh', 'claimTolerance', 'claimSensitivity', 'claimDrive', 'claimDistance', 'claimSpace',
+  'claimImpedance', 'claimImpedanceMin', 'claimPower', 'claimPowerRating', 'claimMaxSpl', 'claimMaxSplPeak',
+  'claimThd', 'claimThdWatts', 'claimThdFreq', 'claimDriverSize', 'claimSizeBasis', 'claimMaterial', 'claimCoatingOnly',
+  'claimWeight', 'claimCrossover', 'publishGraphs', 'graphResponse', 'graphImpedance', 'graphDistortion', 'graphDirectivity',
+  'adCopy', 'adValue', 'releaseSubmit', 'releaseCancel', 'releaseProgress', 'releaseBackToEdit',
+  'reviewHeadline', 'reviewHighlights', 'reviewProsCons', 'reviewAudience', 'reviewLies', 'reviewScores', 'scoreSpec', 'scoreIronLaw', 'scoreRealism', 'scoreHonesty', 'scorePrice',
+  'verdictTable', 'measuredCompare', 'costTable', 'priceVsCost', 'companyReputation', 'releaseHistory', 'reviewReopen', 'releaseLoadScene',
 ]
 
 const FIELDS = ['term', 'full', 'plain', 'effect', 'typical'] as const

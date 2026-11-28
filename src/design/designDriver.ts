@@ -27,7 +27,8 @@
  *   8. 열: 코일 열용량 = Σ m·c (선·피복·보빈), 코일 → 자석 열저항 = 틈 전도 (공기 또는 자성유체) ∥ 틈 밖 코일 면 대류,
  *      자석 → 주위 = 모터·프레임 면 대류·복사 (parts.HEAT_TRANSFER), 자석 열용량 = 자석 + 철 + 프레임 절반.
  *      정격 입력 = 허용 코일 상승 (보빈·접착제 등급, parts.FORMER.allowedRise) / (Rv + Rm) — sim/nonlinear/thermal 의
- *      2차 열 회로가 정격에서 정상 상태로 그 상승에 닿는다.
+ *      2차 열 회로가 정격에서 정상 상태로 그 상승에 닿는다. 코일 사망 온도 = 보빈·접착 단기 한계와 선재 녹는점 중 낮은 것
+ *      (parts.designCoilFailC → nonlinear.coilFailC).
  *   9. 서라운드 마디 (model.surround → sim/materials withBreakup): 움직이는 몫 질량 m_s/3, 방사 면적 π·a·w (Sd 에 들어 있는
  *      서라운드 절반), 자체 공진 = 굽은 띠 굽힘 공진 (양끝 고정 보 × 곡률 배수, parts.SURROUND_PROFILE) → 굽힘 강성.
  */
@@ -51,6 +52,7 @@ import {
   AIR_CONDUCTIVITY,
   CLAMPED_BEAM_LAMBDA2,
   COIL_POLYMER,
+  designCoilFailC,
   FERROFLUID,
   FORMER,
   FRAME,
@@ -349,9 +351,9 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
   // 돔 앞판: 작은 돔 (트위터) 은 테두리 지름의 2.2 배쯤 되는 넓은 앞판, 큰 돔 (3" 미드·돔 우퍼) 은 여유가 크기에
   // 비례하지 않고 몇 cm 로 머문다 → 테두리 바깥 여유 = 1.2·테두리 반지름을 6–30 mm 로 자름 (1" 트위터는 예전과 같음)
   const rim = a + w / 2
-  const frameRadius = isCone
-    ? Math.max(rim + 2e-3 + 0.06 * a, motorRadius + 3e-3)
-    : Math.max(rim + Math.min(30e-3, Math.max(6e-3, 1.2 * rim)), motorRadius + 5e-3)
+  // 진동판만 보고 정한 프레임 (모터가 작을 때). 모터가 더 크면 프레임·앞판이 모터를 감싸도록 커진다
+  const naturalFrame = isCone ? rim + 2e-3 + 0.06 * a : rim + Math.min(30e-3, Math.max(6e-3, 1.2 * rim))
+  const frameRadius = Math.max(naturalFrame, motorRadius + (isCone ? 3e-3 : 5e-3))
   // 뒤 공기 방: 모터 뒤 원통 (지름 = 모터와 프레임 절반 중 큰 것 — 트위터 뒤 캔)
   const chamber = d.rearChamber
     ? (() => {
@@ -419,8 +421,15 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
   if (Re < 1) issue('major', `코일 저항이 ${Re.toFixed(2)} Ω 로 너무 낮아 보통 앰프가 감당하지 못합니다. 선을 가늘게 하거나 더 감아 주세요.`, 'coil.wireDiameter')
   else if (Re < 2) issue('minor', `코일 저항이 ${Re.toFixed(2)} Ω 로 낮습니다. 2 Ω 아래는 카오디오용 앰프 정도만 버팁니다.`, 'coil.wireDiameter')
   else if (Re > 40) issue('minor', `코일 저항이 ${Re.toFixed(0)} Ω 로 높아 같은 전압에서 소리가 작아집니다.`, 'coil.wireDiameter')
-  if (!mc.inside && motorRadius > 0.85 * frameRadius && motorRadius > a)
+  // 콘: 앞에서 끼우는 유닛이라 모터가 진동판 크기로 정한 프레임 (컷아웃) 을 지나가야 함.
+  // 돔: 앞판이 모터 윗판을 겸해 모터만큼 커지는 게 흔함 (3" 돔 미드·큰 자석 트위터) → 테두리 반지름의 3 배를 넘을 때만 터무니없음.
+  //   (예전에는 모터로 이미 키운 프레임과 비교해서, 모터가 프레임을 정하면 늘 걸리는 잘못된 경고였다)
+  if (!mc.inside && isCone && motorRadius > 0.85 * naturalFrame && motorRadius > a)
     issue('major', '자석 링이 프레임만큼 커서 이 크기 유닛에 넣을 수 없습니다. 자석을 줄이거나 네오디뮴을 써 보세요.', 'motor.magnetMass')
+  else if (!mc.inside && !isCone && motorRadius > 3 * rim)
+    issue('major', `자석 링 (⌀${mm(2 * motorRadius)} mm) 이 돔에 비해 터무니없이 큽니다. 자석을 줄이거나 네오디뮴을 써 보세요.`, 'motor.magnetMass')
+  else if (!isCone && frameRadius > naturalFrame + 1e-4)
+    issue('info', `모터가 커서 앞판이 ⌀${mm(2 * frameRadius)} mm 로 커집니다. 큰 돔 미드에서는 흔한 모양입니다.`, 'motor.magnetMass')
   if (mc.inside && mc.magnetHeight > 3 * 2 * mc.magnetOuter)
     issue('major', '자석이 극 지름의 세 배 넘게 길어 터무니없이 큽니다. 자석을 줄이거나 코일 지름을 키워 주세요.', 'motor.magnetMass')
   if (mc.workingHeight < 0.9 * mc.magnetHeight)
@@ -539,7 +548,7 @@ export function designDriver(d: DriverDesign, meta: { readonly id: string; reado
     ...(d.rearChamber ? { sealedRear: true } : {}),
     material: { material: d.diaphragm.material, thickness: d.diaphragm.thickness },
     surround: surroundNode,
-    nonlinear: { bl, kms, le, xmech: Xmech, powerRating, thermal: { rthVc, cthVc, rthMag, cthMag } },
+    nonlinear: { bl, kms, le, xmech: Xmech, powerRating, thermal: { rthVc, cthVc, rthMag, cthMag }, coilFailC: designCoilFailC(d.coil) },
     design: d,
   }
   return { model, derived, issues }

@@ -90,6 +90,9 @@ describe('큰 신호 안정성 (장면)', () => {
     const N = fs // 1 s
     const f = 50
     const x = new Float64Array(N).map((_, n) => Math.SQRT2 * V * Math.sin((2 * Math.PI * f * n) / fs))
+    // 선형 모델 (처리 전 = 찬 코일) 의 변위 — 처리 뒤에는 코일이 사망 온도에 닿아 개방 회로라 선형 응답이 0
+    const lin = se.engine.linearResponse([f]).probes[se.engine.spec.drivers[0].pX]
+    const xLin = Math.SQRT2 * V * Math.hypot(lin.re[0], lin.im[0])
     const buf = se.engine.createBuffers(N, 32)
     se.engine.process(x, buf)
     const xmech = se.drivers[0].nl.xmech
@@ -99,13 +102,12 @@ describe('큰 신호 안정성 (장면)', () => {
       xm = Math.max(xm, Math.abs(buf.excursion[0][n]))
     }
     // 선형 모델은 Xmax 의 여러 배 (TW-25 50 Hz: ≈ 620 %) 를 말하지만, 엔진은 xmech 를 조금 넘는 곳 (벽 강성 100·Kms₀) 에서 멈춘다
-    const lin = se.engine.linearResponse([f]).probes[se.engine.spec.drivers[0].pX]
-    const xLin = Math.SQRT2 * V * Math.hypot(lin.re[0], lin.im[0])
     expect(xLin / se.drivers[0].Xmax).toBeGreaterThan(5)
     expect(xm).toBeGreaterThan(xmech)
     expect(xm).toBeLessThan(1.5 * xmech)
     expect(se.engine.stats.failures).toBe(0)
-    // 코일은 1 초 만에 정격 (기본 추정 ≈ 4 W) 의 백 배 넘는 입력으로 크게 달아오른다
+    // 코일은 정격 (기본 추정 ≈ 5 W) 의 백 배 넘는 입력으로 몇십 ms 만에 사망 온도에 닿아 끊긴다 (그 뒤 식는 중)
+    expect(se.engine.isDead(0)).toBe(true)
     expect(buf.coilTemp[0][N - 1]).toBeGreaterThan(100)
   })
 })

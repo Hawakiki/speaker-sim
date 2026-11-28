@@ -474,7 +474,7 @@ function DriverBody(p: { id: string; model: DriverModel; reversed: boolean; colo
           <Mat color={c.cone} glow={p.glow} rough={0.9} />
         </mesh>
         {isDome ? (
-          <MotionDiaphragm id={p.id} radius={rC} z0={0.001} colors={c}>
+          <MotionDiaphragm id={p.id} radius={rC} z0={0.001} colors={c} dome={0.55}>
             <mesh position={[0, 0, 0.001]} rotation={ROT_X_POS} scale={[1, 0.55, 1]}>
               <sphereGeometry args={[rC, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
               <Mat color={c.dome} glow={p.glow} metal={0.3} rough={0.35} />
@@ -516,7 +516,7 @@ function DriverBody(p: { id: string; model: DriverModel; reversed: boolean; colo
             </MotionDiaphragm>
             {hfR > 0 && (
               // 동축 HF 돔: 자석에 붙은 별도 진동판 → LF 콘과 따로 움직인다
-              <MotionDiaphragm id={hfWayId(p.id)} radius={hfR} z0={0.002} colors={c}>
+              <MotionDiaphragm id={hfWayId(p.id)} radius={hfR} z0={0.002} colors={c} dome={0.6}>
                 <mesh position={[0, 0, 0.002]} rotation={ROT_X_POS} scale={[1, 0.6, 1]}>
                   <sphereGeometry args={[hfR, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2]} />
                   <Mat color={c.dome} glow={p.glow} metal={0.3} rough={0.35} />
@@ -562,7 +562,7 @@ function CompressionBody(p: { id: string; model: DriverModel; throat: number; co
         <Mat color={c.magnet} glow={p.glow} metal={0.7} rough={0.35} />
       </mesh>
       {/* 진동판 (목 안으로 보이는 돔) */}
-      <MotionDiaphragm id={p.id} radius={Math.min(rD, rT)} z0={-0.0015} colors={c}>
+      <MotionDiaphragm id={p.id} radius={Math.min(rD, rT)} z0={-0.0015} colors={c} dome={0.5}>
         <mesh position={[0, 0, -0.0015]} rotation={ROT_X_POS} scale={[1, 0.5, 1]}>
           <sphereGeometry args={[Math.min(rD, rT * 0.98), 24, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
           <Mat color={c.dome} glow={p.glow} metal={0.4} rough={0.3} />

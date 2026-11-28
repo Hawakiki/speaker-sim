@@ -1,0 +1,660 @@
+/* ---- 게임 창: 출시 · 리뷰 · 회사 (에디터 색 위에) ---- */
+.editor {
+  --gm-gold: #f2b33d;
+  --gm-true: #7ee0a1;
+  --gm-misleading: #f2c14e;
+  --gm-false: #ff8a80;
+  --gm-unverifiable: #b9b7ae;
+  --gm-paper: #f4efe2;
+  --gm-ink: #1d1b16;
+}
+
+.gm-toolbar-release {
+  border-color: var(--gm-gold) !important;
+  font-weight: 600;
+}
+
+.gm-release,
+.gm-company {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px 12px;
+}
+
+.gm-release-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(320px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .gm-release-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gm-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gm-section {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.gm-section-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.gm-sheet-state {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.gm-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.editor button.gm-primary {
+  padding: 6px 18px;
+  border-color: var(--gm-gold);
+  background: var(--gm-gold);
+  color: var(--gm-ink);
+  font-weight: 700;
+}
+
+.editor button.gm-primary:disabled {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+/* ---- 스펙표 ---- */
+.gm-claims {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gm-claim {
+  padding: 4px 8px 6px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 6px;
+}
+
+.gm-claim-changed {
+  border-left-color: var(--gm-misleading);
+}
+
+.gm-claim-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-claim-head h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.gm-claim-buttons {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.gm-tag {
+  padding: 0 6px;
+  border: 1px solid var(--gm-misleading);
+  border-radius: 10px;
+  color: var(--gm-misleading);
+  font-size: 11px;
+}
+
+/* 한 줄의 칸들: 넓은 창에서는 두세 칸씩 나란히 */
+.gm-claim-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 0 18px;
+}
+
+.gm-claim-fields .ed-field {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
+.gm-col .ed-group .ed-field-check {
+  grid-template-columns: 1fr;
+}
+
+.gm-honest {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.gm-legend {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.gm-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.gm-add > .helptip-slot {
+  flex-basis: 100%;
+}
+
+.gm-note {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px dashed var(--gm-misleading);
+  border-radius: 6px;
+}
+
+.gm-note p {
+  margin: 0 0 4px;
+}
+
+/* ---- 광고 ---- */
+.gm-ads {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gm-ad {
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.gm-ad-on {
+  background: rgba(242, 179, 61, 0.1);
+}
+
+.gm-ad-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.gm-ad-meaning {
+  display: block;
+  margin-left: 22px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* ---- 출시 ---- */
+.gm-submit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--gm-gold);
+  border-radius: 8px;
+}
+
+.gm-problems {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ed-error);
+}
+
+.gm-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--gm-gold);
+  border-radius: 8px;
+  background: rgba(242, 179, 61, 0.08);
+}
+
+.gm-progress p {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-progress progress {
+  flex: 1 1 120px;
+  accent-color: var(--gm-gold);
+}
+
+.gm-progress > .helptip-slot {
+  flex-basis: 100%;
+}
+
+.gm-error {
+  margin: 0;
+}
+
+.gm-sticky-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--surface-1);
+}
+
+.gm-found {
+  max-width: 460px;
+}
+
+/* ---- 리뷰 ---- */
+.gm-review {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gm-review-head {
+  padding: 14px 16px 12px;
+  border-radius: 8px;
+  background: var(--gm-paper);
+  color: var(--gm-ink);
+}
+
+.gm-kicker {
+  margin: 0 0 4px;
+  color: #5a5446;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.gm-headline {
+  margin: 0 0 6px;
+  font-family: Georgia, 'Noto Serif KR', 'Batang', serif;
+  font-size: 22px;
+  font-variant-numeric: lining-nums;
+  line-height: 1.3;
+}
+
+.gm-review-stars {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gm-review-head .helptip-button {
+  color: var(--gm-ink);
+}
+
+.gm-review-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .gm-review-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gm-review-text p {
+  margin: 0 0 8px;
+  line-height: 1.6;
+}
+
+.gm-review-summary {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.gm-verdict-line {
+  margin-left: 6px;
+  font-style: italic;
+}
+
+.gm-aside {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.gm-bullets {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+.gm-bullets li + li {
+  margin-top: 3px;
+}
+
+.gm-highlights {
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-review-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.gm-listpair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 14px;
+}
+
+.gm-listblock-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gm-listblock-good .gm-listblock-title {
+  color: var(--gm-true);
+}
+
+.gm-listblock-bad .gm-listblock-title {
+  color: var(--gm-false);
+}
+
+.gm-lies li {
+  border-left: 3px solid var(--gm-false);
+  padding-left: 6px;
+  list-style: none;
+  margin-left: -18px;
+}
+
+.gm-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.gm-stars-track {
+  position: relative;
+  display: inline-block;
+  color: rgba(128, 128, 128, 0.45);
+  letter-spacing: 1px;
+}
+
+.gm-stars-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+  color: var(--gm-gold);
+  white-space: nowrap;
+}
+
+.gm-review-head .gm-stars-track {
+  font-size: 22px;
+}
+
+.gm-review-head .gm-stars-fill {
+  color: #c98500;
+}
+
+.gm-stars-num {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 점수 막대 */
+.gm-scores {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gm-score {
+  display: grid;
+  grid-template-columns: 92px 1fr 64px;
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.gm-score > .helptip-slot,
+.gm-score-note {
+  grid-column: 1 / -1;
+}
+
+.gm-score-label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.gm-score-bar {
+  position: relative;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--grid);
+}
+
+.gm-score-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 5px;
+  background: var(--gm-gold);
+}
+
+.gm-score-low > span {
+  background: var(--gm-false);
+}
+
+.gm-score-high > span {
+  background: var(--gm-true);
+}
+
+.gm-score-num {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.gm-score-grade {
+  margin-left: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* 판정 배지: 기호 + 글자 + 색 (색만으로 구분하지 않음) */
+.gm-verdict-sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+
+.gm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.gm-badge-true {
+  color: var(--gm-true);
+}
+
+.gm-badge-misleading {
+  color: var(--gm-misleading);
+  border-style: dashed;
+}
+
+.gm-badge-false {
+  color: var(--gm-false);
+  border-width: 2px;
+}
+
+.gm-badge-unverifiable {
+  color: var(--gm-unverifiable);
+  border-style: dotted;
+}
+
+/* 표 */
+.gm-table-wrap {
+  overflow-x: auto;
+}
+
+.gm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.gm-table th,
+.gm-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.gm-table thead th {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gm-table tbody th {
+  font-weight: 600;
+}
+
+.gm-table tfoot th,
+.gm-table tfoot td {
+  border-top: 2px solid var(--axis);
+  border-bottom: 0;
+  font-weight: 700;
+}
+
+.gm-num {
+  font-variant-numeric: tabular-nums;
+  text-align: right !important;
+  white-space: nowrap;
+}
+
+.gm-dim {
+  color: var(--text-secondary);
+}
+
+.gm-review-money {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.gm-dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.gm-dl dt {
+  color: var(--text-secondary);
+}
+
+.gm-dl dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.gm-ratio {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.gm-loss {
+  color: var(--ed-error);
+  font-weight: 700;
+}
+
+/* ---- 회사 ---- */
+.gm-company-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.gm-company-head h3 {
+  margin: 0;
+  font-family: Georgia, 'Noto Serif KR', serif;
+  font-size: 20px;
+}
+
+.gm-company-head p {
+  margin: 0;
+}
+
+.gm-mini-scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gm-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gm-history .helptip-slot {
+  flex-basis: 100%;
+}
+
+@media (prefers-color-scheme: light) {
+  .editor {
+    --gm-true: #0a7f3f;
+    --gm-misleading: #8a5a00;
+    --gm-false: #b3261e;
+    --gm-unverifiable: #5f5d57;
+  }
+}
